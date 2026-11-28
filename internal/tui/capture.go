@@ -427,7 +427,10 @@ func (c *promptCapture) boxLocked() (string, int) {
 
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
-	cursor := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Render("▌")
+	// Same caret as the composer: a reversed cell at the insertion point. On an
+	// empty box it sits right after the prompt, before the placeholder, instead
+	// of trailing the hint as if the hint were typed text.
+	cursor := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Reverse(true).Render(" ")
 	prompt := accent.Render(">") + " "
 
 	queueNote := ""
@@ -439,7 +442,7 @@ func (c *promptCapture) boxLocked() (string, int) {
 	text = strings.ReplaceAll(text, "\r", "")
 	var lines []string
 	if strings.TrimSpace(text) == "" {
-		lines = []string{prompt + dim.Render("type to queue a prompt · Enter adds it to the queue"+queueNote) + cursor}
+		lines = []string{prompt + cursor + dim.Render(" type to queue a prompt · Enter adds it to the queue"+queueNote)}
 	} else {
 		for i, ln := range strings.Split(text, "\n") {
 			prefix := prompt
