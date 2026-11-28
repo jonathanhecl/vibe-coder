@@ -167,7 +167,11 @@ func (a *Agent) recoverNoProgress(ctx context.Context, err error, retries *int) 
 	detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrNoProgress.Error()+":"))
 	a.noProgress.reset()
 	a.inspection.reset()
-	a.ui.ShowToolResult("RECOVERY", "repeated tool call detected; asking the model to change its approach", false, nil)
+	notice := "repeated tool call detected; asking the model to change its approach"
+	if report := a.writeAnomalyReport("repeated-call", detail); report != "" {
+		notice += " · report: " + report
+	}
+	a.ui.ShowToolResult("RECOVERY", notice, false, nil)
 	message := "Stop repeating: "
 	if detail != "" {
 		message += strings.TrimSuffix(detail, ".") + ". "
