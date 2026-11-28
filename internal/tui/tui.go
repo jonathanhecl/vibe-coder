@@ -231,6 +231,10 @@ func (u *PlainUI) DequeuePrompt() (string, bool) { return u.capture.dequeue() }
 // PromptQueue returns a copy of the prompts still queued.
 func (u *PlainUI) PromptQueue() []string { return u.capture.snapshotQueue() }
 
+// CancelQueuedPrompt removes the n-th queued prompt (1-based) and returns its
+// text, so /cancel N can drop it by number.
+func (u *PlainUI) CancelQueuedPrompt(n int) (string, bool) { return u.capture.cancelQueued(n) }
+
 // QueuedPrompts reports how many prompts wait for the next turn.
 func (u *PlainUI) QueuedPrompts() int { return u.capture.pendingQueue() }
 

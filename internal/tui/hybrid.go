@@ -184,6 +184,9 @@ func (h *HybridUI) HoldQueuedPrompts() { h.plain.HoldQueuedPrompts() }
 // QueuedPrompts reports how many prompts typed during the last turn wait to run.
 func (h *HybridUI) QueuedPrompts() int { return h.plain.QueuedPrompts() }
 
+// CancelQueuedPrompt removes the n-th queued prompt.
+func (h *HybridUI) CancelQueuedPrompt(n int) (string, bool) { return h.plain.CancelQueuedPrompt(n) }
+
 func (h *HybridUI) GetInput(prompt string) (string, error) {
 	if !h.isInteractiveTTY() {
 		return h.plain.GetInput(prompt)

@@ -374,3 +374,41 @@ func TestCaptureBoxShowsPhaseTag(t *testing.T) {
 		t.Fatalf("titled box rows differ in width:\n%s", strings.Join(lines, "\n"))
 	}
 }
+
+// "/cancel N" typed into the live prompt line drops a pending prompt instead of
+// queueing itself.
+func TestCaptureCancelCommandOnLiveLine(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("primero\r"))
+	c.handle([]byte("segundo\r"))
+	c.handle([]byte("/cancel 1\r"))
+
+	if got := c.pendingQueue(); got != 1 {
+		t.Fatalf("queued=%d, want 1", got)
+	}
+	draft, queue := c.take()
+	if draft != "" {
+		t.Fatalf("the command must not stay as a draft: %q", draft)
+	}
+	if len(queue) != 1 || queue[0] != "segundo" {
+		t.Fatalf("queue=%#v, want [segundo]", queue)
+	}
+}
+
+// With no pending prompt the command does nothing and is not kept.
+func TestCaptureCancelCommandWithoutQueueIsNoOp(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("/cancel 2\r"))
+	if got := c.pendingQueue(); got != 0 {
+		t.Fatalf("queued=%d, want 0", got)
+	}
+	if draft, _ := c.take(); draft != "" {
+		t.Fatalf("the command must not become a draft: %q", draft)
+	}
+}

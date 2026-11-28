@@ -48,6 +48,7 @@ func helpGroups() []helpGroup {
 			{"/sidecar status", "show current sidecar state"},
 			{"/sidecar perm-on|perm-off", "persist sidecar state to vibe-coder.env"},
 			{"/autocontinue on|off", "keep sending continue after a turn stops with pending work (session only)"},
+			{"/cancel <n>", "cancel the n-th queued prompt (no-op when nothing is queued)"},
 			{"/autocontinue", "show the auto-continue state"},
 			{"/settimeout", "show how long a permission prompt waits before denying"},
 			{"/settimeout 3m|90s|45|off", "set the permission timeout (bare number = seconds, off waits forever)"},

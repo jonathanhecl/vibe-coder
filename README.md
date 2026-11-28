@@ -876,6 +876,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 - `/sidecar on|off` — toggle the sidecar for this session
 - `/autocontinue on|off` — after a turn stops with pending TODOs, an active goal or an interrupted checkpoint, start the next turn automatically instead of waiting for Enter (session only, never persisted). It still stops when the work is done, when a turn needs your input or fails, and on Ctrl+C; the loop pauses after two turns that run no tool and moves nothing, and after 20 automatic turns for one prompt (the mode stays on). A stop the agent's own anti-loop guard produced gets one more turn instead of handing the prompt back on the first hit.
 - `/autocontinue` — show the auto-continue state
+- `/cancel <n>` — cancel the n-th queued prompt (the numbers shown above the input box); with nothing queued it does nothing
 - `/sidecar perm-on|perm-off` — persist sidecar state to `vibe-coder.env`
 - `/settimeout` — show how long a permission prompt waits before it auto-denies
 - `/settimeout 3m|90s|45|off` — set the permission timeout (a bare number means seconds, `off` waits until answered); `/save` persists it

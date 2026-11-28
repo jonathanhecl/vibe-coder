@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -359,6 +360,14 @@ func (c *promptCapture) enqueueLocked() {
 	if text == "" {
 		return
 	}
+	// "/cancel N" typed into the live prompt line cancels a pending prompt
+	// instead of queueing itself; with no queue (or a bad index) it does
+	// nothing and is not kept.
+	if n, ok := cancelCommandIndex(text); ok {
+		c.cancelQueuedLocked(n)
+		c.draft = c.draft[:0]
+		return
+	}
 	c.queue = append(c.queue, text)
 	c.draft = c.draft[:0]
 	c.clearPaintedLocked()
@@ -378,6 +387,19 @@ func (c *promptCapture) take() (string, []string) {
 	return draft, queue
 }
 
+// cancelCommandIndex parses "/cancel N" (N > 0) case-insensitively.
+func cancelCommandIndex(text string) (int, bool) {
+	fields := strings.Fields(text)
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "/cancel") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(fields[1])
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
 // takeDraft removes the unfinished draft and leaves the queue untouched.
 func (c *promptCapture) takeDraft() string {
 	c.mu.Lock()
@@ -386,6 +408,24 @@ func (c *promptCapture) takeDraft() string {
 	c.draft = c.draft[:0]
 	c.clearPaintedLocked()
 	return draft
+}
+
+// cancelQueued removes the n-th queued prompt (1-based) and returns it. It is
+// how /cancel N works both from the composer and from the live prompt line.
+func (c *promptCapture) cancelQueued(n int) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cancelQueuedLocked(n)
+}
+
+func (c *promptCapture) cancelQueuedLocked(n int) (string, bool) {
+	if n < 1 || n > len(c.queue) {
+		return "", false
+	}
+	text := c.queue[n-1]
+	c.queue = append(c.queue[:n-1], c.queue[n:]...)
+	c.clearPaintedLocked()
+	return text, true
 }
 
 // dequeue pops the oldest queued prompt. Prompts enqueued with Enter are a
