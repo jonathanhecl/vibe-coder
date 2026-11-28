@@ -211,6 +211,14 @@ type modelData struct {
 	Modalities   []string           `json:"modalities,omitempty"`
 	Capabilities []string           `json:"capabilities,omitempty"`
 	Meta         map[string]any     `json:"meta,omitempty"`
+	// Context metadata: llama.cpp and vLLM both publish it, under different
+	// names, so every shape is accepted.
+	MaxModelLen      int `json:"max_model_len,omitempty"`
+	ContextLength    int `json:"context_length,omitempty"`
+	MaxContextLength int `json:"max_context_length,omitempty"`
+	Limit            struct {
+		Context int `json:"context,omitempty"`
+	} `json:"limit,omitempty"`
 }
 
 type modelArchitecture struct {

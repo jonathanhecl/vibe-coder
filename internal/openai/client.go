@@ -648,9 +648,47 @@ func (c *Client) Tags(ctx context.Context) ([]ollama.Model, error) {
 			Name:              name,
 			Capabilities:      caps,
 			CapabilitiesKnown: known,
+			ContextLength:     modelContextLength(m),
 		})
 	}
 	return out, nil
+}
+
+// modelContextLength reads the context window a provider publishes for one
+// model. It matters beyond display: the harness adopts it when the user never
+// chose a window, so a 64k server is not budgeted like a 32k one (which is what
+// made the sidecar condense every tool result as if there were no room).
+func modelContextLength(m modelData) int {
+	candidates := []int{m.ContextLength, m.MaxModelLen, m.MaxContextLength, m.Limit.Context}
+	for _, n := range candidates {
+		if n > 0 {
+			return n
+		}
+	}
+	if m.Meta != nil {
+		for _, key := range []string{"n_ctx", "context_length", "max_model_len", "n_ctx_train"} {
+			if n := intFromAny(m.Meta[key]); n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func intFromAny(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case json.Number:
+		if parsed, err := n.Int64(); err == nil {
+			return int(parsed)
+		}
+	}
+	return 0
 }
 
 var visionKeywords = []string{
@@ -778,6 +816,7 @@ func (c *Client) Show(ctx context.Context, model string) (ollama.Model, error) {
 		Name:              name,
 		Capabilities:      caps,
 		CapabilitiesKnown: known,
+		ContextLength:     modelContextLength(cached),
 	}, nil
 }
 

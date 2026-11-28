@@ -517,7 +517,12 @@ func fileEditCompletionNote(toolName string, params map[string]any) string {
 // compaction (85% of the window) takes over. The pool's byte threshold stays
 // as the fallback for a model whose window is unknown.
 const (
-	condenseSharePercent = 50
+	// condenseSharePercent is how much of the transcript room still free one
+	// output may take before it is worth a sidecar round trip. Three quarters is
+	// deliberately permissive: a 20 KB WebFetch is ~5k tokens, and with a real
+	// 64k window that is a fraction of what is left, so condensing it just costs
+	// latency and loses detail.
+	condenseSharePercent = 75
 	// minCondenseTokens stops a nearly full transcript from spending a
 	// round-trip on trivial output: below ~2 KiB the summary costs more in
 	// latency than it saves in context.
@@ -599,7 +604,9 @@ func (a *Agent) recordToolObservation(ctx context.Context, toolName, output, hin
 	// user's confirmed choices — condensing them loses exact evidence or decisions.
 	if side != nil && side.Enabled() && toolName != "Read" && toolName != "ReadMany" && toolName != "SessionNotes" && toolName != "AskUserQuestion" {
 		if limit, ok := a.condenseLimitTokens(); ok {
-			shouldCondense = a.calibrateTokens(session.EstimateTokens(obs)) > limit
+			tokens := a.calibrateTokens(session.EstimateTokens(obs))
+			shouldCondense = tokens > limit
+			logger.Debugf("condense gate: tool=%s tokens=%d limit=%d condense=%t", toolName, tokens, limit, shouldCondense)
 		} else {
 			minBytes = side.Threshold()
 			shouldCondense = len(obs) >= minBytes
