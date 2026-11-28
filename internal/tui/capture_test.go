@@ -33,9 +33,14 @@ func TestCaptureDraftBecomesQueuedPrompt(t *testing.T) {
 	if len(queue) != 1 || queue[0] != "arregla el test" {
 		t.Fatalf("queue=%#v", queue)
 	}
-	// The transcript gets a confirmation line so the user sees it was accepted.
-	if !strings.Contains(raw.String(), "queued (1)") {
-		t.Fatalf("missing queue confirmation: %q", raw.String())
+	// The prompt is stacked above the input box as a pending item, not printed
+	// in the transcript as if it had already been sent.
+	out := raw.String()
+	if !strings.Contains(out, "queued 1") || !strings.Contains(out, "[1] arregla el test") {
+		t.Fatalf("pending prompt missing from the footer: %q", out)
+	}
+	if q, box := strings.LastIndex(out, "queued 1"), strings.LastIndex(out, "╭"); q < 0 || box < q {
+		t.Fatalf("the pending prompt must sit above the box: %q", out)
 	}
 }
 

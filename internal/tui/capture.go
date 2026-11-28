@@ -115,12 +115,13 @@ func (c *promptCapture) setSpinning(on bool) {
 	}
 }
 
-// draftBox returns the input box the spinner appends below its own line.
+// draftBox returns the footer the spinner appends below its own line: the
+// pending prompts stacked above the input box.
 func (c *promptCapture) draftBox() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	box, _ := c.boxLocked()
-	return box
+	footer, _ := c.footerLocked()
+	return footer
 }
 
 // write is the terminal writer's front door: it erases the draft before the
@@ -288,20 +289,8 @@ func (c *promptCapture) enqueueLocked() {
 	c.queue = append(c.queue, text)
 	c.draft = c.draft[:0]
 	c.clearPaintedLocked()
-	if c.spinning {
-		return
-	}
-	if !c.atLineStart {
-		fmt.Fprint(c.raw, "\n")
-		c.atLineStart = true
-	}
-	first, _, more := strings.Cut(text, "\n")
-	extra := ""
-	if more {
-		extra = fmt.Sprintf(" (+%d more lines)", strings.Count(text, "\n"))
-	}
-	notice := c.style.Green("✎") + " " + c.style.Dim(fmt.Sprintf("queued (%d):", len(c.queue))) + " " + first + extra
-	fmt.Fprintf(c.raw, "%s\n", truncateANSIWidth(notice, c.colsLocked()-2))
+	// The prompt now shows in the pending list above the box; printing it in the
+	// transcript would make it look like a message that was already sent.
 }
 
 // take drains the draft and the queue for the composer.
@@ -395,7 +384,7 @@ func (c *promptCapture) paintLocked() {
 	if !c.enabled || c.visible || c.spinning || !c.atLineStart || c.raw == nil {
 		return
 	}
-	box, rows := c.boxLocked()
+	box, rows := c.footerLocked()
 	if box == "" {
 		return
 	}
@@ -407,6 +396,42 @@ func (c *promptCapture) paintLocked() {
 // captureBoxMaxContentRows bounds the draft box: a long prompt scrolls to its
 // tail, which is where the cursor is and what the user is typing.
 const captureBoxMaxContentRows = 4
+
+// captureQueueShown bounds how many pending prompts are stacked above the box.
+const captureQueueShown = 3
+
+// footerLocked renders the pending queue above the input box. Queued prompts are
+// not transcript lines: they are waiting for this turn to end, so they belong
+// next to the composer that accepted them.
+func (c *promptCapture) footerLocked() (string, int) {
+	box, boxRows := c.boxLocked()
+	if len(c.queue) == 0 {
+		return box, boxRows
+	}
+	cols := c.colsLocked()
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+
+	shown := c.queue
+	if len(shown) > captureQueueShown {
+		shown = shown[len(shown)-captureQueueShown:]
+	}
+	var b strings.Builder
+	header := fmt.Sprintf("queued %d · they run when this turn ends", len(c.queue))
+	fmt.Fprintf(&b, "%s\n", dim.Render(truncateANSIWidth(header, cols-2)))
+	first := len(c.queue) - len(shown)
+	for i, item := range shown {
+		line := strings.SplitN(strings.ReplaceAll(item, "\r\n", "\n"), "\n", 2)[0]
+		line = strings.Join(strings.Fields(line), " ")
+		textWidth := cols - 8
+		if textWidth < 8 {
+			textWidth = 8
+		}
+		fmt.Fprintf(&b, " %s %s\n", accent.Render(fmt.Sprintf("[%d]", first+i+1)), dim.Render(truncateANSIWidth(line, textWidth)))
+	}
+	b.WriteString(box)
+	return b.String(), boxRows + 1 + len(shown)
+}
 
 // boxLocked renders the draft with the same rounded box the composer uses, so
 // the place to type looks the same whether the agent is idle or working. It
@@ -433,16 +458,11 @@ func (c *promptCapture) boxLocked() (string, int) {
 	cursor := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Reverse(true).Render(" ")
 	prompt := accent.Render(">") + " "
 
-	queueNote := ""
-	if len(c.queue) > 0 {
-		queueNote = fmt.Sprintf(" · %d queued", len(c.queue))
-	}
-
 	text := strings.ReplaceAll(string(c.draft), "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "")
 	var lines []string
 	if strings.TrimSpace(text) == "" {
-		lines = []string{prompt + cursor + dim.Render(" type to queue a prompt · Enter adds it to the queue"+queueNote)}
+		lines = []string{prompt + cursor + dim.Render(" type to queue a prompt · Enter adds it to the queue")}
 	} else {
 		for i, ln := range strings.Split(text, "\n") {
 			prefix := prompt
@@ -466,9 +486,6 @@ func (c *promptCapture) boxLocked() (string, int) {
 			last = truncateANSIWidth(last, inner-1)
 		}
 		last += cursor
-		if len(c.queue) > 0 {
-			last += dim.Render(queueNote)
-		}
 		wrapped[len(wrapped)-1] = last
 	}
 
