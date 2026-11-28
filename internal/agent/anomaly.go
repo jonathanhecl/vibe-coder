@@ -37,18 +37,18 @@ type anomalyEvent struct {
 // fired. It is best effort and never breaks the turn. The task and every path are
 // anonymized: the goal becomes a hash and each file an opaque path#N, so the
 // report can be shared without leaking the project or the request.
-func (a *Agent) writeAnomalyReport(kind, detail string) string {
+func (a *Agent) writeAnomalyReport(kind, detail string) (path, report string) {
 	if a == nil || a.cfg == nil || strings.TrimSpace(a.cfg.StateDir) == "" {
-		return ""
+		return "", ""
 	}
-	report := a.buildAnomalyReport(kind, detail)
+	report = a.buildAnomalyReport(kind, detail)
 	dir := filepath.Join(a.cfg.StateDir, anomalyReportDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		logger.Errorf("anomaly report: create dir: %v", err)
-		return ""
+		return "", report
 	}
 	name := fmt.Sprintf("%s-%s.md", time.Now().UTC().Format("20060102-150405"), sanitizeReportKind(kind))
-	path := filepath.Join(dir, name)
+	path = filepath.Join(dir, name)
 	for i := 2; ; i++ {
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			break
@@ -57,10 +57,25 @@ func (a *Agent) writeAnomalyReport(kind, detail string) string {
 	}
 	if err := os.WriteFile(path, []byte(report), 0o600); err != nil {
 		logger.Errorf("anomaly report: write %s: %v", path, err)
-		return ""
+		return "", report
 	}
 	logger.Infof("anomaly report written: %s", path)
-	return path
+	return path, report
+}
+
+// anomalyRecoveryMessage is what the RECOVERY card shows: the reason on its own
+// line, the file path next, and then the whole anonymized report so it can be
+// copied straight out of the chat (the card summary truncates, so the path alone
+// left nothing readable).
+func anomalyRecoveryMessage(reason, path, report string) string {
+	lines := []string{oneLine(reason)}
+	if path != "" {
+		lines = append(lines, "report: "+path)
+	}
+	if trimmed := strings.TrimRight(report, "\n"); trimmed != "" {
+		lines = append(lines, strings.Split(trimmed, "\n")...)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func sanitizeReportKind(kind string) string {

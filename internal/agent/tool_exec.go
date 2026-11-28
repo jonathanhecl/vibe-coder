@@ -280,19 +280,22 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	streak, nudge, stop := a.inspection.observe(inspection, concrete, !result.IsError)
 	if stop {
 		// A hard inspection stop is the strongest anti-loop signal: keep an
-		// anonymized account of what the run looked like before it stopped.
-		a.writeAnomalyReport("inspection-stop",
+		// anonymized account of what the run looked like before it stopped, and
+		// show it so it can be copied out of the chat.
+		reportPath, reportBody := a.writeAnomalyReport("inspection-stop",
 			fmt.Sprintf("%d consecutive read-only calls without a state-changing action", streak))
+		if !mode.skipSessionRecord {
+			a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
+				"inspection stop: the agent kept reading without acting", reportPath, reportBody), false, nil)
+		}
 		return result, toolRan, fmt.Errorf("%w: %d consecutive read-only inspections completed without a state-changing action", ErrInspectionLoop, streak)
 	}
 	if nudge && !mode.skipSessionRecord {
 		queueOrRun(func() {
-			message := "inspection streak reached; asking the model to act on the evidence"
-			if report := a.writeAnomalyReport("inspection-nudge",
-				fmt.Sprintf("%d read-only calls in a row (nudge at %d, stop at %d)", streak, inspectionNudgeAt, inspectionLimit)); report != "" {
-				message += " · report: " + report
-			}
-			a.ui.ShowToolResult("RECOVERY", message, false, nil)
+			reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
+				fmt.Sprintf("%d read-only calls in a row (nudge at %d, stop at %d)", streak, inspectionNudgeAt, inspectionLimit))
+			a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
+				"inspection streak reached; asking the model to act on the evidence", reportPath, reportBody), false, nil)
 			a.sess.AddRuntimeReminder(inspectionNudgeMessage)
 		})
 	}

@@ -93,7 +93,15 @@ func (u *PlainUI) ShowToolResult(name, output string, isError bool, toolParams m
 		fmt.Fprintf(u.out, "%s %s %s %s%s\n", icon, header,
 			u.style.Yellow("running in background (not finished)"), arrow, u.style.Yellow(summary))
 	case warning:
-		fmt.Fprintf(u.out, "%s %s %s%s\n", icon, header, u.style.DimYellow("→ "), u.style.Yellow(summary))
+		lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+		head := ""
+		if len(lines) > 0 {
+			head = lines[0]
+		}
+		fmt.Fprintf(u.out, "%s %s %s%s\n", icon, header, u.style.DimYellow("→ "), u.style.Yellow(head))
+		for _, ln := range lines[1:] {
+			printIndented(u.out, ln)
+		}
 	default:
 		fmt.Fprintf(u.out, "%s %s %s%s\n", icon, header, arrow, summary)
 	}

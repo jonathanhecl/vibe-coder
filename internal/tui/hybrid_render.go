@@ -505,7 +505,19 @@ func (h *HybridUI) showToolResult(name, output string, isError bool, toolParams 
 			lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("running in background"),
 			h.plain.style.Yellow("→ "+summary))
 	case warning:
-		fmt.Fprintf(&body, "%s %s %s", glyph, header, h.plain.style.Yellow("→ "+summary))
+		// A recovery carries the whole anonymized report: the first line is the
+		// reason, the rest is copied from the chat (the card summary would clip
+		// the file path and leave nothing readable).
+		lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
+		head := ""
+		if len(lines) > 0 {
+			head = lines[0]
+		}
+		fmt.Fprintf(&body, "%s %s %s", glyph, header, h.plain.style.Yellow("→ "+head))
+		for _, ln := range lines[1:] {
+			body.WriteByte('\n')
+			body.WriteString("  " + ln)
+		}
 	default:
 		fmt.Fprintf(&body, "%s %s %s", glyph, header, h.plain.style.Dim("→ ")+summary)
 	}

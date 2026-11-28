@@ -221,3 +221,20 @@ func TestRecoveryCardIsYellow(t *testing.T) {
 		t.Fatalf("a recovery is not an error: %q", out)
 	}
 }
+
+// The recovery card prints the whole report under its first line, so the user can
+// copy it from the chat instead of chasing a clipped path.
+func TestRecoveryCardPrintsTheReport(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	u := &PlainUI{out: &b, style: NewStyleForTest(true)}
+	u.ShowToolResult("RECOVERY",
+		"inspection streak reached\nreport: /tmp/report.md\n# vibe anomaly report\n- kind: inspection-nudge", false, nil)
+
+	out := b.String()
+	for _, want := range []string{"inspection streak reached", "report: /tmp/report.md", "# vibe anomaly report", "- kind: inspection-nudge"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("card missing %q:\n%s", want, out)
+		}
+	}
+}

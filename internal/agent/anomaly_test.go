@@ -47,8 +47,8 @@ func TestAnomalyReportIsAnonymized(t *testing.T) {
 	}})
 	sess.AddToolResult("Bash", "error: algo privado")
 
-	path := ag.writeAnomalyReport("inspection-nudge", "8 read-only calls in a row")
-	if path == "" {
+	path, body := ag.writeAnomalyReport("inspection-nudge", "8 read-only calls in a row")
+	if path == "" || body == "" {
 		t.Fatal("no report written")
 	}
 	if filepath.Dir(path) != filepath.Join(tmp, anomalyReportDir) {
@@ -99,7 +99,23 @@ func TestAnomalyReportSkipsWithoutStateDir(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{Model: "m"}
 	ag := New(cfg, fakeClient{}, tools.NewRegistry(), permissions.NewManager(cfg), session.New(cfg), &fakeUI{})
-	if path := ag.writeAnomalyReport("inspection-stop", "14 calls"); path != "" {
-		t.Fatalf("expected no report, got %s", path)
+	if path, body := ag.writeAnomalyReport("inspection-stop", "14 calls"); path != "" || body != "" {
+		t.Fatalf("expected no report, got path=%s", path)
+	}
+}
+
+// The recovery card carries the report itself so it can be copied from the chat,
+// with the file path on its own untruncated line.
+func TestAnomalyRecoveryMessageIncludesReport(t *testing.T) {
+	t.Parallel()
+	msg := anomalyRecoveryMessage("inspection streak reached", "/tmp/report.md", "# vibe anomaly report\n- kind: x\n")
+
+	for _, want := range []string{"inspection streak reached", "report: /tmp/report.md", "# vibe anomaly report", "- kind: x"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("message missing %q:\n%s", want, msg)
+		}
+	}
+	if strings.HasSuffix(msg, "\n\n") {
+		t.Fatalf("message must not end with blank lines: %q", msg)
 	}
 }
