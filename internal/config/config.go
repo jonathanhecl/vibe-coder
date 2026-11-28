@@ -349,7 +349,7 @@ Flags:
   --ui string               UI mode (plain|cli|tui|rich)
   -p, --prompt string       One-shot prompt
   --goal                    Run -p prompt in autonomous goal mode (unattended, continues across step caps)
-  -i, --interactive         Interactive mode (with -p, keep chatting)
+  -I, --interactive         Interactive mode (with -p, keep chatting)
   -m, --model string        Model name
   --sidecar string          Sidecar model name
   --no-sidecar              Disable sidecar for this session only
@@ -360,6 +360,8 @@ Flags:
   --offline                 Enable offline mode (blocks network tools and external commands)
   --debug                   Enable debug logs
   -n, --new                 Start a new session (do not auto-resume previous session)
+  -t, --temporal            Start a temporal session (discards session history on exit)
+  -i, --isolated            Start an isolated session (stored only in the current directory)
   --resume                  Resume last session for this project
   --session-id string       Resume specific session id
   --list-sessions           List known sessions

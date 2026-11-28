@@ -73,7 +73,7 @@ func parseCLI(args []string) (cliOptions, error) {
 	fs.Var(&opts.prompt, "p", "one-shot prompt")
 	fs.Var(&opts.prompt, "prompt", "one-shot prompt")
 	fs.Var(&opts.goal, "goal", "run -p prompt in autonomous goal mode (unattended, continues across step caps)")
-	fs.Var(&opts.interactive, "i", "interactive mode")
+	fs.Var(&opts.interactive, "I", "interactive mode")
 	fs.Var(&opts.interactive, "interactive", "interactive mode")
 	fs.Var(&opts.model, "m", "model")
 	fs.Var(&opts.model, "model", "model")
@@ -96,6 +96,9 @@ func parseCLI(args []string) (cliOptions, error) {
 	fs.Var(&opts.temporal, "t", "start a temporal session (shorthand)")
 	fs.Var(&opts.isolated, "isolated", "run an isolated session stored only in the current directory")
 	fs.Var(&opts.isolated, "isolate", "run an isolated session (alias)")
+	// -i is the isolated shorthand (it matches the mode's initial); interactive
+	// keeps the capital I so both stay one letter.
+	fs.Var(&opts.isolated, "i", "run an isolated session (shorthand)")
 	fs.Var(&opts.resume, "resume", "resume session")
 	fs.Var(&opts.sessionID, "session-id", "session id")
 	fs.Var(&opts.listSessions, "list-sessions", "list sessions")

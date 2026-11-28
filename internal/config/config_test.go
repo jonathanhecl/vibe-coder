@@ -186,23 +186,23 @@ func TestLoadInteractiveFlagOrderWithPrompt(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("LOCALAPPDATA", tmp)
 
-	first, err := Load([]string{"-i", "-p", "hello"})
+	first, err := Load([]string{"-I", "-p", "hello"})
 	if err != nil {
 		t.Fatalf("load config (-i then -p): %v", err)
 	}
 	if !first.Interactive {
-		t.Fatal("expected interactive=true when -i appears before -p")
+		t.Fatal("expected interactive=true when -I appears before -p")
 	}
 	if first.Prompt != "hello" {
 		t.Fatalf("expected prompt=hello, got %q", first.Prompt)
 	}
 
-	second, err := Load([]string{"-p", "hello", "-i"})
+	second, err := Load([]string{"-p", "hello", "-I"})
 	if err != nil {
 		t.Fatalf("load config (-p then -i): %v", err)
 	}
 	if !second.Interactive {
-		t.Fatal("expected interactive=true when -i appears after -p")
+		t.Fatal("expected interactive=true when -I appears after -p")
 	}
 	if second.Prompt != "hello" {
 		t.Fatalf("expected prompt=hello, got %q", second.Prompt)
@@ -709,7 +709,7 @@ func TestIsolatedConfigPrecedence(t *testing.T) {
 	}
 
 	// 4. CLI flags: --isolated, --isolate
-	for _, flag := range []string{"--isolated", "--isolate"} {
+	for _, flag := range []string{"--isolated", "--isolate", "-i"} {
 		cfg, err = Load([]string{flag})
 		if err != nil {
 			t.Fatalf("load config with %s: %v", flag, err)
