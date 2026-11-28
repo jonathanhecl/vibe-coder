@@ -93,14 +93,18 @@ func TestAnomalyReportIsAnonymized(t *testing.T) {
 	}
 }
 
-// Without a state directory there is nowhere safe to write: the helper reports
-// nothing instead of failing the turn.
+// Without a state directory there is nowhere safe to write: the report is still
+// built for the chat, but no file is produced.
 func TestAnomalyReportSkipsWithoutStateDir(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{Model: "m"}
 	ag := New(cfg, fakeClient{}, tools.NewRegistry(), permissions.NewManager(cfg), session.New(cfg), &fakeUI{})
-	if path, body := ag.writeAnomalyReport("inspection-stop", "14 calls"); path != "" || body != "" {
-		t.Fatalf("expected no report, got path=%s", path)
+	path, body := ag.writeAnomalyReport("inspection-stop", "14 calls")
+	if path != "" {
+		t.Fatalf("expected no report file, got %s", path)
+	}
+	if body == "" {
+		t.Fatal("the report body must still be available for the chat")
 	}
 }
 
@@ -117,5 +121,41 @@ func TestAnomalyRecoveryMessageIncludesReport(t *testing.T) {
 	}
 	if strings.HasSuffix(msg, "\n\n") {
 		t.Fatalf("message must not end with blank lines: %q", msg)
+	}
+}
+
+// Temporal and isolated runs leave no trace: the report is shown in the session
+// but never written to the state directory.
+func TestAnomalyReportNotWrittenInEphemeralModes(t *testing.T) {
+	t.Parallel()
+	for name, configure := range map[string]func(*config.Config){
+		"temporal": func(c *config.Config) { c.Temporal = true },
+		"isolated": func(c *config.Config) { c.Isolated = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp := t.TempDir()
+			cfg := &config.Config{
+				Model:         "m",
+				ContextWindow: 32768,
+				Cwd:           tmp,
+				SessionsDir:   filepath.Join(tmp, "sessions"),
+				StateDir:      tmp,
+			}
+			configure(cfg)
+			sess := session.New(cfg)
+			ag := New(cfg, fakeClient{}, tools.NewRegistry(), permissions.NewManager(cfg), sess, &fakeUI{})
+
+			path, body := ag.writeAnomalyReport("inspection-nudge", "8 calls")
+			if path != "" {
+				t.Fatalf("%s run wrote a report file: %s", name, path)
+			}
+			if body == "" {
+				t.Fatalf("%s run must still build the report for the chat", name)
+			}
+			if _, err := os.Stat(filepath.Join(tmp, anomalyReportDir)); !os.IsNotExist(err) {
+				t.Fatalf("%s run created the reports directory", name)
+			}
+		})
 	}
 }

@@ -37,11 +37,21 @@ type anomalyEvent struct {
 // fired. It is best effort and never breaks the turn. The task and every path are
 // anonymized: the goal becomes a hash and each file an opaque path#N, so the
 // report can be shared without leaking the project or the request.
+//
+// Temporal and isolated runs write nothing anywhere: their promise is that the
+// run leaves no trace outside the session, so the report is returned for the
+// chat only.
 func (a *Agent) writeAnomalyReport(kind, detail string) (path, report string) {
-	if a == nil || a.cfg == nil || strings.TrimSpace(a.cfg.StateDir) == "" {
+	if a == nil || a.cfg == nil {
 		return "", ""
 	}
 	report = a.buildAnomalyReport(kind, detail)
+	if a.cfg.Temporal || a.cfg.Isolated {
+		return "", report
+	}
+	if strings.TrimSpace(a.cfg.StateDir) == "" {
+		return "", report
+	}
 	dir := filepath.Join(a.cfg.StateDir, anomalyReportDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		logger.Errorf("anomaly report: create dir: %v", err)
