@@ -3,6 +3,7 @@ package agent
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,6 +30,9 @@ type anomalyEvent struct {
 	Tool    string
 	PathID  string
 	Ext     string
+	Sig     string
+	Range   string
+	Cached  bool
 	Failed  bool
 	HasPath bool
 }
@@ -139,6 +143,27 @@ func (a *Agent) buildAnomalyReport(kind, detail string) string {
 	fmt.Fprintf(&b, "- provider kind: %s\n", providerKindForReport(a.cfg))
 	fmt.Fprintf(&b, "- context window: %d, max tokens: %d, keep tool results: %d\n", window, a.cfg.MaxTokens, a.keepToolResults())
 	fmt.Fprintf(&b, "- session: %s, messages: %d, estimated tokens: %d, tool calls this turn: %d\n", sessionID, messages, estimated, a.ToolCallsThisTurn())
+	if a.side != nil {
+		fmt.Fprintf(&b, "- sidecar: %t\n", a.side.Enabled())
+	}
+	if compactions, lastErr := a.compactionSnapshot(); compactions > 0 || lastErr != "" {
+		fmt.Fprintf(&b, "- compactions: %d, last error: %s\n", compactions, lastErr)
+	}
+	budget := a.computeBudget(a.buildSystemPrompt())
+	if budget.Transcript > 0 {
+		fmt.Fprintf(&b, "- transcript budget: %d, compacts at: %d\n", budget.Transcript, a.transcriptFullAt(budget.Transcript))
+		if a.sess != nil {
+			hist := a.sess.MessagesReadOnly()
+			masked, maskedCount := maskToolResults(hist, a.maskBeforeForState(hist, a.sess.Generation(), budget.Transcript))
+			elided := 0
+			for i := range masked {
+				if i < len(hist) && len(hist[i].Content) > len(masked[i].Content) {
+					elided += len(hist[i].Content) - len(masked[i].Content)
+				}
+			}
+			fmt.Fprintf(&b, "- wire masking: %d results elided, %d bytes hidden\n", maskedCount, elided)
+		}
+	}
 	fmt.Fprintf(&b, "- goal: sha256:%s (%d chars, %d words)\n", goalHash, len([]rune(goal)), len(strings.Fields(goal)))
 	if inProgress, pending := a.openTodoItems(); len(inProgress)+len(pending) > 0 {
 		fmt.Fprintf(&b, "- checklist: %d in progress, %d pending\n", len(inProgress), len(pending))
@@ -182,7 +207,23 @@ func (a *Agent) buildAnomalyReport(kind, detail string) string {
 			if ev.Failed {
 				outcome = "failed"
 			}
-			fmt.Fprintf(&b, "- %s %s %s\n", ev.Tool, target, outcome)
+			if ev.Cached {
+				outcome += " cached"
+			}
+			extra := ""
+			if ev.Sig != "" {
+				extra = " " + ev.Sig
+			}
+			if ev.Range != "" {
+				extra += " " + ev.Range
+			}
+			fmt.Fprintf(&b, "- %s%s %s %s\n", ev.Tool, extra, target, outcome)
+		}
+	}
+	if repeats := repeatedSignatures(events); len(repeats) > 0 {
+		b.WriteString("\n## repeated calls\n")
+		for _, line := range repeats {
+			fmt.Fprintf(&b, "- %s\n", line)
 		}
 	}
 	b.WriteString("\nNo task text, file name, command or output is included in this report.\n")
@@ -215,6 +256,9 @@ func (a *Agent) collectAnomalyStats() (map[string]int, map[string]int, []anomaly
 	for _, m := range hist {
 		if m.Role == "tool" {
 			resultBytes += len(m.Content)
+			if strings.HasPrefix(strings.TrimSpace(m.Content), "[already in context]") && lastEvent >= 0 {
+				events[lastEvent].Cached = true
+			}
 			if looksLikeToolError(m.Content) {
 				failures++
 				if lastEvent >= 0 {
@@ -229,7 +273,7 @@ func (a *Agent) collectAnomalyStats() (map[string]int, map[string]int, []anomaly
 				name = "unknown"
 			}
 			tools[name]++
-			ev := anomalyEvent{Tool: name}
+			ev := anomalyEvent{Tool: name, Sig: reportCallSignature(call, nextPathID), Range: reportCallRange(call)}
 			if path := toolCallPath(call); path != "" {
 				ev.HasPath = true
 				ev.PathID = nextPathID(path)
@@ -261,6 +305,124 @@ func toolCallPath(call ollama.MessageToolCall) string {
 		}
 	}
 	return ""
+}
+
+// toolCallSignature fingerprints a call: the tool plus every argument, with
+// paths replaced by their report id and free text by a short hash. Two identical
+// inspections look identical, which is exactly what a loop needs to show.
+func reportCallSignature(call ollama.MessageToolCall, pathID func(string) string) string {
+	args := call.Function.Arguments
+	if len(args) == 0 {
+		return "sig#" + shortHash(call.Function.Name)
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys)+1)
+	parts = append(parts, strings.ToLower(call.Function.Name))
+	for _, k := range keys {
+		switch v := args[k].(type) {
+		case string:
+			if isReportPathKey(k) {
+				parts = append(parts, k+"="+pathID(v))
+			} else {
+				parts = append(parts, k+"=#"+shortHash(v))
+			}
+		default:
+			raw, err := json.Marshal(v)
+			if err != nil {
+				continue
+			}
+			parts = append(parts, k+"="+string(raw))
+		}
+	}
+	return "sig#" + shortHash(strings.Join(parts, "\x1f"))
+}
+
+func isReportPathKey(key string) bool {
+	switch key {
+	case "file_path", "path", "notebook_path", "target_directory":
+		return true
+	}
+	return false
+}
+
+// toolCallRange names the slice of a file a Read asked for; line numbers are not
+// identifying and tell a chunked scan from a repeated single range.
+func reportCallRange(call ollama.MessageToolCall) string {
+	args := call.Function.Arguments
+	if len(args) == 0 {
+		return ""
+	}
+	start := intFromArg(args["start_line"])
+	end := intFromArg(args["end_line"])
+	limit := intFromArg(args["limit"])
+	switch {
+	case start > 0 || end > 0:
+		if end > 0 {
+			return fmt.Sprintf("lines %d-%d", start, end)
+		}
+		return fmt.Sprintf("lines %d-", start)
+	case limit > 0:
+		return fmt.Sprintf("limit %d", limit)
+	}
+	if maxBytes := intFromArg(args["max_bytes"]); maxBytes > 0 {
+		return fmt.Sprintf("max %dB", maxBytes)
+	}
+	return ""
+}
+
+func intFromArg(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	case int64:
+		return int(n)
+	}
+	return 0
+}
+
+// repeatedSignatures reports calls that repeated exactly, most frequent first.
+func repeatedSignatures(events []anomalyEvent) []string {
+	counts := map[string]int{}
+	labels := map[string]string{}
+	for _, ev := range events {
+		if ev.Sig == "" {
+			continue
+		}
+		counts[ev.Sig]++
+		if labels[ev.Sig] == "" {
+			labels[ev.Sig] = ev.Tool
+			if ev.HasPath {
+				labels[ev.Sig] += " " + ev.PathID
+			}
+		}
+	}
+	type row struct {
+		sig   string
+		count int
+	}
+	rows := make([]row, 0, len(counts))
+	for sig, count := range counts {
+		if count > 1 {
+			rows = append(rows, row{sig, count})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].count != rows[j].count {
+			return rows[i].count > rows[j].count
+		}
+		return rows[i].sig < rows[j].sig
+	})
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, fmt.Sprintf("%s ×%d (%s)", r.sig, r.count, labels[r.sig]))
+	}
+	return out
 }
 
 func reportExtension(path string) string {

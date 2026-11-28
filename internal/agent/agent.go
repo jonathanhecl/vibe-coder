@@ -118,6 +118,11 @@ type Agent struct {
 	// lastUsage holds the provider-reported token usage of the most recent
 	// chat stream (nil until the first done chunk with usage arrives).
 	lastUsage *ollama.Usage
+	// compactionCount and lastCompactionErr explain a thrashing session in the
+	// anomaly report: a compaction that keeps failing is why reads get elided
+	// and the model asks for them again.
+	compactionCount   int
+	lastCompactionErr string
 	// lastStop records how the provider ended the reply that just streamed,
 	// so a tool call whose arguments end mid-JSON is reported as truncation
 	// instead of a malformed call.

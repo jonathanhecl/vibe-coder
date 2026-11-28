@@ -159,3 +159,36 @@ func TestAnomalyReportNotWrittenInEphemeralModes(t *testing.T) {
 		})
 	}
 }
+
+// The report fingerprints calls: two identical inspections show the same
+// signature and land in "repeated calls", which is what a read loop looks like.
+func TestAnomalyReportShowsRepeatedCalls(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	cfg := &config.Config{Model: "m", ContextWindow: 65536, Cwd: tmp, SessionsDir: filepath.Join(tmp, "s"), StateDir: tmp}
+	sess := session.New(cfg)
+	ag := New(cfg, fakeClient{}, tools.NewRegistry(), permissions.NewManager(cfg), sess, &fakeUI{})
+
+	read := func(start, end int) {
+		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
+			Function: ollama.MessageToolCallFunction{
+				Name:      "Read",
+				Arguments: map[string]any{"file_path": "/proj/app.js", "start_line": float64(start), "end_line": float64(end)},
+			},
+		}})
+		sess.AddToolResult("Read", "contenido")
+	}
+	read(1, 40)
+	read(1, 40)
+	read(80, 120)
+
+	_, body := ag.writeAnomalyReport("inspection-nudge", "8 calls")
+	for _, want := range []string{"## repeated calls", "×2 (Read path#1)", "lines 80-120", "lines 1-40"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("report missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "contenido") {
+		t.Fatalf("report leaked tool output:\n%s", body)
+	}
+}

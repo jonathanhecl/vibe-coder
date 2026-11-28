@@ -202,12 +202,14 @@ func (a *Agent) compactBestEffort(ctx context.Context) {
 	keepTailTokens := budget.Transcript * 40 / 100
 	if err := a.sess.CompactTo(ctx, keepTailTokens); err != nil {
 		logger.Errorf("context compaction failed: %v", err)
+		a.noteCompaction(err)
 		return
 	}
 	if a.sess.Generation() == gen {
 		// CompactTo was a no-op (nothing older than the kept tail).
 		return
 	}
+	a.noteCompaction(nil)
 	a.compactedPending.Store(true)
 	if a.metrics != nil {
 		a.metrics.NoteCompaction()
@@ -253,6 +255,32 @@ func (a *Agent) refreshRecalledMemory(ctx context.Context) {
 // CompactNow forces an immediate compaction against the agent's computed
 // transcript budget (accounting for system prompt and native tool schema
 // overhead) and marks the session for memory recall on the next turn.
+// noteCompaction records the outcome for the anomaly report. A session that
+// keeps failing to compact is why old reads get elided and the model re-reads.
+func (a *Agent) noteCompaction(err error) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err != nil {
+		a.lastCompactionErr = oneLine(err.Error())
+		return
+	}
+	a.compactionCount++
+	a.lastCompactionErr = ""
+}
+
+// compactionSnapshot returns the recorded compaction outcome.
+func (a *Agent) compactionSnapshot() (count int, lastErr string) {
+	if a == nil {
+		return 0, ""
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.compactionCount, a.lastCompactionErr
+}
+
 func (a *Agent) CompactNow(ctx context.Context) error {
 	if a == nil || a.sess == nil || a.cfg == nil {
 		return nil
@@ -261,9 +289,11 @@ func (a *Agent) CompactNow(ctx context.Context) error {
 	budget := a.computeBudget(a.buildSystemPrompt())
 	keepTailTokens := budget.Transcript * 40 / 100
 	if err := a.sess.CompactTo(ctx, keepTailTokens); err != nil {
+		a.noteCompaction(err)
 		return err
 	}
 	if a.sess.Generation() != gen {
+		a.noteCompaction(nil)
 		a.compactedPending.Store(true)
 		if a.metrics != nil {
 			a.metrics.NoteCompaction()
