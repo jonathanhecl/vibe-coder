@@ -40,7 +40,8 @@ func helpGroups() []helpGroup {
 			{"/tasks, /bg", "list background tasks (/tasks kill <id> to stop)"},
 		}},
 		{"Model", [][2]string{
-			{"/models [PROVIDER]", "list a provider's models, numbered and tagged"},
+			{"/models", "list every configured provider's models, numbered and tagged"},
+			{"/models [PROVIDER]", "list one provider's models, numbered and tagged"},
 			{"/think", "show the thinking level and model capability"},
 			{"/think off|low|medium|high|max|on", "set thinking effort for this session"},
 			{"/sidecar on|off", "toggle the sidecar for this session"},

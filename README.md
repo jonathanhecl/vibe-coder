@@ -839,7 +839,7 @@ A **provider** is a named, reusable endpoint (`ollama` by default). A **role** b
 - `/provider <NAME> kind <ollama|openai>` — force the protocol; otherwise it is inferred from the endpoint (`/v1` → openai)
 - `/provider <NAME> test` — check reachability and count the models the provider reports
 - `/provider <NAME> remove` — remove a provider (refused while a role is bound to it)
-- `/models [PROVIDER]` — list that provider's models, numbered and tagged with colored capability tags (`PROVIDER` defaults to `ollama`)
+- `/models [PROVIDER]` — list every configured provider's models, numbered and tagged with colored capability tags, or only the named provider's. `/setmodel <provider> <role> <number|name>` picks from those numbers (they restart at 1 per provider)
 - `/setmodel [PROVIDER] <role> <number|name>` — bind a role to a model by list number or by name (`PROVIDER` defaults to `ollama`, so `/setmodel main 5` works as before)
 - `/setmodel [PROVIDER] <role> off` — unbind a role
 - `/setmodel` — show the current role assignments and usage
@@ -866,7 +866,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 
 ### Model
 
-- `/models [PROVIDER]` — list the provider's models, numbered and tagged
+- `/models [PROVIDER]` — list all providers' models (or just the named one), numbered and tagged
 - `/setmodel [PROVIDER] <role> <number|name>` — bind a role to a model
 - `/think` — show the thinking level and model capability
 - `/think off|low|medium|high|max|on` — set thinking effort for this session (`/save` persists it; on Ollama it travels as the native `think` field, on an OpenAI-compatible provider as `reasoning_effort` plus the template's `enable_thinking` switch for `off`)

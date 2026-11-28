@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
@@ -109,6 +110,10 @@ func (c *Ctx) providerClient(p config.Provider) ollama.Client {
 // providerModels lists the models a provider offers. The default provider
 // reuses the shared client and its startup cache; a named provider gets its own
 // client so two providers never share a connection by accident.
+// modelsListTimeout bounds one provider's listing so a provider that is offline
+// cannot hold the whole command for a minute.
+const modelsListTimeout = 5 * time.Second
+
 func (c *Ctx) providerModels(ctx context.Context, p config.Provider) ([]ollama.Model, error) {
 	if config.NormalizeProviderName(p.Name) == config.DefaultProviderName {
 		return c.installedModels(ctx), nil
@@ -117,7 +122,7 @@ func (c *Ctx) providerModels(ctx context.Context, p config.Provider) ([]ollama.M
 	if client == nil {
 		return nil, fmt.Errorf("no endpoint configured")
 	}
-	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	listCtx, cancel := context.WithTimeout(ctx, modelsListTimeout)
 	defer cancel()
 	return client.Tags(listCtx)
 }
@@ -615,32 +620,92 @@ func removeProviderCommand(c *Ctx, args []string) error {
 
 // runModelsCommand lists a provider's models, numbered, with colored capability
 // tags and the roles currently using each one.
+// runModelsCommand lists models. With a provider name it lists that provider;
+// without one it lists every configured provider, because that is the list
+// /setmodel picks from ("/setmodel <provider> <role> <number>").
 func runModelsCommand(c *Ctx, args []string) error {
 	if len(args) > 1 {
-		fmt.Fprintln(c.Out, "Usage: /models [PROVIDER] (PROVIDER defaults to ollama)")
+		fmt.Fprintln(c.Out, "Usage: /models [PROVIDER] (no argument lists every configured provider)")
 		return nil
 	}
-	name := config.DefaultProviderName
 	if len(args) == 1 {
-		name = config.NormalizeProviderName(args[0])
+		return c.printProviderModels(config.NormalizeProviderName(args[0]))
 	}
+
+	names := c.Cfg.ProviderNames()
+	if len(names) == 0 {
+		fmt.Fprintln(c.Out, "No providers configured. Add one with: /provider add <NAME> <endpoint>")
+		return nil
+	}
+
+	type listed struct {
+		provider config.Provider
+		models   []ollama.Model
+		err      error
+	}
+	results := make([]listed, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		provider, ok := c.Cfg.Provider(name)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		// Listing runs concurrently: an offline provider costs its own timeout,
+		// not the sum of every provider's.
+		go func(i int, provider config.Provider) {
+			defer wg.Done()
+			models, err := c.providerModels(context.Background(), provider)
+			results[i] = listed{provider: provider, models: models, err: err}
+		}(i, provider)
+	}
+	wg.Wait()
+
+	for i, r := range results {
+		if r.provider.Name == "" {
+			continue
+		}
+		if i > 0 {
+			fmt.Fprintln(c.Out)
+		}
+		c.printModelSection(r.provider, r.models, r.err)
+	}
+	fmt.Fprintln(c.Out)
+	fmt.Fprintln(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; run /save to persist.")
+	return nil
+}
+
+// printProviderModels renders one named provider's list, or the usage hint when
+// the name is unknown.
+func (c *Ctx) printProviderModels(name string) error {
 	provider, ok := c.Cfg.Provider(name)
 	if !ok {
 		fmt.Fprintf(c.Out, "Unknown provider %q. Configured providers: %s.\n", name, strings.Join(c.Cfg.ProviderNames(), ", "))
 		return nil
 	}
 	models, err := c.providerModels(context.Background(), provider)
+	c.printModelSection(provider, models, err)
+	if err == nil && len(models) > 0 {
+		fmt.Fprintln(c.Out)
+		fmt.Fprintln(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; run /save to persist.")
+	}
+	return nil
+}
+
+// printModelSection is one provider's block: a titled, numbered model list with
+// the roles already bound to each model.
+func (c *Ctx) printModelSection(provider config.Provider, models []ollama.Model, err error) {
 	if err != nil {
-		fmt.Fprintf(c.Out, "Could not list models from %s (%s): %v\n", provider.Name, provider.Endpoint, err)
-		return nil
+		fmt.Fprintf(c.Out, "Models on %s (%s): could not list: %v\n", provider.Name, provider.Endpoint, err)
+		return
 	}
 	if len(models) == 0 {
 		if provider.Name == config.DefaultProviderName {
-			fmt.Fprintln(c.Out, "No installed models reported by /api/tags.")
+			fmt.Fprintf(c.Out, "Models on %s (%s): no installed models reported by /api/tags.\n", provider.Name, provider.Endpoint)
 		} else {
-			fmt.Fprintf(c.Out, "No models reported by %s (%s).\n", provider.Name, provider.Endpoint)
+			fmt.Fprintf(c.Out, "Models on %s (%s): no models reported.\n", provider.Name, provider.Endpoint)
 		}
-		return nil
+		return
 	}
 	c.printModelRows(models, fmt.Sprintf("Models on %s (%d)", provider.Name, len(models)), func(m ollama.Model) string {
 		roles := c.rolesForModel(provider.Name, m.Name)
@@ -649,9 +714,6 @@ func runModelsCommand(c *Ctx, args []string) error {
 		}
 		return "(" + strings.Join(roles, " · ") + ")"
 	})
-	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; run /save to persist.")
-	return nil
 }
 
 // resolveModelChoice maps a numbered or named argument to a model. A number out

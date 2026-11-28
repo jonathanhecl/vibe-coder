@@ -386,3 +386,45 @@ func TestSetModelEmbeddingRoleIsStoredAndValidated(t *testing.T) {
 		t.Fatalf("expected a confirmation, got %q", out.String())
 	}
 }
+
+// /models without an argument lists every configured provider, because that is
+// the list /setmodel picks from. One offline provider must not hide the others.
+func TestModelsCommandListsEveryProvider(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"models": []map[string]any{
+				{"name": "local-coder:7b", "capabilities": []string{"completion", "tools"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	ctx, cfg, out := newProviderTestCtx(t)
+	ctx.Models = ollama.NewHTTP(srv.URL)
+	addTestProvider(t, cfg, "local", srv.URL, config.ProviderOllama)
+	// A provider that is down must report its own error without stopping the list.
+	addTestProvider(t, cfg, "dead", "http://127.0.0.1:1", config.ProviderOllama)
+
+	if _, _, err := Dispatch(ctx, "/models"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	got := out.String()
+	for _, want := range []string{
+		"Models on dead",
+		"could not list",
+		"Models on local (1)",
+		"local-coder:7b",
+		"Models on ollama",
+		"/setmodel <provider> <role>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("output missing %q:\n%s", want, got)
+		}
+	}
+}
