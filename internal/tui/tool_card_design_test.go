@@ -201,3 +201,23 @@ func TestToolAccentIsNotTheUserGreen(t *testing.T) {
 		t.Fatal("the tool arrow must use the same accent")
 	}
 }
+
+// A recovery card is a warning: amber, with the report path in the same color,
+// so it does not pass as another successful tool.
+func TestRecoveryCardIsYellow(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	u := &PlainUI{out: &b, style: NewStyleForTest(true)}
+	u.ShowToolResult("RECOVERY", "inspection streak reached · report: /tmp/report.md", false, nil)
+
+	out := b.String()
+	if !strings.Contains(out, "\x1b[1m\x1b[33mRECOVERY") {
+		t.Fatalf("recovery header must be bold yellow: %q", out)
+	}
+	if !strings.Contains(out, "\x1b[33m") || !strings.Contains(out, "/tmp/report.md") {
+		t.Fatalf("recovery text must be yellow: %q", out)
+	}
+	if strings.Contains(out, "\x1b[31m") {
+		t.Fatalf("a recovery is not an error: %q", out)
+	}
+}

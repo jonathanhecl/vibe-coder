@@ -465,6 +465,9 @@ func (h *HybridUI) showToolResult(name, output string, isError bool, toolParams 
 	}
 
 	background := (name == "BackgroundRun" || name == "BackgroundStatus") && strings.Contains(output, "STILL RUNNING")
+	// A recovery card marks the run correcting itself: amber rail and glyph, so
+	// it reads as a warning and not as another successful tool.
+	warning := name == "RECOVERY" && !isError
 	borderColor := hybridToolColor
 	glyph := lipgloss.NewStyle().Foreground(hybridToolColor).Bold(true).Render("✓")
 	if isError {
@@ -473,11 +476,17 @@ func (h *HybridUI) showToolResult(name, output string, isError bool, toolParams 
 	} else if background {
 		borderColor = lipgloss.Color("214")
 		glyph = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true).Render("⏳")
+	} else if warning {
+		borderColor = lipgloss.Color("214")
+		glyph = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true).Render("⚠")
 	}
 
 	header := toolHeader(h.plain.style, name, toolParams)
 	if toolParams == nil && h.plain.pendingActive && h.plain.pendingTool == name {
 		header = h.plain.pendingHeader
+	}
+	if warning {
+		header = h.plain.style.BoldYellow("RECOVERY")
 	}
 
 	summary := toolResultSummary(h.plain.style, name, output, isError, toolParams)
@@ -495,6 +504,8 @@ func (h *HybridUI) showToolResult(name, output string, isError bool, toolParams 
 		fmt.Fprintf(&body, "%s %s %s %s", glyph, header,
 			lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render("running in background"),
 			h.plain.style.Yellow("→ "+summary))
+	case warning:
+		fmt.Fprintf(&body, "%s %s %s", glyph, header, h.plain.style.Yellow("→ "+summary))
 	default:
 		fmt.Fprintf(&body, "%s %s %s", glyph, header, h.plain.style.Dim("→ ")+summary)
 	}

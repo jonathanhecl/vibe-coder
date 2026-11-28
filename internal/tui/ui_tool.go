@@ -52,10 +52,15 @@ func (u *PlainUI) ShowToolResult(name, output string, isError bool, toolParams m
 		icon = iconShell
 	}
 	background := (name == "BackgroundRun" || name == "BackgroundStatus") && strings.Contains(output, "STILL RUNNING")
+	// A recovery card is a warning, not a result: it marks the run correcting
+	// itself, so it wears amber instead of the normal tool accent.
+	warning := name == "RECOVERY" && !isError
 	if isError {
 		icon = u.style.BoldRed(iconErr)
 	} else if background {
 		icon = u.style.Yellow("⏳")
+	} else if warning {
+		icon = u.style.BoldYellow("⚠")
 	}
 
 	// The final header is rendered from the params, not reused from the pending
@@ -64,6 +69,9 @@ func (u *PlainUI) ShowToolResult(name, output string, isError bool, toolParams m
 	header := toolHeader(u.style, name, toolParams)
 	if toolParams == nil && u.pendingActive && u.pendingTool == name {
 		header = u.pendingHeader
+	}
+	if warning {
+		header = u.style.BoldYellow("RECOVERY")
 	}
 
 	summary := toolResultSummary(u.style, name, output, isError, toolParams)
@@ -84,6 +92,8 @@ func (u *PlainUI) ShowToolResult(name, output string, isError bool, toolParams m
 		arrow = u.style.DimYellow("→ ")
 		fmt.Fprintf(u.out, "%s %s %s %s%s\n", icon, header,
 			u.style.Yellow("running in background (not finished)"), arrow, u.style.Yellow(summary))
+	case warning:
+		fmt.Fprintf(u.out, "%s %s %s%s\n", icon, header, u.style.DimYellow("→ "), u.style.Yellow(summary))
 	default:
 		fmt.Fprintf(u.out, "%s %s %s%s\n", icon, header, arrow, summary)
 	}
