@@ -213,9 +213,9 @@ func TestHybridAskModelSelectionCustomAndEscape(t *testing.T) {
 func TestHybridUINonTTYDelegationAndState(t *testing.T) {
 	var out bytes.Buffer
 	plain := &PlainUI{
-		out:    &out,
-		reader: bufio.NewReader(strings.NewReader("hello from pipe\n")),
-		stopCh: make(chan struct{}),
+		out:     &out,
+		reader:  bufio.NewReader(strings.NewReader("hello from pipe\n")),
+		stopCh:  make(chan struct{}),
 		history: &inputHistory{},
 	}
 	h := &HybridUI{plain: plain, status: StatusInfo{ContextPct: -1}}

@@ -38,6 +38,12 @@ type promptCapture struct {
 
 	draft []rune
 	queue []string
+	// phase is what the agent is doing right now, shown as a tag in the box's
+	// top border so a working/thinking run is obvious without reading the
+	// spinner.
+	phase      runPhase
+	phaseLabel string
+	phaseSince time.Time
 	// holdOnce makes the next GetInput show the queue instead of running it.
 	// Used after a cancellation: Ctrl+C stops the work, it does not mean "run
 	// what I queued anyway".
@@ -82,6 +88,73 @@ func (c *promptCapture) available() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.raw != nil
+}
+
+// runPhase is the coarse state of the turn, rendered as the input box's tag.
+type runPhase int
+
+const (
+	phaseIdle runPhase = iota
+	phaseWaiting
+	phaseThinking
+	phaseWorking
+	phaseTool
+)
+
+// setPhase records what the agent is doing. The next paint shows it in the box
+// title; callers set it from the events they already emit. A repeated call with
+// the same phase keeps the clock running (a stream must not reset it per token).
+func (c *promptCapture) setPhase(phase runPhase, label string) {
+	c.applyPhase(phase, label, false)
+}
+
+// restartPhase records a phase whose clock starts over even when the phase is
+// unchanged: a new wait or a new tool call is new progress.
+func (c *promptCapture) restartPhase(phase runPhase, label string) {
+	c.applyPhase(phase, label, true)
+}
+
+func (c *promptCapture) applyPhase(phase runPhase, label string, restart bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !restart && c.phase == phase && c.phaseLabel == label {
+		return
+	}
+	c.phase = phase
+	c.phaseLabel = label
+	c.phaseSince = time.Now()
+}
+
+// phaseTitleLocked renders the state tag: a colored dot, the phase and how long
+// it has been in it, so "no output for a while" reads as progress, not a hang.
+func (c *promptCapture) phaseTitleLocked() string {
+	var color string
+	var text string
+	switch c.phase {
+	case phaseWaiting:
+		color, text = "81", "waiting"
+	case phaseThinking:
+		color, text = "63", "thinking"
+	case phaseWorking:
+		color, text = "42", "working"
+	case phaseTool:
+		name := strings.TrimSpace(c.phaseLabel)
+		if name == "" {
+			name = "tool"
+		}
+		if len([]rune(name)) > 16 {
+			name = string([]rune(name)[:15]) + "…"
+		}
+		color, text = "74", "running "+name
+	default:
+		return ""
+	}
+	style := lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Bold(true)
+	elapsed := ""
+	if !c.phaseSince.IsZero() {
+		elapsed = " · " + formatElapsed(time.Since(c.phaseSince))
+	}
+	return style.Render("● "+text) + lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)
 }
 
 // setEnabled turns capture on for a run and clears the painted line when it ends.
@@ -489,7 +562,7 @@ func (c *promptCapture) boxLocked() (string, int) {
 		wrapped[len(wrapped)-1] = last
 	}
 
-	box := renderRoundedBox(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth)
+	box := renderTitledBox(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked())
 	return box, strings.Count(box, "\n") + 1
 }
 

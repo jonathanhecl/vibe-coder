@@ -138,6 +138,7 @@ func (u *PlainUI) runSpinner(sp *spinner) {
 // operation (e.g. the first token from Ollama). It is a no-op in non-TTY
 // modes. Calling it while a spinner is already running replaces the label.
 func (u *PlainUI) StartWaiting(label string) {
+	u.capture.restartPhase(phaseWaiting, "")
 	u.startSpinner(u.style.Dim(label))
 }
 

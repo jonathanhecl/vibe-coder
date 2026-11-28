@@ -520,6 +520,17 @@ func renderLeftRailBlock(body string, borderColor lipgloss.Color, marginLeft int
 // around lines, wrapping any wide or ANSI-styled lines to innerWidth so the
 // box never expands past the terminal width.
 func renderRoundedBox(lines []string, borderStyle lipgloss.Style, boxWidth int) string {
+	return renderBoxWithTitle(lines, borderStyle, boxWidth, "")
+}
+
+// renderTitledBox draws the same box with a label embedded in the top border, so
+// a state tag ("thinking", "working") lives on the input box instead of taking
+// another transcript row.
+func renderTitledBox(lines []string, borderStyle lipgloss.Style, boxWidth int, title string) string {
+	return renderBoxWithTitle(lines, borderStyle, boxWidth, title)
+}
+
+func renderBoxWithTitle(lines []string, borderStyle lipgloss.Style, boxWidth int, title string) string {
 	innerWidth := boxWidth - 4 // "│ " + content + " │"
 	if innerWidth < 2 {
 		innerWidth = 2
@@ -528,6 +539,18 @@ func renderRoundedBox(lines []string, borderStyle lipgloss.Style, boxWidth int) 
 
 	horiz := strings.Repeat("─", boxWidth-2)
 	top := borderStyle.Render("╭" + horiz + "╮")
+	if strings.TrimSpace(title) != "" {
+		maxTitle := boxWidth - 7
+		if maxTitle < 3 {
+			maxTitle = 3
+		}
+		title = truncateANSIWidth(title, maxTitle)
+		fill := boxWidth - 5 - displayWidth(title)
+		if fill < 0 {
+			fill = 0
+		}
+		top = borderStyle.Render("╭─") + " " + title + " " + borderStyle.Render(strings.Repeat("─", fill)+"╮")
+	}
 	bottom := borderStyle.Render("╰" + horiz + "╯")
 	leftRail := borderStyle.Render("│")
 	rightRail := borderStyle.Render("│")

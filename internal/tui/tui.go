@@ -261,6 +261,7 @@ func (u *PlainUI) SeedHistory(entries []string) {
 // footer measures that turn instead of the whole session. The runtime calls it
 // once per turn, before the agent starts working.
 func (u *PlainUI) StartTurn() {
+	u.capture.setPhase(phaseIdle, "")
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.turnStart = time.Now()

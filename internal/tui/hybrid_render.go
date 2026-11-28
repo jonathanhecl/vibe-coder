@@ -316,6 +316,7 @@ func (h *HybridUI) streamThinking(text string) {
 	if h.plain.cfg != nil && h.plain.cfg.OllamaHideThink {
 		return
 	}
+	h.plain.capture.setPhase(phaseThinking, "")
 	h.plain.stopSpinner()
 	h.plain.mu.Lock()
 	defer h.plain.mu.Unlock()
@@ -344,6 +345,7 @@ func (h *HybridUI) streamAssistant(text string) {
 		h.plain.StreamAssistant(text)
 		return
 	}
+	h.plain.capture.setPhase(phaseWorking, "")
 	h.plain.stopSpinner()
 	h.plain.mu.Lock()
 	defer h.plain.mu.Unlock()

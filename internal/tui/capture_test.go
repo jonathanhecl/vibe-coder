@@ -332,3 +332,45 @@ func TestCaptureBoxIsClearedByRows(t *testing.T) {
 		t.Fatalf("content missing: %q", out)
 	}
 }
+
+// The box carries the turn state in its top border: thinking, working or the
+// running tool, so a slow run is visibly doing something.
+func TestCaptureBoxShowsPhaseTag(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	boxFor := func() string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		box, _ := c.boxLocked()
+		return stripTestANSI(box)
+	}
+
+	c.setPhase(phaseThinking, "")
+	if got := boxFor(); !strings.Contains(got, "● thinking") {
+		t.Fatalf("thinking tag missing:\n%s", got)
+	}
+
+	c.setPhase(phaseWorking, "")
+	if got := boxFor(); !strings.Contains(got, "● working") || strings.Contains(got, "thinking") {
+		t.Fatalf("working tag missing:\n%s", got)
+	}
+
+	c.setPhase(phaseTool, "BackgroundRun")
+	if got := boxFor(); !strings.Contains(got, "running BackgroundRun") {
+		t.Fatalf("tool tag missing:\n%s", got)
+	}
+
+	c.setPhase(phaseIdle, "")
+	if got := boxFor(); strings.Contains(got, "●") {
+		t.Fatalf("idle box must have no tag:\n%s", got)
+	}
+
+	// The tag lives in the top border: both border rows keep the box width.
+	c.setPhase(phaseThinking, "")
+	lines := strings.Split(boxFor(), "\n")
+	if len(lines) < 2 || displayWidth(lines[0]) != displayWidth(lines[1]) {
+		t.Fatalf("titled box rows differ in width:\n%s", strings.Join(lines, "\n"))
+	}
+}

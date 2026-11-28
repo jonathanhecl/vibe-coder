@@ -16,6 +16,7 @@ import (
 // In non-TTY mode (NO_COLOR / redirected stdout / tests) we just record the
 // pending state without animation; the result line is printed verbatim.
 func (u *PlainUI) ShowToolCall(name string, params map[string]any) {
+	u.capture.restartPhase(phaseTool, name)
 	u.stopSpinner()
 	u.mu.Lock()
 

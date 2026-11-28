@@ -20,6 +20,7 @@ func stripToolEnvelopes(s string) string { return toolEnvelopeRE.ReplaceAllStrin
 // It also strips tool-call XML envelopes so the user never sees raw <invoke>
 // tags even if the upstream streaming filter misses an edge case.
 func (u *PlainUI) StreamAssistant(text string) {
+	u.capture.setPhase(phaseWorking, "")
 	u.stopSpinner()
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -181,6 +182,7 @@ func (u *PlainUI) StreamThinking(text string) {
 	if text == "" {
 		return
 	}
+	u.capture.setPhase(phaseThinking, "")
 	if u.cfg != nil && u.cfg.OllamaHideThink {
 		return
 	}
