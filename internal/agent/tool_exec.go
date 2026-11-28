@@ -277,7 +277,14 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	if _, loop := a.noProgress.observe(callSig, outputSig); loop {
 		return result, toolRan, fmt.Errorf("%w: %s produced identical output %d times in a row", ErrNoProgress, toolName, noProgressLimit)
 	}
-	streak, nudge, stop := a.inspection.observe(inspection, concrete, !result.IsError)
+	// A read-only call that inspects something new this turn is evidence, not a
+	// stall: it clears the streak instead of feeding it. Repeated ranges/queries
+	// and read-only shell commands are what the guard counts.
+	newEvidence := false
+	if inspection && !concrete && !strings.EqualFold(toolName, "Bash") {
+		newEvidence = a.markInspectionEvidence(callSig)
+	}
+	streak, nudge, stop := a.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
 	if stop {
 		// A hard inspection stop is the strongest anti-loop signal: keep an
 		// anonymized account of what the run looked like before it stopped, and

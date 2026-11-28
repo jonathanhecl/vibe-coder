@@ -178,7 +178,7 @@ func TestInspectionGuardResetsOnlyOnSuccessfulConcreteAction(t *testing.T) {
 	g := new(inspectionGuard)
 	nudged := false
 	for i := 0; i < inspectionLimit-1; i++ {
-		streak, nudge, stop := g.observe(true, false, true)
+		streak, nudge, stop := g.observe(true, false, true, false)
 		if stop {
 			t.Fatalf("inspection guard stopped early at %d", streak)
 		}
@@ -192,16 +192,16 @@ func TestInspectionGuardResetsOnlyOnSuccessfulConcreteAction(t *testing.T) {
 	if !nudged {
 		t.Fatal("expected inspection nudge before hitting hard limit")
 	}
-	if streak, _, stop := g.observe(false, true, false); stop || streak != inspectionLimit-1 {
+	if streak, _, stop := g.observe(false, true, false, false); stop || streak != inspectionLimit-1 {
 		t.Fatalf("a failed action changed the streak to %d (stop=%t)", streak, stop)
 	}
 	// Bookkeeping (TodoWrite, SessionNotes) must be neutral: it neither
 	// advances the streak nor resets it, otherwise a read-note-read loop never
 	// reaches the limit.
-	if streak, _, stop := g.observe(false, false, true); stop || streak != inspectionLimit-1 {
+	if streak, _, stop := g.observe(false, false, true, false); stop || streak != inspectionLimit-1 {
 		t.Fatalf("a bookkeeping call changed the streak to %d (stop=%t)", streak, stop)
 	}
-	if streak, _, stop := g.observe(false, true, true); stop || streak != 0 {
+	if streak, _, stop := g.observe(false, true, true, false); stop || streak != 0 {
 		t.Fatalf("a successful concrete action left streak %d (stop=%t)", streak, stop)
 	}
 }
@@ -215,17 +215,17 @@ func TestInspectionGuardIgnoresInterleavedBookkeeping(t *testing.T) {
 		switch i % 4 {
 		case 2:
 			// SessionNotes upsert: neutral.
-			if _, _, stop := g.observe(false, false, true); stop {
+			if _, _, stop := g.observe(false, false, true, false); stop {
 				t.Fatal("neutral bookkeeping must never stop the guard")
 			}
 		case 3:
 			// TodoWrite: neutral.
-			if _, _, stop := g.observe(false, false, true); stop {
+			if _, _, stop := g.observe(false, false, true, false); stop {
 				t.Fatal("neutral bookkeeping must never stop the guard")
 			}
 		default:
 			reads++
-			if _, _, stop := g.observe(true, false, true); stop {
+			if _, _, stop := g.observe(true, false, true, false); stop {
 				if reads != inspectionLimit {
 					t.Fatalf("stopped at %d reads, want %d", reads, inspectionLimit)
 				}
@@ -296,5 +296,40 @@ func TestLocalInspectionClassification(t *testing.T) {
 	ag.EnterReviewMode()
 	if ag.isLocalInspection(ag.reg.Get("Read"), map[string]any{"file_path": "captions.txt"}) {
 		t.Fatal("review mode must not treat its intended reading as an execution stall")
+	}
+}
+
+// A read of something not inspected yet in this turn is evidence: a scan of a
+// large file must not be nudged at read 8 (the report showed exactly that false
+// positive). Re-reading the same fingerprint still counts.
+func TestInspectionGuardTreatsNewEvidenceAsProgress(t *testing.T) {
+	t.Parallel()
+	g := new(inspectionGuard)
+
+	for i := 0; i < inspectionLimit*2; i++ {
+		if _, nudge, stop := g.observe(true, false, true, true); nudge || stop {
+			t.Fatalf("new evidence tripped the guard at call %d", i)
+		}
+	}
+	// The same evidence, repeated, is churn and must still stop.
+	var stop bool
+	for i := 0; i < inspectionLimit && !stop; i++ {
+		_, _, stop = g.observe(true, false, true, false)
+	}
+	if !stop {
+		t.Fatalf("repeated inspections must still stop at %d", inspectionLimit)
+	}
+}
+
+// Bash read-only commands never count as new evidence: varying the command text
+// is the classic inspection-only stall the guard exists for.
+func TestInspectionEvidenceSkipsBash(t *testing.T) {
+	t.Parallel()
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, false)
+	if ag.markInspectionEvidence("Read\x00{\"file_path\":\"a.js\"}") != true {
+		t.Fatal("first read must be new evidence")
+	}
+	if ag.markInspectionEvidence("Read\x00{\"file_path\":\"a.js\"}") != false {
+		t.Fatal("the same read must not be new evidence")
 	}
 }

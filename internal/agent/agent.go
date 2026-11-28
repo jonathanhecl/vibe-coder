@@ -123,6 +123,9 @@ type Agent struct {
 	// and the model asks for them again.
 	compactionCount   int
 	lastCompactionErr string
+	// inspectionSeen fingerprints the read-only calls already made this turn, so
+	// a new range or query counts as evidence and a repeated one as churn.
+	inspectionSeen map[string]struct{}
 	// lastStop records how the provider ended the reply that just streamed,
 	// so a tool call whose arguments end mid-JSON is reported as truncation
 	// instead of a malformed call.

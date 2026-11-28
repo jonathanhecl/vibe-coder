@@ -117,16 +117,18 @@ type inspectionGuard struct {
 }
 
 // observe records one completed tool call. Successful concrete actions reset
-// the streak; bookkeeping calls and failures leave it untouched. At
+// the streak, and so does a read that adds new evidence (a range or query never
+// inspected this turn): scanning a 900-line file in chunks is work, not a stall.
+// Bookkeeping calls and failures leave the streak untouched. At
 // inspectionNudgeAt, nudge is returned once so the model gets a warning before
 // stop fires at inspectionLimit.
-func (g *inspectionGuard) observe(inspection, concrete, success bool) (streak int, nudge bool, stop bool) {
+func (g *inspectionGuard) observe(inspection, concrete, success, newEvidence bool) (streak int, nudge bool, stop bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !success {
 		return g.streak, false, false
 	}
-	if concrete {
+	if concrete || newEvidence {
 		g.streak = 0
 		g.nudged = false
 		return 0, false, false
@@ -145,6 +147,22 @@ func (g *inspectionGuard) observe(inspection, concrete, success bool) (streak in
 	return g.streak, false, false
 }
 
+// markInspectionEvidence records one read-only fingerprint and reports whether it
+// is new in this turn.
+func (a *Agent) markInspectionEvidence(sig string) bool {
+	if a == nil || strings.TrimSpace(sig) == "" {
+		return false
+	}
+	if a.inspectionSeen == nil {
+		a.inspectionSeen = make(map[string]struct{})
+	}
+	if _, seen := a.inspectionSeen[sig]; seen {
+		return false
+	}
+	a.inspectionSeen[sig] = struct{}{}
+	return true
+}
+
 func (g *inspectionGuard) reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -152,6 +170,8 @@ func (g *inspectionGuard) reset() {
 	g.nudged = false
 }
 
+// inspectionNudgeMessage is the reminder sent when the same evidence is being
+// re-read; distinct reads no longer reach this point.
 const inspectionNudgeMessage = "Stop inspecting: you have run several read-only calls without acting. " +
 	"Use the evidence already gathered and take the next concrete action now: change the artifact, produce the requested deliverable, or ask one focused question if the goal is genuinely ambiguous. " +
 	"Do not inspect again unless you can name a specific new fact that is missing. Verify changes after making them, not by re-confirming pre-change state."
