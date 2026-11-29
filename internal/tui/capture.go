@@ -57,6 +57,7 @@ type promptCapture struct {
 	paste   []byte
 	utf8buf []byte
 	escAt   time.Time
+	oscEsc  bool
 }
 
 type captureState int
@@ -67,6 +68,7 @@ const (
 	captureCSI
 	capturePaste
 	captureUTF8
+	captureOSC
 )
 
 // captureESCWindow is how close two ESC presses must be to cancel the run.
@@ -158,6 +160,16 @@ func (c *promptCapture) phaseTitleLocked() string {
 	return style.Render("● "+text) + lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)
 }
 
+// noteLineStart records that the cursor now sits at column 0 of a row the UI
+// owns, so the footer can be painted there. Renderers that erase rows they drew
+// (the spinner) leave the cursor exactly there; without this the writer still
+// believed it was mid-line and refused to repaint.
+func (c *promptCapture) noteLineStart() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.atLineStart = true
+}
+
 // live reports whether the footer is installed and active (a run is in flight).
 func (c *promptCapture) live() bool {
 	c.mu.Lock()
@@ -174,7 +186,22 @@ func (c *promptCapture) refresh() {
 	if !c.enabled || c.raw == nil {
 		return
 	}
-	c.repaintLocked()
+	// One write: a separate clear followed by a paint lets the terminal commit a
+	// blank frame, which reads as flicker on every streamed thinking chunk.
+	var b strings.Builder
+	if c.visible {
+		b.WriteString(clearPendingRows(c.visibleRows))
+		c.visible = false
+	}
+	if c.atLineStart && !c.spinning {
+		box, rows := c.boxLocked()
+		b.WriteString(box)
+		c.visible = true
+		c.visibleRows = rows
+	}
+	if b.Len() > 0 {
+		fmt.Fprint(c.raw, b.String())
+	}
 }
 
 // setEnabled turns capture on for a run and clears the painted line when it ends.
@@ -273,6 +300,11 @@ func (c *promptCapture) feedLocked(b byte) bool {
 			c.seq = c.seq[:0]
 			return false
 		}
+		if b == ']' {
+			c.state = captureOSC
+			c.oscEsc = false
+			return false
+		}
 		// A lone ESC followed by a normal key: the escape is dropped and the
 		// key is handled as input.
 		c.state = captureNormal
@@ -282,6 +314,24 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		c.seq = append(c.seq, b)
 		if b >= 0x40 && b <= 0x7e {
 			c.finishCSILocked()
+		}
+		return false
+
+	case captureOSC:
+		// Operating-system commands (a terminal's colour/position reply, an OSC
+		// title) are not typing: swallow them up to BEL or ST.
+		if c.oscEsc {
+			c.oscEsc = false
+			if b == '\\' || b == 0x07 {
+				c.state = captureNormal
+			}
+			return false
+		}
+		switch b {
+		case 0x07:
+			c.state = captureNormal
+		case 0x1b:
+			c.oscEsc = true
 		}
 		return false
 
@@ -355,6 +405,7 @@ func (c *promptCapture) resetParserLocked() {
 	c.state = captureNormal
 	c.seq = c.seq[:0]
 	c.utf8buf = c.utf8buf[:0]
+	c.oscEsc = false
 }
 
 func (c *promptCapture) insertLocked(s string) {

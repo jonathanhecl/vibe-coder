@@ -466,3 +466,42 @@ func TestCaptureRefreshRepaintsPhaseTag(t *testing.T) {
 		t.Fatalf("refresh did not repaint the tag: %q", raw.String())
 	}
 }
+
+// After the spinner erases its block the cursor is back at a line start; the
+// footer must be paintable again even though the last write did not end in a
+// newline (a spinner frame never does).
+func TestCaptureNoteLineStartReenablesFooter(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	if _, err := c.write(&raw, []byte("\r⠋ frame\x1b[K")); err != nil { // spinner frame
+		t.Fatal(err)
+	}
+	raw.Reset()
+	c.refresh()
+	if strings.Contains(raw.String(), "╭") {
+		t.Fatalf("mid-line refresh must not paint: %q", raw.String())
+	}
+
+	c.noteLineStart()
+	c.refresh()
+	if !strings.Contains(raw.String(), "╭") {
+		t.Fatalf("after noteLineStart the footer must paint: %q", raw.String())
+	}
+}
+
+// A terminal reply (OSC colour query) or window title is not typing: it must be
+// swallowed instead of landing in the prompt.
+func TestCaptureSwallowsOperatingSystemCommands(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("\x1b]11;rgb:0000/0000/0000\x1b\\hola"))
+	c.handle([]byte("\x1b]0;title\x07mundo"))
+	draft, _ := c.take()
+	if draft != "holamundo" {
+		t.Fatalf("draft=%q, want the typed text only", draft)
+	}
+}

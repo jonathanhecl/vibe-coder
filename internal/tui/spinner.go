@@ -81,6 +81,9 @@ func (u *PlainUI) stopSpinner() {
 	u.clearPendingLocked()
 	u.mu.Unlock()
 	u.capture.setSpinning(false)
+	// clearPendingRows leaves the cursor at the top of the block it erased; from
+	// here the footer can be painted again.
+	u.capture.noteLineStart()
 }
 
 // runSpinner is the per-spinner goroutine. It paints a single line and
