@@ -449,3 +449,20 @@ func TestCaptureEditCommandPullsIntoDraft(t *testing.T) {
 		t.Fatalf("queue=%#v", queue)
 	}
 }
+
+// refresh repaints the footer in place so the phase clock stays current while a
+// renderer (live thinking) does not touch the transcript.
+func TestCaptureRefreshRepaintsPhaseTag(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	if !c.live() {
+		t.Fatal("an enabled capture with a writer must be live")
+	}
+	c.setPhase(phaseThinking, "")
+	raw.Reset()
+	c.refresh()
+	if !strings.Contains(stripTestANSI(raw.String()), "● thinking") {
+		t.Fatalf("refresh did not repaint the tag: %q", raw.String())
+	}
+}

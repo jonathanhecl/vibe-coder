@@ -158,6 +158,25 @@ func (c *promptCapture) phaseTitleLocked() string {
 	return style.Render("● "+text) + lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)
 }
 
+// live reports whether the footer is installed and active (a run is in flight).
+func (c *promptCapture) live() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.enabled && c.raw != nil
+}
+
+// refresh repaints the footer in place, updating the phase clock. Renderers that
+// stream text without touching the transcript (live thinking) call it so the box
+// stays current without rewriting rows above it.
+func (c *promptCapture) refresh() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.enabled || c.raw == nil {
+		return
+	}
+	c.repaintLocked()
+}
+
 // setEnabled turns capture on for a run and clears the painted line when it ends.
 func (c *promptCapture) setEnabled(on bool) {
 	c.mu.Lock()

@@ -56,6 +56,15 @@ func (h *HybridUI) writeHybridThinkingLocked(text string) {
 		h.openThinkingBlockLocked()
 	}
 	h.thinkBuf.WriteString(text)
+	// With the run-time prompt box on screen, rewriting the live thinking panel
+	// with cursor-up escapes fights the footer: the writer erases the footer
+	// first, which shifts the cursor the panel's math assumes. Keep the panel
+	// buffered and paint it once when thinking settles; meanwhile refresh the
+	// footer so the "thinking" tag and its clock stay live.
+	if h.plain.capture.live() {
+		h.plain.capture.refresh()
+		return
+	}
 	h.repaintThinkingBoxLocked(false, false)
 }
 
