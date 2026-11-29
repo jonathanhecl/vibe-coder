@@ -187,6 +187,9 @@ func (h *HybridUI) QueuedPrompts() int { return h.plain.QueuedPrompts() }
 // CancelQueuedPrompt removes the n-th queued prompt.
 func (h *HybridUI) CancelQueuedPrompt(n int) (string, bool) { return h.plain.CancelQueuedPrompt(n) }
 
+// MoveQueuedPrompt brings the n-th queued prompt to the top: /push N.
+func (h *HybridUI) MoveQueuedPrompt(n int) bool { return h.plain.MoveQueuedPrompt(n) }
+
 func (h *HybridUI) GetInput(prompt string) (string, error) {
 	if !h.isInteractiveTTY() {
 		return h.plain.GetInput(prompt)

@@ -412,3 +412,40 @@ func TestCaptureCancelCommandWithoutQueueIsNoOp(t *testing.T) {
 		t.Fatalf("the command must not become a draft: %q", draft)
 	}
 }
+
+// "/push N" moves the n-th pending prompt to the top and is not queued itself.
+func TestCapturePushCommandOnLiveLine(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("uno\r"))
+	c.handle([]byte("dos\r"))
+	c.handle([]byte("tres\r"))
+	c.handle([]byte("/push 3\r"))
+
+	_, queue := c.take()
+	if len(queue) != 3 || queue[0] != "tres" || queue[1] != "uno" || queue[2] != "dos" {
+		t.Fatalf("queue=%#v", queue)
+	}
+}
+
+// "/edit N" pulls the n-th prompt out of the queue and into the draft, ready to
+// be changed and queued again.
+func TestCaptureEditCommandPullsIntoDraft(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("primero\r"))
+	c.handle([]byte("segundo\r"))
+	c.handle([]byte("/edit 1\r"))
+
+	draft, queue := c.take()
+	if draft != "primero" {
+		t.Fatalf("draft=%q, want the edited prompt", draft)
+	}
+	if len(queue) != 1 || queue[0] != "segundo" {
+		t.Fatalf("queue=%#v", queue)
+	}
+}

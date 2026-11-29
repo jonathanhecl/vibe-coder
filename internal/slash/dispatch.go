@@ -276,6 +276,10 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, runAutoContinueCommand(c, fields[1:])
 	case "/cancel":
 		return true, false, runCancelCommand(c, fields[1:])
+	case "/push":
+		return true, false, runPushCommand(c, fields[1:])
+	case "/edit":
+		return true, false, runEditQueuedCommand(c, fields[1:])
 	case "/settimeout":
 		return true, false, runSetTimeoutCommand(c, fields[1:])
 	case "/tokens":

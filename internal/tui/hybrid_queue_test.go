@@ -87,3 +87,59 @@ func TestQueuedPromptsRender(t *testing.T) {
 		}
 	}
 }
+
+// /push, /edit and /cancel typed in the composer act on the queue and keep the
+// composer open; they never submit.
+func TestComposerQueueCommands(t *testing.T) {
+	m := queueModel("uno", "dos", "tres")
+
+	m.buf = []rune("/push 3")
+	m.cursor = len(m.buf)
+	m = pressKey(t, m, tea.KeyEnter)
+	if m.submitted {
+		t.Fatal("/push must not submit")
+	}
+	if len(m.queue) != 3 || m.queue[0] != "tres" || m.queue[1] != "uno" || m.queue[2] != "dos" {
+		t.Fatalf("queue after /push = %#v", m.queue)
+	}
+	if m.notice == "" {
+		t.Fatal("expected a notice for /push")
+	}
+
+	m.buf = []rune("/edit 1")
+	m.cursor = len(m.buf)
+	m = pressKey(t, m, tea.KeyEnter)
+	if m.submitted {
+		t.Fatal("/edit must not submit")
+	}
+	if got := m.value(); got != "tres" {
+		t.Fatalf("buffer after /edit = %q, want the queued text", got)
+	}
+	if len(m.queue) != 2 || m.queue[0] != "uno" || m.queue[1] != "dos" {
+		t.Fatalf("queue after /edit = %#v", m.queue)
+	}
+
+	m.buf = []rune("/cancel 1")
+	m.cursor = len(m.buf)
+	m = pressKey(t, m, tea.KeyEnter)
+	if m.submitted {
+		t.Fatal("/cancel must not submit")
+	}
+	if len(m.queue) != 1 || m.queue[0] != "dos" {
+		t.Fatalf("queue after /cancel = %#v", m.queue)
+	}
+	if m.value() != "" {
+		t.Fatalf("buffer after /cancel = %q, want empty", m.value())
+	}
+}
+
+// A normal line still submits.
+func TestComposerNormalLineStillSubmits(t *testing.T) {
+	m := queueModel("uno")
+	m.buf = []rune("hola")
+	m.cursor = len(m.buf)
+	m = pressKey(t, m, tea.KeyEnter)
+	if !m.submitted || m.value() != "hola" {
+		t.Fatalf("submitted=%t value=%q", m.submitted, m.value())
+	}
+}

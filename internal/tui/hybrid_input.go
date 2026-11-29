@@ -156,6 +156,12 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case tea.KeyEnter:
+			// /cancel N, /push N and /edit N act on the queue and keep the
+			// composer open; they never submit.
+			if cmd, n, ok := parsePromptQueueCommand(string(m.buf)); ok {
+				m.applyQueueCommand(cmd, n)
+				return m, nil
+			}
 			// An empty line in front of a queue means "run the selected prompt":
 			// the REPL's empty-Enter checkpoint continuation applies only when
 			// nothing is queued.
@@ -452,6 +458,52 @@ func (m *hybridInputModel) editQueued() {
 	}
 	m.takeQueued()
 	m.notice = "Editing a queued prompt."
+}
+
+// applyQueueCommand runs /cancel N, /push N or /edit N against the queue shown
+// under the input, without leaving the composer.
+func (m *hybridInputModel) applyQueueCommand(cmd string, n int) {
+	if len(m.queue) == 0 {
+		m.buf = nil
+		m.cursor = 0
+		m.notice = "No queued prompts."
+		return
+	}
+	if n > len(m.queue) {
+		m.notice = fmt.Sprintf("No queued prompt #%d (%d queued).", n, len(m.queue))
+		return
+	}
+	switch cmd {
+	case "/cancel":
+		text := m.queue[n-1]
+		m.queue = append(m.queue[:n-1], m.queue[n:]...)
+		m.buf, m.cursor = nil, 0
+		m.notice = fmt.Sprintf("Cancelled #%d: %s", n, queueFirstLine(text))
+	case "/push":
+		item := m.queue[n-1]
+		m.queue = append([]string{item}, append(m.queue[:n-1], m.queue[n:]...)...)
+		m.buf, m.cursor = nil, 0
+		m.notice = fmt.Sprintf("Moved #%d to the top: %s", n, queueFirstLine(item))
+	case "/edit":
+		text := m.queue[n-1]
+		m.queue = append(m.queue[:n-1], m.queue[n:]...)
+		m.buf = []rune(text)
+		m.cursor = len(m.buf)
+		m.notice = fmt.Sprintf("Editing #%d — Enter sends it.", n)
+	}
+	if m.queueIdx >= len(m.queue) {
+		m.queueIdx = len(m.queue) - 1
+	}
+	if m.queueIdx < 0 {
+		m.queueIdx = 0
+	}
+	m.suggIdx = 0
+}
+
+// queueFirstLine keeps a notice on one row.
+func queueFirstLine(text string) string {
+	line := strings.SplitN(strings.ReplaceAll(text, "\r\n", "\n"), "\n", 2)[0]
+	return strings.Join(strings.Fields(line), " ")
 }
 
 // moveQueue selects the previous (-1) or next (+1) queued prompt.

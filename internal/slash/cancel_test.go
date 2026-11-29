@@ -15,6 +15,15 @@ type fakeQueue struct {
 
 func (f *fakeQueue) GetInput(string) (string, error) { return "", nil }
 func (f *fakeQueue) QueuedPrompts() int              { return len(f.items) }
+func (f *fakeQueue) MoveQueuedPrompt(n int) bool {
+	if n < 1 || n > len(f.items) {
+		return false
+	}
+	item := f.items[n-1]
+	f.items = append([]string{item}, append(f.items[:n-1], f.items[n:]...)...)
+	return true
+}
+
 func (f *fakeQueue) CancelQueuedPrompt(n int) (string, bool) {
 	if n < 1 || n > len(f.items) {
 		return "", false
@@ -77,5 +86,32 @@ func TestCancelCommandValidation(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "No queued prompt #9") {
 		t.Fatalf("expected range error, got %q", out.String())
+	}
+}
+
+func TestPushCommandMovesPromptToTop(t *testing.T) {
+	t.Parallel()
+	ctx, out := newCancelCtx("uno", "dos", "tres")
+
+	if _, _, err := Dispatch(ctx, "/push 3"); err != nil {
+		t.Fatal(err)
+	}
+	queue := ctx.Prompter.(*fakeQueue)
+	if len(queue.items) != 3 || queue.items[0] != "tres" || queue.items[1] != "uno" || queue.items[2] != "dos" {
+		t.Fatalf("queue=%#v", queue.items)
+	}
+	if !strings.Contains(out.String(), "Moved queued prompt #3 to the top") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+}
+
+func TestPushCommandWithoutQueueIsSilent(t *testing.T) {
+	t.Parallel()
+	ctx, out := newCancelCtx()
+	if _, _, err := Dispatch(ctx, "/push 2"); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("expected silence, got %q", out.String())
 	}
 }

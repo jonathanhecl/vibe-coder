@@ -235,6 +235,9 @@ func (u *PlainUI) PromptQueue() []string { return u.capture.snapshotQueue() }
 // text, so /cancel N can drop it by number.
 func (u *PlainUI) CancelQueuedPrompt(n int) (string, bool) { return u.capture.cancelQueued(n) }
 
+// MoveQueuedPrompt brings the n-th queued prompt to the top of the list: /push N.
+func (u *PlainUI) MoveQueuedPrompt(n int) bool { return u.capture.moveQueuedToFront(n) }
+
 // QueuedPrompts reports how many prompts wait for the next turn.
 func (u *PlainUI) QueuedPrompts() int { return u.capture.pendingQueue() }
 

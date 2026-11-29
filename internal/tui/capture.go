@@ -360,12 +360,23 @@ func (c *promptCapture) enqueueLocked() {
 	if text == "" {
 		return
 	}
-	// "/cancel N" typed into the live prompt line cancels a pending prompt
-	// instead of queueing itself; with no queue (or a bad index) it does
-	// nothing and is not kept.
-	if n, ok := cancelCommandIndex(text); ok {
-		c.cancelQueuedLocked(n)
-		c.draft = c.draft[:0]
+	// Queue commands typed into the live prompt line act on the pending list
+	// instead of queueing themselves; with no queue (or a bad index) they do
+	// nothing and are not kept.
+	if cmd, n, ok := parsePromptQueueCommand(text); ok {
+		switch cmd {
+		case "/cancel":
+			c.cancelQueuedLocked(n)
+		case "/push":
+			c.moveQueuedToFrontLocked(n)
+		case "/edit":
+			if pulled, ok := c.takeQueuedLocked(n); ok {
+				c.draft = []rune(pulled)
+			}
+		}
+		if cmd != "/edit" {
+			c.draft = c.draft[:0]
+		}
 		return
 	}
 	c.queue = append(c.queue, text)
@@ -387,17 +398,24 @@ func (c *promptCapture) take() (string, []string) {
 	return draft, queue
 }
 
-// cancelCommandIndex parses "/cancel N" (N > 0) case-insensitively.
-func cancelCommandIndex(text string) (int, bool) {
+// parsePromptQueueCommand parses "/cancel N", "/push N" or "/edit N" (N > 0)
+// case-insensitively.
+func parsePromptQueueCommand(text string) (cmd string, n int, ok bool) {
 	fields := strings.Fields(text)
-	if len(fields) != 2 || !strings.EqualFold(fields[0], "/cancel") {
-		return 0, false
+	if len(fields) != 2 {
+		return "", 0, false
+	}
+	cmd = strings.ToLower(fields[0])
+	switch cmd {
+	case "/cancel", "/push", "/edit":
+	default:
+		return "", 0, false
 	}
 	n, err := strconv.Atoi(fields[1])
 	if err != nil || n <= 0 {
-		return 0, false
+		return "", 0, false
 	}
-	return n, true
+	return cmd, n, true
 }
 
 // takeDraft removes the unfinished draft and leaves the queue untouched.
@@ -408,6 +426,42 @@ func (c *promptCapture) takeDraft() string {
 	c.draft = c.draft[:0]
 	c.clearPaintedLocked()
 	return draft
+}
+
+// moveQueuedToFront moves the n-th queued prompt (1-based) to the top of the
+// list: /push N.
+func (c *promptCapture) moveQueuedToFront(n int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.moveQueuedToFrontLocked(n)
+}
+
+func (c *promptCapture) moveQueuedToFrontLocked(n int) bool {
+	if n < 1 || n > len(c.queue) {
+		return false
+	}
+	item := c.queue[n-1]
+	c.queue = append([]string{item}, append(c.queue[:n-1], c.queue[n:]...)...)
+	c.clearPaintedLocked()
+	return true
+}
+
+// takeQueued removes the n-th queued prompt without returning it to the queue:
+// /edit N hands it back to the prompt so it can be edited.
+func (c *promptCapture) takeQueued(n int) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.takeQueuedLocked(n)
+}
+
+func (c *promptCapture) takeQueuedLocked(n int) (string, bool) {
+	if n < 1 || n > len(c.queue) {
+		return "", false
+	}
+	text := c.queue[n-1]
+	c.queue = append(c.queue[:n-1], c.queue[n:]...)
+	c.clearPaintedLocked()
+	return text, true
 }
 
 // cancelQueued removes the n-th queued prompt (1-based) and returns it. It is
