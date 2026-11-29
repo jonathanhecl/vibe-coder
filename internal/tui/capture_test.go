@@ -67,10 +67,9 @@ func TestCaptureEditingKeys(t *testing.T) {
 
 	c.handle([]byte("abc"))
 	c.handle([]byte{0x7f})
-	c.handle([]byte("\x1b[3~"))
 	draft, _ := c.take()
-	if draft != "a" {
-		t.Fatalf("draft=%q, want %q", draft, "a")
+	if draft != "ab" {
+		t.Fatalf("draft=%q, want %q", draft, "ab")
 	}
 
 	c.handle([]byte("borrame"))
@@ -503,5 +502,105 @@ func TestCaptureSwallowsOperatingSystemCommands(t *testing.T) {
 	draft, _ := c.take()
 	if draft != "holamundo" {
 		t.Fatalf("draft=%q, want the typed text only", draft)
+	}
+}
+
+// The footer draws its own caret; the terminal's block cursor is hidden for the
+// run and restored when it ends.
+func TestCaptureHidesAndRestoresTerminalCursor(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	if !strings.Contains(raw.String(), cursorHide) {
+		t.Fatalf("cursor not hidden when capture starts: %q", raw.String())
+	}
+	raw.Reset()
+	c.setEnabled(false)
+	if !strings.Contains(raw.String(), cursorShow) {
+		t.Fatalf("cursor not restored when capture ends: %q", raw.String())
+	}
+}
+
+// Arrows, Home/End, Backspace and Delete edit the draft around the insertion
+// point, like the composer — not only at the end.
+func TestCaptureCursorEditing(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("ac"))
+	c.handle([]byte("\x1b[D")) // left
+	c.handle([]byte("b"))
+	if draft, _ := c.take(); draft != "abc" {
+		t.Fatalf("insert at cursor: %q", draft)
+	}
+
+	c.handle([]byte("abc"))
+	c.handle([]byte("\x1b[H")) // home
+	c.handle([]byte("X"))
+	c.handle([]byte("\x1b[F")) // end
+	c.handle([]byte("Y"))
+	if draft, _ := c.take(); draft != "XabcY" {
+		t.Fatalf("home/end: %q", draft)
+	}
+
+	c.handle([]byte("abc"))
+	c.handle([]byte("\x1b[D\x1b[D")) // cursor between a and b
+	c.handle([]byte{0x7f})           // backspace deletes the rune to the left
+	if draft, _ := c.take(); draft != "bc" {
+		t.Fatalf("backspace at cursor: %q", draft)
+	}
+
+	c.handle([]byte("abc"))
+	c.handle([]byte("\x1b[D\x1b[D"))
+	c.handle([]byte("\x1b[3~")) // delete removes the rune under the cursor
+	if draft, _ := c.take(); draft != "ac" {
+		t.Fatalf("delete at cursor: %q", draft)
+	}
+
+	// SS3 home/end (some terminals).
+	c.handle([]byte("ab"))
+	c.handle([]byte("\x1bOH"))
+	c.handle([]byte("Z"))
+	c.handle([]byte("\x1bOF"))
+	c.handle([]byte("!"))
+	if draft, _ := c.take(); draft != "Zab!" {
+		t.Fatalf("ss3 home/end: %q", draft)
+	}
+}
+
+// Ctrl+U clears the whole draft, from wherever the cursor is.
+func TestCaptureClearAllAndKillToEnd(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("texto completo"))
+	c.handle([]byte{0x01}) // Ctrl+A
+	c.handle([]byte{0x15}) // Ctrl+U clears all
+	if draft, _ := c.take(); draft != "" {
+		t.Fatalf("Ctrl+U left %q", draft)
+	}
+
+	c.handle([]byte("texto completo"))
+	c.handle([]byte("\x1b[D\x1b[D")) // before the last two runes
+	c.handle([]byte{0x0b})           // Ctrl+K kills to end
+	if draft, _ := c.take(); draft != "texto comple" {
+		t.Fatalf("Ctrl+K left %q", draft)
+	}
+}
+
+// The caret is painted where the cursor is, between characters.
+func TestCaptureCaretIsRenderedInPlace(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.handle([]byte("ac"))
+	c.handle([]byte("\x1b[D"))
+	raw.Reset()
+	c.refresh()
+	if got := stripTestANSI(raw.String()); !strings.Contains(got, "a c") {
+		t.Fatalf("caret not between a and c: %q", got)
 	}
 }

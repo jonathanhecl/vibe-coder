@@ -291,6 +291,9 @@ func (u *PlainUI) Stop() {
 	u.stopSpinner()
 	u.StopESCMonitor()
 	u.stopOnce.Do(func() {
+		// A run that ends by signal or panic must not leave the terminal without
+		// its cursor.
+		fmt.Fprint(u.rawWriter(), cursorShow)
 		if u.bracketedPaste {
 			fmt.Fprint(u.out, disableBracketedPaste)
 		}

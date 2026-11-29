@@ -37,8 +37,9 @@ type promptCapture struct {
 	// overwriting streamed content.
 	atLineStart bool
 
-	draft []rune
-	queue []string
+	draft  []rune
+	cursor int
+	queue  []string
 	// phase is what the agent is doing right now, shown as a tag in the box's
 	// top border so a working/thinking run is obvious without reading the
 	// spinner.
@@ -69,6 +70,7 @@ const (
 	capturePaste
 	captureUTF8
 	captureOSC
+	captureSS3
 )
 
 // captureESCWindow is how close two ESC presses must be to cancel the run.
@@ -204,6 +206,14 @@ func (c *promptCapture) refresh() {
 	}
 }
 
+// Terminal cursor hide/show: while the run-time footer owns the bottom of the
+// screen it draws its own caret, and the terminal's block cursor left over the
+// box only distracts.
+const (
+	cursorHide = "\x1b[?25l"
+	cursorShow = "\x1b[?25h"
+)
+
 // setEnabled turns capture on for a run and clears the painted line when it ends.
 func (c *promptCapture) setEnabled(on bool) {
 	c.mu.Lock()
@@ -214,6 +224,10 @@ func (c *promptCapture) setEnabled(on bool) {
 	if on {
 		c.enabled = true
 		c.atLineStart = true
+		c.cursor = 0
+		if c.raw != nil {
+			fmt.Fprint(c.raw, cursorHide)
+		}
 		// Show the prompt line immediately: the affordance is the point. Waiting
 		// for the first keystroke left the user with no visible place to type.
 		c.paintLocked()
@@ -221,6 +235,9 @@ func (c *promptCapture) setEnabled(on bool) {
 	}
 	c.enabled = false
 	c.clearPaintedLocked()
+	if c.raw != nil {
+		fmt.Fprint(c.raw, cursorShow)
+	}
 }
 
 // setSpinning tells the capture the animated tool line owns the cursor row. The
@@ -305,6 +322,10 @@ func (c *promptCapture) feedLocked(b byte) bool {
 			c.oscEsc = false
 			return false
 		}
+		if b == 'O' {
+			c.state = captureSS3
+			return false
+		}
 		// A lone ESC followed by a normal key: the escape is dropped and the
 		// key is handled as input.
 		c.state = captureNormal
@@ -314,6 +335,20 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		c.seq = append(c.seq, b)
 		if b >= 0x40 && b <= 0x7e {
 			c.finishCSILocked()
+		}
+		return false
+
+	case captureSS3:
+		c.state = captureNormal
+		switch b {
+		case 'C':
+			c.moveCursorLocked(1)
+		case 'D':
+			c.moveCursorLocked(-1)
+		case 'H':
+			c.cursor = 0
+		case 'F':
+			c.cursor = len(c.draft)
 		}
 		return false
 
@@ -370,8 +405,17 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		c.escAt = time.Now()
 	case b == 0x7f || b == 0x08:
 		c.backspaceLocked()
-	case b == 0x15: // Ctrl+U clears the draft
+	case b == 0x15: // Ctrl+U clears the whole draft
 		c.draft = c.draft[:0]
+		c.cursor = 0
+	case b == 0x0b: // Ctrl+K deletes from the cursor to the end
+		if c.cursor < len(c.draft) {
+			c.draft = c.draft[:c.cursor]
+		}
+	case b == 0x01: // Ctrl+A: start of the draft
+		c.cursor = 0
+	case b == 0x05: // Ctrl+E: end of the draft
+		c.cursor = len(c.draft)
 	case b == '\r' || b == '\n':
 		c.enqueueLocked()
 	case b >= 0x20 && b < 0x80:
@@ -384,8 +428,8 @@ func (c *promptCapture) feedLocked(b byte) bool {
 }
 
 // finishCSILocked interprets a complete CSI sequence: paste markers open the
-// paste state, Delete behaves like Backspace, and cursor keys are ignored (the
-// composer is where a draft is edited properly).
+// paste state, the arrow keys move the insertion point, Home/End jump to the
+// edges and Delete removes the rune under the cursor.
 func (c *promptCapture) finishCSILocked() {
 	seq := string(c.seq)
 	c.seq = c.seq[:0]
@@ -396,9 +440,39 @@ func (c *promptCapture) finishCSILocked() {
 		c.paste = c.paste[:0]
 	case "201~":
 		// Stray end marker: nothing to close.
+	case "C":
+		c.moveCursorLocked(1)
+	case "D":
+		c.moveCursorLocked(-1)
+	case "H", "1~", "7~":
+		c.cursor = 0
+	case "F", "4~", "8~":
+		c.cursor = len(c.draft)
 	case "3~":
-		c.backspaceLocked()
+		c.deleteAtCursorLocked()
 	}
+}
+
+// moveCursorLocked moves the insertion point by one rune, clamped to the draft.
+func (c *promptCapture) moveCursorLocked(delta int) {
+	if !c.enabled {
+		return
+	}
+	c.cursor += delta
+	if c.cursor < 0 {
+		c.cursor = 0
+	}
+	if c.cursor > len(c.draft) {
+		c.cursor = len(c.draft)
+	}
+}
+
+// deleteAtCursorLocked removes the rune to the right of the insertion point.
+func (c *promptCapture) deleteAtCursorLocked() {
+	if !c.enabled || c.cursor < 0 || c.cursor >= len(c.draft) {
+		return
+	}
+	c.draft = append(c.draft[:c.cursor], c.draft[c.cursor+1:]...)
 }
 
 func (c *promptCapture) resetParserLocked() {
@@ -412,14 +486,27 @@ func (c *promptCapture) insertLocked(s string) {
 	if !c.enabled || s == "" {
 		return
 	}
-	c.draft = append(c.draft, []rune(s)...)
+	rs := []rune(s)
+	if c.cursor < 0 || c.cursor > len(c.draft) {
+		c.cursor = len(c.draft)
+	}
+	next := make([]rune, 0, len(c.draft)+len(rs))
+	next = append(next, c.draft[:c.cursor]...)
+	next = append(next, rs...)
+	next = append(next, c.draft[c.cursor:]...)
+	c.draft = next
+	c.cursor += len(rs)
 }
 
 func (c *promptCapture) backspaceLocked() {
-	if !c.enabled || len(c.draft) == 0 {
+	if !c.enabled || c.cursor <= 0 || len(c.draft) == 0 {
 		return
 	}
-	c.draft = c.draft[:len(c.draft)-1]
+	if c.cursor > len(c.draft) {
+		c.cursor = len(c.draft)
+	}
+	c.draft = append(c.draft[:c.cursor-1], c.draft[c.cursor:]...)
+	c.cursor--
 }
 
 // enqueueLocked moves the finished draft into the queue. When the animated line
@@ -442,15 +529,18 @@ func (c *promptCapture) enqueueLocked() {
 		case "/edit":
 			if pulled, ok := c.takeQueuedLocked(n); ok {
 				c.draft = []rune(pulled)
+				c.cursor = len(c.draft)
 			}
 		}
 		if cmd != "/edit" {
 			c.draft = c.draft[:0]
+			c.cursor = 0
 		}
 		return
 	}
 	c.queue = append(c.queue, text)
 	c.draft = c.draft[:0]
+	c.cursor = 0
 	c.clearPaintedLocked()
 	// The prompt now shows in the pending list above the box; printing it in the
 	// transcript would make it look like a message that was already sent.
@@ -463,6 +553,7 @@ func (c *promptCapture) take() (string, []string) {
 	draft := strings.TrimSpace(string(c.draft))
 	queue := append([]string(nil), c.queue...)
 	c.draft = c.draft[:0]
+	c.cursor = 0
 	c.queue = nil
 	c.clearPaintedLocked()
 	return draft, queue
@@ -494,6 +585,7 @@ func (c *promptCapture) takeDraft() string {
 	defer c.mu.Unlock()
 	draft := strings.TrimSpace(string(c.draft))
 	c.draft = c.draft[:0]
+	c.cursor = 0
 	c.clearPaintedLocked()
 	return draft
 }
@@ -695,35 +787,63 @@ func (c *promptCapture) boxLocked() (string, int) {
 	cursor := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Reverse(true).Render(" ")
 	prompt := accent.Render(">") + " "
 
-	text := strings.ReplaceAll(string(c.draft), "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "")
-	var lines []string
-	if strings.TrimSpace(text) == "" {
-		lines = []string{prompt + cursor + dim.Render(" type to queue a prompt · Enter adds it to the queue")}
-	} else {
-		for i, ln := range strings.Split(text, "\n") {
-			prefix := prompt
-			if i > 0 {
-				prefix = "  "
+	// One logical line per newline, with the prompt on the first and alignment
+	// spaces on the rest.
+	prefixLines := func(text string) []string {
+		raw := strings.Split(text, "\n")
+		out := make([]string, 0, len(raw))
+		for i, ln := range raw {
+			if i == 0 {
+				out = append(out, prompt+ln)
+			} else {
+				out = append(out, "  "+ln)
 			}
-			lines = append(lines, prefix+ln)
 		}
+		return out
+	}
+	wrapAll := func(lines []string) []string {
+		var out []string
+		for _, ln := range lines {
+			out = append(out, wrapANSILine(ln, inner)...)
+		}
+		return out
+	}
+
+	runes := []rune(string(c.draft))
+	cur := c.cursor
+	if cur < 0 {
+		cur = 0
+	}
+	if cur > len(runes) {
+		cur = len(runes)
 	}
 
 	var wrapped []string
-	for _, ln := range lines {
-		wrapped = append(wrapped, wrapANSILine(ln, inner)...)
-	}
-	if len(wrapped) > captureBoxMaxContentRows {
-		wrapped = wrapped[len(wrapped)-captureBoxMaxContentRows:]
-	}
-	if len(wrapped) > 0 && strings.TrimSpace(text) != "" {
-		last := wrapped[len(wrapped)-1]
-		if displayWidth(last) >= inner {
-			last = truncateANSIWidth(last, inner-1)
+	if len(runes) == 0 {
+		wrapped = wrapAll([]string{prompt + cursor + dim.Render(" type to queue a prompt · Enter adds it to the queue")})
+	} else {
+		// Wrap what precedes the caret to learn its row, then the whole display
+		// with the caret placed between the two halves: the box must show the
+		// insertion point wherever it is, not only at the end.
+		caretRow := len(wrapAll(prefixLines(string(runes[:cur])))) - 1
+		if caretRow < 0 {
+			caretRow = 0
 		}
-		last += cursor
-		wrapped[len(wrapped)-1] = last
+		display := string(runes[:cur]) + cursor + string(runes[cur:])
+		wrapped = wrapAll(prefixLines(display))
+		if len(wrapped) > captureBoxMaxContentRows {
+			start := caretRow - captureBoxMaxContentRows + 1
+			if start < 0 {
+				start = 0
+			}
+			if maxStart := len(wrapped) - captureBoxMaxContentRows; start > maxStart {
+				start = maxStart
+			}
+			wrapped = wrapped[start:]
+			if len(wrapped) > captureBoxMaxContentRows {
+				wrapped = wrapped[:captureBoxMaxContentRows]
+			}
+		}
 	}
 
 	box := renderTitledBox(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked())
