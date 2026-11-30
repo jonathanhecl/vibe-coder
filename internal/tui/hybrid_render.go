@@ -45,6 +45,7 @@ func (h *HybridUI) openThinkingBlockLocked() {
 	h.thinkStart = time.Now()
 	h.thinkBuf.Reset()
 	h.thinkRenderedRows = 0
+	h.thinkLastPaint = time.Time{}
 }
 
 func (h *HybridUI) writeHybridThinkingLocked(text string) {
@@ -58,16 +59,46 @@ func (h *HybridUI) writeHybridThinkingLocked(text string) {
 		h.openThinkingBlockLocked()
 	}
 	h.thinkBuf.WriteString(text)
-	// With the run-time prompt box on screen, rewriting the live thinking panel
-	// with cursor-up escapes fights the footer: the writer erases the footer
-	// first, which shifts the cursor the panel's math assumes. Keep the panel
-	// buffered and paint it once when thinking settles; meanwhile refresh the
-	// footer so the "thinking" tag and its clock stay live.
+	// With the run-time prompt box on screen the panel and the footer both own
+	// the bottom of the terminal, so a live repaint has to erase the footer
+	// first, redraw the panel above it and put the footer back (see
+	// paintThinkingLiveLocked). Repaint at most a few times per second: one
+	// write per streamed token would flicker. Between paints the footer refresh
+	// keeps the "thinking" tag and its clock moving.
 	if h.plain.capture.live() {
-		h.plain.capture.refresh()
+		if time.Since(h.thinkLastPaint) < thinkingPaintInterval {
+			h.plain.capture.refresh()
+			return
+		}
+		h.paintThinkingLiveLocked()
 		return
 	}
 	h.repaintThinkingBoxLocked(false, false)
+}
+
+// thinkingPaintInterval bounds how often the live thinking panel is redrawn
+// while a run is streaming reasoning.
+const thinkingPaintInterval = 150 * time.Millisecond
+
+// paintThinkingLiveLocked redraws the panel above the run-time footer. The
+// footer is hidden during the write and repainted after it: the panel's
+// cursor-up math assumes the cursor sits on the first footer row, which is true
+// only after the footer has been erased.
+func (h *HybridUI) paintThinkingLiveLocked() {
+	box, rows := h.renderThinkingBoxLocked(false, false)
+	if rows == 0 {
+		return
+	}
+	prevRows := h.thinkRenderedRows
+	h.plain.capture.withFooterHidden(func() {
+		if prevRows > 0 {
+			_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\r\x1b[J%s\n", prevRows, box)
+		} else {
+			_, _ = fmt.Fprintf(h.plain.out, "%s\n", box)
+		}
+	})
+	h.thinkRenderedRows = rows
+	h.thinkLastPaint = time.Now()
 }
 
 func (h *HybridUI) closeHybridThinkingLocked(withElapsed bool) {
@@ -111,9 +142,9 @@ func (h *HybridUI) renderThinkingBoxLocked(settled, withElapsed bool) (string, i
 
 	raw := strings.ReplaceAll(strings.ReplaceAll(h.thinkBuf.String(), "\r\n", "\n"), "\r", "\n")
 	raw = strings.ReplaceAll(raw, "\t", "  ")
-	if settled {
-		raw = strings.TrimRight(raw, "\n")
-	}
+	// A streamed chunk usually ends with a newline; keeping it would add an
+	// empty row inside a live panel that the next chunk immediately fills.
+	raw = strings.TrimRight(raw, "\n")
 
 	allLines := wrapThinkingLines(raw, innerWidth)
 	totalLines := len(allLines)

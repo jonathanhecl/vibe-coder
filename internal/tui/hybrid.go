@@ -59,6 +59,10 @@ type HybridUI struct {
 	thinkStart        time.Time
 	thinkBuf          strings.Builder
 	thinkRenderedRows int
+	// thinkLastPaint throttles live repaints of the panel while the run-time
+	// footer is on screen: repainting on every streamed token would erase and
+	// redraw the footer hundreds of times per second.
+	thinkLastPaint time.Time
 
 	// Latest completed or interrupted thinking text (guarded by h.mu).
 	lastThinking string

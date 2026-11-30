@@ -442,3 +442,51 @@ func TestHybridEchoContinuationInsideUserBox(t *testing.T) {
 		t.Fatalf("expected a closing border, got: %q", rows[2])
 	}
 }
+
+// While the run-time footer is on screen, streamed reasoning is painted live in
+// the thinking panel instead of waiting for it to settle: the tag already says
+// "thinking", so an empty panel for the whole phase reads as a stuck run.
+func TestLiveThinkingPaintsBeforeItSettles(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	h := newStyledHybridForTest(&out)
+	h.termColsOverride = 80
+	h.plain.capture.setRaw(&out, h.plain.style)
+	h.plain.capture.setEnabled(true)
+
+	h.writeHybridThinkingLocked("primer pensamiento en curso\n")
+	live := stripTestANSI(out.String())
+	if !strings.Contains(live, "💭 Thinking") || !strings.Contains(live, "primer pensamiento en curso") {
+		t.Fatalf("live thinking was not painted before settling:\n%s", live)
+	}
+	if h.thinkRenderedRows < 3 {
+		t.Fatalf("live panel did not account for its rows: %d", h.thinkRenderedRows)
+	}
+
+	h.closeHybridThinkingLocked(true)
+	settled := stripTestANSI(out.String())
+	if !strings.Contains(settled, "thought for ") {
+		t.Fatalf("settled panel missing its footer:\n%s", settled)
+	}
+}
+
+// A streamed chunk ending in a newline must not add an empty row to the live
+// panel, which is redrawn faster than the next chunk arrives.
+func TestLiveThinkingHasNoTrailingBlankRow(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	h := newStyledHybridForTest(&out)
+	h.termColsOverride = 60
+	h.plain.capture.setRaw(&out, h.plain.style)
+	h.plain.capture.setEnabled(true)
+
+	h.writeHybridThinkingLocked("una linea\n")
+	box, rows := h.renderThinkingBoxLocked(false, false)
+	if rows != 3 {
+		t.Fatalf("one line must render as border+line+border, got %d rows:\n%s", rows, stripTestANSI(box))
+	}
+	body := strings.Split(stripTestANSI(box), "\n")[1]
+	if !strings.Contains(body, "una linea") {
+		t.Fatalf("expected the single line inside the panel, got %q", body)
+	}
+}
