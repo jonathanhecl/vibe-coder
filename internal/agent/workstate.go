@@ -127,6 +127,11 @@ func (a *Agent) ResetWorkState() {
 	if a.perm != nil {
 		a.perm.SetUnattended(false)
 	}
+	// Clear the live box's current-task label too; otherwise a reset session
+	// keeps showing the checklist item from the session it just left.
+	if a.ui != nil {
+		a.ui.ShowTodos(nil)
+	}
 }
 
 // PauseRestoredWork pauses leftover pending TODOs and any active mission from a
@@ -163,6 +168,12 @@ func (a *Agent) PersistWorkState() {
 func (a *Agent) RestoreWorkState(raw []byte) {
 	if a == nil {
 		return
+	}
+	// A restored session starts with no known current task on screen; the next
+	// TodoWrite (or the first checklist update) fills the live box again. This
+	// also clears the label left by the session being replaced.
+	if a.ui != nil {
+		a.ui.ShowTodos(nil)
 	}
 	a.applyWorkState(raw)
 }

@@ -60,6 +60,76 @@ func TestRenderTodosFallsBackToIDWhenContentEmpty(t *testing.T) {
 	}
 }
 
+func TestCurrentTaskLabel(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		items []TodoItem
+		want  string
+	}{
+		{
+			name: "in progress wins",
+			items: []TodoItem{
+				{Content: "done", Status: todoStatusCompleted},
+				{Content: "fix the parser", Status: todoStatusInProgress},
+				{Content: "run tests", Status: todoStatusPending},
+			},
+			want: "2/3 fix the parser",
+		},
+		{
+			name: "first pending when none in progress",
+			items: []TodoItem{
+				{Content: "done", Status: todoStatusCompleted},
+				{Content: "document it", Status: todoStatusPending},
+				{Content: "open PR", Status: todoStatusPending},
+			},
+			want: "2/3 document it",
+		},
+		{
+			name:  "all done hides the label",
+			items: []TodoItem{{Content: "done", Status: todoStatusCompleted}},
+			want:  "",
+		},
+		{
+			name:  "empty",
+			items: nil,
+			want:  "",
+		},
+		{
+			name:  "id fallback",
+			items: []TodoItem{{ID: "step-1", Status: todoStatusPending}},
+			want:  "1/1 step-1",
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := currentTaskLabel(tc.items); got != tc.want {
+				t.Fatalf("currentTaskLabel = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The current task sits on the right side of the live box and does not widen
+// the top border past the terminal.
+func TestCaptureShowsCurrentTaskInBoxBorder(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setTaskLabel("3/5 Investigación del problema")
+
+	box, _ := c.footerLocked()
+	if !strings.Contains(box, "3/5 Investigación del problema") {
+		t.Fatalf("box border missing the current task:\n%s", box)
+	}
+	first := strings.SplitN(box, "\n", 2)[0]
+	if got := displayWidth(first); got != 78 {
+		t.Fatalf("top border width = %d, want 78:\n%s", got, first)
+	}
+}
+
 func TestCompactToolHeaderPerTool(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

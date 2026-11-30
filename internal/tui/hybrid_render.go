@@ -675,6 +675,7 @@ func buildHybridDiffLines(st Style, params map[string]any) []string {
 }
 
 func (h *HybridUI) showTodos(items []TodoItem) {
+	h.plain.capture.setTaskLabel(currentTaskLabel(items))
 	if len(items) == 0 {
 		return
 	}

@@ -22,6 +22,41 @@ const (
 	todoStatusCancelled  = "cancelled"
 )
 
+// currentTaskLabel names the task in progress (or the next pending task) as
+// "3/5 fix the parser" for the live prompt box. It returns "" when every item
+// is completed or cancelled, so the border shows nothing rather than stale work.
+func currentTaskLabel(items []TodoItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	idx := -1
+	for i, it := range items {
+		if it.Status == todoStatusInProgress {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		for i, it := range items {
+			if it.Status == todoStatusPending {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		return ""
+	}
+	content := strings.Join(strings.Fields(items[idx].Content), " ")
+	if content == "" {
+		content = strings.TrimSpace(items[idx].ID)
+	}
+	if content == "" {
+		content = "current task"
+	}
+	return fmt.Sprintf("%d/%d %s", idx+1, len(items), truncateInline(content, 80))
+}
+
 // ShowTodos paints a Cursor-style "To-dos" panel with the current list,
 // using glyphs and colors that match the spinner/thinking aesthetic.
 //
@@ -31,6 +66,7 @@ const (
 // move the cursor up safely once other output (assistant streaming, tool
 // cards) has been printed in between.
 func (u *PlainUI) ShowTodos(items []TodoItem) {
+	u.capture.setTaskLabel(currentTaskLabel(items))
 	if len(items) == 0 {
 		return
 	}

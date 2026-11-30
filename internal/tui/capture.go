@@ -55,6 +55,9 @@ type promptCapture struct {
 	// commands holds slash commands typed while the turn runs. They are not
 	// prompts for the model: the agent loop runs them at the next safe point.
 	commands []string
+	// task is the current checklist item shown on the top-right of the box,
+	// e.g. "3/5 fix the parser". Empty when no active or pending task exists.
+	task string
 	// phase is what the agent is doing right now, shown as a tag in the box's
 	// top border so a working/thinking run is obvious without reading the
 	// spinner.
@@ -896,6 +899,19 @@ func (c *promptCapture) setQueue(queue []QueuedPrompt) {
 	c.queue = append([]QueuedPrompt(nil), queue...)
 }
 
+// setTaskLabel updates the current checklist item shown on the box border. The
+// label is plain text; the border renderer styles and truncates it.
+func (c *promptCapture) setTaskLabel(label string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	label = strings.TrimSpace(label)
+	if c.task == label {
+		return
+	}
+	c.task = label
+	c.repaintLocked()
+}
+
 // pendingQueue reports how many prompts are queued (used by tests and status).
 func (c *promptCapture) pendingQueue() int {
 	c.mu.Lock()
@@ -1102,7 +1118,11 @@ func (c *promptCapture) boxLocked() (string, int) {
 		}
 	}
 
-	box := renderTitledBox(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked())
+	task := ""
+	if c.task != "" {
+		task = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true).Render(c.task)
+	}
+	box := renderBoxWithTitles(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked(), task)
 	return box, strings.Count(box, "\n") + 1
 }
 

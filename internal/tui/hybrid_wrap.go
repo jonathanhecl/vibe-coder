@@ -531,27 +531,22 @@ func renderTitledBox(lines []string, borderStyle lipgloss.Style, boxWidth int, t
 }
 
 func renderBoxWithTitle(lines []string, borderStyle lipgloss.Style, boxWidth int, title string) string {
+	return renderBoxWithTitles(lines, borderStyle, boxWidth, title, "")
+}
+
+// renderBoxWithTitles is renderBoxWithTitle plus a second label pinned to the
+// right side of the top border. The live prompt box uses it for the current
+// checklist task ("3/5 fix the parser"), so the task sits in the corner while
+// the phase and its clock stay on the left.
+func renderBoxWithTitles(lines []string, borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle string) string {
 	innerWidth := boxWidth - 4 // "│ " + content + " │"
 	if innerWidth < 2 {
 		innerWidth = 2
 		boxWidth = 6
 	}
 
-	horiz := strings.Repeat("─", boxWidth-2)
-	top := borderStyle.Render("╭" + horiz + "╮")
-	if strings.TrimSpace(title) != "" {
-		maxTitle := boxWidth - 7
-		if maxTitle < 3 {
-			maxTitle = 3
-		}
-		title = truncateANSIWidth(title, maxTitle)
-		fill := boxWidth - 5 - displayWidth(title)
-		if fill < 0 {
-			fill = 0
-		}
-		top = borderStyle.Render("╭─") + " " + title + " " + borderStyle.Render(strings.Repeat("─", fill)+"╮")
-	}
-	bottom := borderStyle.Render("╰" + horiz + "╯")
+	top := renderTopBorder(borderStyle, boxWidth, leftTitle, rightTitle)
+	bottom := borderStyle.Render("╰" + strings.Repeat("─", boxWidth-2) + "╯")
 	leftRail := borderStyle.Render("│")
 	rightRail := borderStyle.Render("│")
 
@@ -586,5 +581,72 @@ func renderBoxWithTitle(lines []string, borderStyle lipgloss.Style, boxWidth int
 	}
 
 	b.WriteString(bottom)
+	return b.String()
+}
+
+// renderTopBorder draws the top border with an optional left label (the phase
+// and its clock) and an optional right label (the current task). It keeps the
+// whole line exactly boxWidth cells wide: the right label shrinks first because
+// the phase is the primary status, then the left one.
+func renderTopBorder(borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle string) string {
+	avail := boxWidth - 2
+	left := strings.TrimSpace(leftTitle)
+	right := strings.TrimSpace(rightTitle)
+
+	leftPart, rightPart := 0, 0
+	if left != "" {
+		leftPart = 3 + displayWidth(left)
+	}
+	if right != "" {
+		rightPart = 3 + displayWidth(right)
+	}
+
+	// Leave at least one plain border cell between the labels.
+	for leftPart+rightPart > avail-1 && right != "" {
+		over := leftPart + rightPart - (avail - 1)
+		target := displayWidth(right) - over
+		if target < 0 {
+			target = 0
+		}
+		right = truncateANSIWidth(right, target)
+		rightPart = 0
+		if right != "" {
+			rightPart = 3 + displayWidth(right)
+		}
+	}
+	for leftPart+rightPart > avail-1 && left != "" {
+		over := leftPart + rightPart - (avail - 1)
+		target := displayWidth(left) - over
+		if target < 0 {
+			target = 0
+		}
+		left = truncateANSIWidth(left, target)
+		leftPart = 0
+		if left != "" {
+			leftPart = 3 + displayWidth(left)
+		}
+	}
+
+	gap := avail - leftPart - rightPart
+	if gap < 0 {
+		gap = 0
+	}
+
+	var b strings.Builder
+	b.WriteString(borderStyle.Render("╭"))
+	if left != "" {
+		b.WriteString(borderStyle.Render("─"))
+		b.WriteString(" ")
+		b.WriteString(left)
+		b.WriteString(" ")
+	}
+	b.WriteString(borderStyle.Render(strings.Repeat("─", gap)))
+	if right != "" {
+		b.WriteString(" ")
+		b.WriteString(right)
+		b.WriteString(" ")
+		b.WriteString(borderStyle.Render("─"))
+	}
+	b.WriteString(borderStyle.Render("╮"))
 	return b.String()
 }
