@@ -89,6 +89,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	// set of read-only calls already seen.
 	a.inspection.reset()
 	a.inspectionSeen = nil
+	a.inspectionTargets = nil
 	// The repeated-answer budget is per turn for the same reason.
 	a.replyRepeat.reset()
 	var resumed *resumeCheckpoint

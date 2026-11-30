@@ -282,7 +282,23 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	// and read-only shell commands are what the guard counts.
 	newEvidence := false
 	if inspection && !concrete && !strings.EqualFold(toolName, "Bash") {
-		newEvidence = a.markInspectionEvidence(callSig)
+		// A new range of the same file is only fresh evidence up to a point.
+		// Past that, further chunks feed the streak, so progressive scanning of
+		// one file can no longer keep the guard quiet forever.
+		target := inspectionTargetSig(toolName, toolParams)
+		reads := 0
+		if !result.IsError {
+			reads = a.noteInspectionTarget(target)
+		}
+		newEvidence = a.markInspectionEvidence(callSig) && reads <= inspectionTargetReads
+		if reads == inspectionTargetReads+1 && !mode.skipSessionRecord {
+			a.sess.AddRuntimeReminder(inspectionRereadMessage(target, reads))
+		}
+	}
+	if concrete && !result.IsError {
+		// The artifact changed: a read that was redundant before the edit may be
+		// necessary now.
+		a.clearInspectionEvidence()
 	}
 	streak, nudge, stop := a.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
 	if stop {

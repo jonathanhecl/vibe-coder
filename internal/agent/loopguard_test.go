@@ -3,10 +3,13 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
@@ -331,5 +334,66 @@ func TestInspectionEvidenceSkipsBash(t *testing.T) {
 	}
 	if ag.markInspectionEvidence("Read\x00{\"file_path\":\"a.js\"}") != false {
 		t.Fatal("the same read must not be new evidence")
+	}
+}
+
+// Reading the same large file in chunks is work, but not forever: past
+// inspectionTargetReads, further ranges of one target stop counting as fresh
+// evidence. Without this, every chunk reset the streak and a model that only
+// scanned one file never got nudged or stopped (the reported loop).
+func TestInspectionTargetStopsFundingEndlessChunks(t *testing.T) {
+	t.Parallel()
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, true)
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.go")
+	body := strings.Repeat("line of a large file\n", 400)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readTool := tools.NewReadTool()
+
+	for offset := 0; offset < inspectionTargetReads+2; offset++ {
+		result, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
+			"file_path": path,
+			"offset":    offset * 20,
+			"limit":     20,
+		}, toolExecutionMode{})
+		if err != nil {
+			t.Fatalf("read %d: %v", offset, err)
+		}
+		if result.IsError {
+			t.Fatalf("read %d: %s", offset, result.Output)
+		}
+	}
+
+	// The fourth read of the same file is a re-read, so the streak must grow
+	// instead of being cleared by "new evidence".
+	if ag.inspection.streak < 2 {
+		t.Fatalf("re-reading one file kept resetting the guard: streak=%d", ag.inspection.streak)
+	}
+
+	rereadNoticed := false
+	for _, m := range ag.sess.Messages() {
+		if strings.Contains(m.Content, "Stop re-reading") {
+			rereadNoticed = true
+			break
+		}
+	}
+	if !rereadNoticed {
+		t.Fatal("expected a runtime reminder naming the file that was re-read")
+	}
+
+	// A concrete action clears the per-target counters: after an edit, reading
+	// the file again is legitimate evidence.
+	writeTool := tools.NewWriteTool()
+	if _, _, err := ag.executeTool(context.Background(), writeTool, "Write", map[string]any{
+		"file_path": path,
+		"contents":  body + "more\n",
+	}, toolExecutionMode{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if len(ag.inspectionTargets) != 0 || len(ag.inspectionSeen) != 0 {
+		t.Fatalf("concrete action must clear inspection evidence, got targets=%v seen=%v", ag.inspectionTargets, ag.inspectionSeen)
 	}
 }

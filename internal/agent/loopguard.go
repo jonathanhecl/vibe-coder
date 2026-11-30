@@ -110,6 +110,68 @@ const inspectionNudgeAt = 8
 // intervening state-changing action.
 const inspectionLimit = 14
 
+// inspectionTargetReads is how many times one target (a file, a pattern, a
+// query) may be inspected in a turn before further reads of it stop counting as
+// fresh evidence. Reading a large file in chunks is work; reading the same file
+// again and again, each time a new range, is the loop the evidence rule used to
+// hide: the guard was reset on every chunk, so it never nudged or stopped.
+const inspectionTargetReads = 3
+
+// inspectionTargetSig names what a read-only call inspects, ignoring the range
+// and limit so every chunk of one file shares a target. It returns "" for calls
+// with no single target, which are left on the evidence-only path.
+func inspectionTargetSig(toolName string, params map[string]any) string {
+	keys := []string{"file_path", "path", "pattern", "query", "url", "notebook_path"}
+	for _, key := range keys {
+		value, ok := params[key]
+		if !ok {
+			continue
+		}
+		text, ok := value.(string)
+		if !ok || strings.TrimSpace(text) == "" {
+			continue
+		}
+		return toolName + "\x00" + text
+	}
+	return ""
+}
+
+// noteInspectionTarget counts one inspection of a target and reports how many
+// times it has been inspected this turn. A state-changing action clears the
+// counters, so the file can be read again after it changed.
+func (a *Agent) noteInspectionTarget(sig string) int {
+	if a == nil || sig == "" {
+		return 0
+	}
+	if a.inspectionTargets == nil {
+		a.inspectionTargets = make(map[string]int)
+	}
+	a.inspectionTargets[sig]++
+	return a.inspectionTargets[sig]
+}
+
+// clearInspectionEvidence forgets what was already inspected after a concrete
+// action: the artifact changed, so reading it again is verification, not a
+// repeat of evidence gathered before the edit.
+func (a *Agent) clearInspectionEvidence() {
+	if a != nil {
+		a.inspectionSeen = nil
+		a.inspectionTargets = nil
+	}
+}
+
+// inspectionRereadMessage names the file being re-read and demands the next
+// concrete action, so the model can see what the guard noticed.
+func inspectionRereadMessage(target string, reads int) string {
+	name := target
+	if idx := strings.IndexByte(name, '\x00'); idx >= 0 {
+		name = name[idx+1:]
+	}
+	return fmt.Sprintf("Stop re-reading %s: you have inspected it %d times this turn without changing anything. "+
+		"Use what you already have and make the next concrete change now (Write, Edit, or a mutating Bash command). "+
+		"Do not open another range of the same file unless a specific fact is still missing; if it is, name that fact before reading again.", name, reads)
+}
+
 type inspectionGuard struct {
 	mu     sync.Mutex
 	streak int

@@ -126,6 +126,11 @@ type Agent struct {
 	// inspectionSeen fingerprints the read-only calls already made this turn, so
 	// a new range or query counts as evidence and a repeated one as churn.
 	inspectionSeen map[string]struct{}
+	// inspectionTargets counts how many times one target (a file, a pattern, a
+	// query) has been inspected this turn. A new range of the same file stops
+	// counting as fresh evidence past inspectionTargetReads, so scanning a large
+	// file in chunks cannot fund an endless read-only run.
+	inspectionTargets map[string]int
 	// lastStop records how the provider ended the reply that just streamed,
 	// so a tool call whose arguments end mid-JSON is reported as truncation
 	// instead of a malformed call.
