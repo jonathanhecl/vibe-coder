@@ -191,6 +191,9 @@ func (h *HybridUI) QueuedPrompts() int { return h.plain.QueuedPrompts() }
 // CancelQueuedPrompt removes the n-th queued prompt.
 func (h *HybridUI) CancelQueuedPrompt(n int) (string, bool) { return h.plain.CancelQueuedPrompt(n) }
 
+// CancelAllQueuedPrompts drops every queued prompt: /cancel all.
+func (h *HybridUI) CancelAllQueuedPrompts() int { return h.plain.CancelAllQueuedPrompts() }
+
 // TopQueuedPrompt brings the n-th queued prompt to the top: /top N.
 func (h *HybridUI) TopQueuedPrompt(n int) bool { return h.plain.TopQueuedPrompt(n) }
 

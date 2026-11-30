@@ -484,6 +484,25 @@ func TestCaptureCancelCommandOnLiveLine(t *testing.T) {
 	}
 }
 
+// "/cancel all" drops every pending prompt and is not queued itself.
+func TestCaptureCancelAllCommandOnLiveLine(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("uno\r"))
+	c.handle([]byte("dos\r"))
+	c.handle([]byte("tres\r"))
+	c.handle([]byte("/cancel all\r"))
+
+	if got := c.pendingQueue(); got != 0 {
+		t.Fatalf("queued=%d, want 0 after /cancel all", got)
+	}
+	if draft, _ := c.take(); draft != "" {
+		t.Fatalf("the command must not become a draft: %q", draft)
+	}
+}
+
 // With no pending prompt the command does nothing and is not kept.
 func TestCaptureCancelCommandWithoutQueueIsNoOp(t *testing.T) {
 	t.Parallel()

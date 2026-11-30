@@ -152,6 +152,27 @@ func TestComposerQueueCommands(t *testing.T) {
 	}
 }
 
+// /cancel all clears every queued prompt without submitting.
+func TestComposerCancelAll(t *testing.T) {
+	m := queueModel("uno", "dos", "tres")
+
+	m.buf = []rune("/cancel all")
+	m.cursor = len(m.buf)
+	m = pressKey(t, m, tea.KeyEnter)
+	if m.submitted {
+		t.Fatal("/cancel all must not submit")
+	}
+	if len(m.queue) != 0 {
+		t.Fatalf("queue after /cancel all = %#v, want empty", m.queue)
+	}
+	if m.value() != "" {
+		t.Fatalf("buffer after /cancel all = %q, want empty", m.value())
+	}
+	if !strings.Contains(m.notice, "Cancelled all 3") {
+		t.Fatalf("notice after /cancel all = %q", m.notice)
+	}
+}
+
 // A normal line still submits.
 func TestComposerNormalLineStillSubmits(t *testing.T) {
 	m := queueModel("uno")

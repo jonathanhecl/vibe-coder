@@ -13,13 +13,15 @@ import (
 type promptQueueController interface {
 	QueuedPrompts() int
 	CancelQueuedPrompt(n int) (string, bool)
+	CancelAllQueuedPrompts() int
 	TopQueuedPrompt(n int) bool
 	MarkQueuedPromptPriority(n int) (string, bool)
 }
 
-// runCancelCommand implements /cancel N: drop the N-th queued prompt. When no
-// prompt is queued the command does nothing at all, which is the point — it is
-// only meaningful while quotes are pending.
+// runCancelCommand implements /cancel N and /cancel all: drop the N-th queued
+// prompt or every queued prompt. When no prompt is queued the command does
+// nothing at all, which is the point — it is only meaningful while prompts are
+// pending.
 func runCancelCommand(c *Ctx, args []string) error {
 	queue, ok := c.Prompter.(promptQueueController)
 	if !ok || queue.QueuedPrompts() == 0 {
@@ -27,12 +29,21 @@ func runCancelCommand(c *Ctx, args []string) error {
 	}
 	st := tui.NewStyle(c.Out)
 	if len(args) != 1 {
-		fmt.Fprintln(c.Out, "Usage: /cancel <n> (n = the queued prompt number shown above the input)")
+		fmt.Fprintln(c.Out, "Usage: /cancel <n|all> (n = the queued prompt number shown above the input)")
 		return nil
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(args[0]))
+	arg := strings.ToLower(strings.TrimSpace(args[0]))
+	if arg == "all" || arg == "*" {
+		count := queue.CancelAllQueuedPrompts()
+		if count == 0 {
+			return nil
+		}
+		fmt.Fprintf(c.Out, "%s\n", st.Yellow(fmt.Sprintf("Cancelled all %d queued prompts", count)))
+		return nil
+	}
+	n, err := strconv.Atoi(arg)
 	if err != nil || n <= 0 {
-		fmt.Fprintf(c.Out, "Invalid queued prompt number %q: use /cancel <n>.\n", args[0])
+		fmt.Fprintf(c.Out, "Invalid queued prompt number %q: use /cancel <n|all>.\n", args[0])
 		return nil
 	}
 	text, removed := queue.CancelQueuedPrompt(n)

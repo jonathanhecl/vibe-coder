@@ -38,6 +38,13 @@ func (f *fakeQueue) MarkQueuedPromptPriority(n int) (string, bool) {
 	return f.items[n-1], true
 }
 
+func (f *fakeQueue) CancelAllQueuedPrompts() int {
+	count := len(f.items)
+	f.items = nil
+	f.priority = nil
+	return count
+}
+
 func (f *fakeQueue) CancelQueuedPrompt(n int) (string, bool) {
 	if n < 1 || n > len(f.items) {
 		return "", false
@@ -71,6 +78,34 @@ func TestCancelCommandRemovesQueuedPrompt(t *testing.T) {
 	}
 }
 
+func TestCancelAllCommandClearsQueue(t *testing.T) {
+	t.Parallel()
+	ctx, out := newCancelCtx("uno", "dos", "tres")
+
+	if _, _, err := Dispatch(ctx, "/cancel all"); err != nil {
+		t.Fatal(err)
+	}
+	queue := ctx.Prompter.(*fakeQueue)
+	if len(queue.items) != 0 {
+		t.Fatalf("queue after /cancel all = %#v, want empty", queue.items)
+	}
+	if !strings.Contains(out.String(), "Cancelled all 3 queued prompts") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+}
+
+func TestCancelAllAcceptsStar(t *testing.T) {
+	t.Parallel()
+	ctx, _ := newCancelCtx("uno")
+
+	if _, _, err := Dispatch(ctx, "/cancel *"); err != nil {
+		t.Fatal(err)
+	}
+	if queue := ctx.Prompter.(*fakeQueue); len(queue.items) != 0 {
+		t.Fatalf("queue after /cancel * = %#v, want empty", queue.items)
+	}
+}
+
 // With nothing queued the command is a silent no-op, by design.
 func TestCancelCommandWithoutQueueDoesNothing(t *testing.T) {
 	t.Parallel()
@@ -91,7 +126,7 @@ func TestCancelCommandValidation(t *testing.T) {
 	if _, _, err := Dispatch(ctx, "/cancel"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Usage: /cancel <n>") {
+	if !strings.Contains(out.String(), "Usage: /cancel <n|all>") {
 		t.Fatalf("expected usage, got %q", out.String())
 	}
 

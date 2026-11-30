@@ -469,6 +469,15 @@ func (m *hybridInputModel) applyQueueCommand(cmd string, n int) {
 		m.notice = "No queued prompts."
 		return
 	}
+	if n == 0 && cmd == "/cancel" {
+		count := len(m.queue)
+		m.queue = nil
+		m.queueIdx = 0
+		m.buf, m.cursor = nil, 0
+		m.notice = fmt.Sprintf("Cancelled all %d queued prompts.", count)
+		m.suggIdx = 0
+		return
+	}
 	if n < 1 || n > len(m.queue) {
 		m.notice = fmt.Sprintf("No queued prompt #%d (%d queued).", n, len(m.queue))
 		return

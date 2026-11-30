@@ -620,7 +620,11 @@ func (c *promptCapture) enqueueLocked() {
 	if cmd, n, ok := parsePromptQueueCommand(text); ok {
 		switch cmd {
 		case "/cancel":
-			c.cancelQueuedLocked(n)
+			if n == 0 {
+				c.cancelAllQueuedLocked()
+			} else {
+				c.cancelQueuedLocked(n)
+			}
 		case "/top":
 			c.moveQueuedToFrontLocked(n)
 		case "/push":
@@ -667,8 +671,9 @@ func (c *promptCapture) take() (string, []QueuedPrompt) {
 	return draft, queue
 }
 
-// parsePromptQueueCommand parses "/cancel N", "/top N", "/push N" or "/edit N"
-// (N > 0) case-insensitively.
+// parsePromptQueueCommand parses "/cancel N", "/cancel all", "/top N",
+// "/push N" or "/edit N" (N > 0) case-insensitively. A zero N means "all" and
+// is only valid for /cancel.
 func parsePromptQueueCommand(text string) (cmd string, n int, ok bool) {
 	fields := strings.Fields(text)
 	if len(fields) != 2 {
@@ -679,6 +684,12 @@ func parsePromptQueueCommand(text string) (cmd string, n int, ok bool) {
 	case "/cancel", "/top", "/push", "/edit":
 	default:
 		return "", 0, false
+	}
+	if cmd == "/cancel" {
+		switch strings.ToLower(fields[1]) {
+		case "all", "*":
+			return cmd, 0, true
+		}
 	}
 	n, err := strconv.Atoi(fields[1])
 	if err != nil || n <= 0 {
@@ -789,6 +800,21 @@ func (c *promptCapture) takeQueuedLocked(n int) (string, bool) {
 	c.queue = append(c.queue[:n-1], c.queue[n:]...)
 	c.clearPaintedLocked()
 	return text, true
+}
+
+// cancelAllQueued clears every pending prompt: /cancel all. It returns how many
+// were dropped.
+func (c *promptCapture) cancelAllQueued() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cancelAllQueuedLocked()
+}
+
+func (c *promptCapture) cancelAllQueuedLocked() int {
+	count := len(c.queue)
+	c.queue = nil
+	c.clearPaintedLocked()
+	return count
 }
 
 // cancelQueued removes the n-th queued prompt (1-based) and returns it. It is

@@ -53,6 +53,7 @@ func helpGroups() []helpGroup {
 			{"/sidecar perm-on|perm-off", "persist sidecar state to vibe-coder.env"},
 			{"/autocontinue on|off", "keep sending continue after a turn stops with pending work (session only)"},
 			{"/cancel <n>", "cancel the n-th queued prompt (no-op when nothing is queued)"},
+			{"/cancel all", "cancel every queued prompt"},
 			{"/top <n>", "move the n-th queued prompt to the top"},
 			{"/push <n>", "run the n-th queued prompt at the next step, before the turn ends"},
 			{"/edit <n>", "pull the n-th queued prompt into the input for editing"},

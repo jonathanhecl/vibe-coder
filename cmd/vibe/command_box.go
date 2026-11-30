@@ -49,6 +49,13 @@ func (p *boxedPrompter) CancelQueuedPrompt(n int) (string, bool) {
 	return "", false
 }
 
+func (p *boxedPrompter) CancelAllQueuedPrompts() int {
+	if q, ok := p.real.(interface{ CancelAllQueuedPrompts() int }); ok {
+		return q.CancelAllQueuedPrompts()
+	}
+	return 0
+}
+
 func (p *boxedPrompter) TopQueuedPrompt(n int) bool {
 	if q, ok := p.real.(interface{ TopQueuedPrompt(int) bool }); ok {
 		return q.TopQueuedPrompt(n)
