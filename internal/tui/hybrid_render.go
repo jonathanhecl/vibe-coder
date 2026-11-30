@@ -21,13 +21,15 @@ var (
 	hybridFooterDimStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 	hybridFooterSpdStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
 
-	hybridUserBuildStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	// The user's line wears the brand lime: a distinct dot and rail make "what I
+	// typed" easy to find when scrolling a long transcript.
+	hybridUserBuildStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("154")).Bold(true)
 	hybridUserPlanStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
 
 	// hybridToolColor is the tool cards' rail and success glyph. It mirrors
-	// tui.colorTool (xterm 74), so a shell/edit/write card never reads as
-	// another "you" line: the user's rail stays green, tools are steel blue,
-	// and only the semantic states (error red, background amber) override it.
+	// tui.colorTool (xterm 74), so a shell/edit/write card never reads as another
+	// user line: the user's rail is lime, tools are steel blue, and only the
+	// semantic states (error red, background amber) override it.
 	hybridToolColor lipgloss.Color = "74"
 )
 
@@ -705,12 +707,12 @@ func (h *HybridUI) renderUserEcho(prompt, val string) string {
 	if !h.plain.style.Enabled() {
 		return h.plain.renderPromptString(prompt) + formatScrollbackEcho(val)
 	}
-	borderColor := lipgloss.Color("42")
+	borderColor := lipgloss.Color("154")
 	labelStyle := hybridUserBuildStyle
 	if h.plain.planMode {
 		borderColor = lipgloss.Color("220")
 		labelStyle = hybridUserPlanStyle
 	}
-	body := labelStyle.Render("you") + " " + formatScrollbackEcho(val)
+	body := labelStyle.Render("● user") + " " + formatScrollbackEcho(val)
 	return renderLeftRailBlock(body, borderColor, 0, h.terminalCols())
 }

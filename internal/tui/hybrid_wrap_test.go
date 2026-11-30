@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 var testANSISeqRE = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
@@ -375,5 +377,27 @@ func TestTruncateInlineSanitizesTabs(t *testing.T) {
 	}
 	if got != "cmd --flag next val" {
 		t.Fatalf("unexpected truncateInline result: %q", got)
+	}
+}
+
+// The user's echo is labelled "user" with a lime dot, so it is easy to find in a
+// long transcript and distinct from the green assistant header.
+func TestHybridUserEchoUsesUserLabelAndLime(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	h := newStyledHybridForTest(&out)
+	h.termColsOverride = 80
+
+	echo := h.renderUserEcho("> ", "hola")
+	plain := stripTestANSI(echo)
+	if !strings.Contains(plain, "● user hola") {
+		t.Fatalf("expected a '● user' label, got: %q", plain)
+	}
+	if strings.Contains(plain, "you") {
+		t.Fatalf("the old 'you' label must be gone: %q", plain)
+	}
+	// Lipgloss strips color in a non-TTY test, so check the style itself.
+	if hybridUserBuildStyle.GetForeground() != lipgloss.Color("154") {
+		t.Fatalf("user label must wear the lime accent, got %v", hybridUserBuildStyle.GetForeground())
 	}
 }

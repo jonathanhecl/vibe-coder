@@ -263,3 +263,15 @@ func TestStreamThinkingUsesGrayColor(t *testing.T) {
 		t.Fatalf("expected thought for footer in gray, got:\n%q", out)
 	}
 }
+
+// The user prompt label is lime and bold, so it stands out from the assistant.
+func TestBoldLime(t *testing.T) {
+	t.Parallel()
+	got := NewStyleForTest(true).BoldLime("user")
+	if got != "\x1b[1;38;5;154muser\x1b[0m" {
+		t.Fatalf("BoldLime = %q", got)
+	}
+	if plain := NewStyleForTest(false).BoldLime("user"); plain != "user" {
+		t.Fatalf("no-color BoldLime = %q", plain)
+	}
+}

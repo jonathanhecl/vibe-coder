@@ -126,9 +126,9 @@ func readInteractiveInputStream(reader io.Reader, out io.Writer) (string, error)
 // and passed to the line editor (for multi-line redraws).
 func (u *PlainUI) renderPromptString(prompt string) string {
 	if u.style.Enabled() {
-		userIcon := u.style.BrightGreen(iconUser)
-		userLabel := u.style.BoldGreen("user")
-		promptLabel := u.style.BoldGreen(prompt)
+		userIcon := u.style.Lime(iconUser)
+		userLabel := u.style.BoldLime("user")
+		promptLabel := u.style.BoldLime(prompt)
 		if u.planMode {
 			userIcon = u.style.Yellow(iconUser)
 			userLabel = u.style.BoldYellow("user")

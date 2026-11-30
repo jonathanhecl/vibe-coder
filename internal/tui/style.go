@@ -107,6 +107,14 @@ func (s Style) Color256(code int, text string) string {
 // Lime is the hacker-style lime green used for the wordmark and brand accents.
 func (s Style) Lime(text string) string { return s.Color256(colorLime, text) }
 
+// BoldLime is the lime accent in bold: the user's prompt label and caret.
+func (s Style) BoldLime(text string) string {
+	if !s.enabled {
+		return text
+	}
+	return fmt.Sprintf("\x1b[1;38;5;%dm%s%s", colorLime, text, cReset)
+}
+
 // colorLime is xterm-256 #afff00, a yellow-green lime that reads as both
 // "verde lima" and a matrix-green accent.
 const colorLime = 154
