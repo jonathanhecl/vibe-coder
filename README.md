@@ -800,7 +800,7 @@ a permission prompt.
 
 ## Slash Commands
 
-Slash commands are entered at the `>` prompt during an interactive session.
+Slash commands are entered at the `>` prompt during an interactive session. On an interactive terminal, each command's response is framed in a gray rounded box titled with the command name, so it is easy to tell a command answer from the chat; a command that asks a question prints the existing output before opening the prompt. Pipes and logs keep the plain output.
 
 ### Session
 

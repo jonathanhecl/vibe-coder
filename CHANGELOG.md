@@ -17,6 +17,7 @@ Release archives and generated notes are available on the
 
 ### Changed
 
+- **Slash command responses are framed in a gray box.** Interactive terminals draw the command's output inside a gray rounded box titled with the command name, so a response reads as the answer to the command instead of chat; a command that asks a question flushes the box before prompting, and pipes/logs keep the plain output.
 - **`/session` is now a read-only session analysis.** It reports messages (working/archived and by role), context tokens and fill, prompt/completion tokens, generation speed, timings, tool usage and the activity window, and works from the live prompt box too. The quick resume moved to `/resume <id>` and `/resume last`; `/resume` still resumes the project's last session.
 - **Isolated `/save` no longer writes the shared config.** The transcript and the soul stay in the folder, and the command reports that the global settings were left untouched; `/save --global` restores the old behavior and writes the settings (and the soul default) to the shared config.
 

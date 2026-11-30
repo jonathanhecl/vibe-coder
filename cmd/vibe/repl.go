@@ -79,7 +79,7 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client olla
 	// Slash commands typed while the agent works are executed by the runtime
 	// at the next safe point in the loop, never sent to the model as prompts.
 	ag.SetCommandRunner(func(line string) error {
-		if _, err := slash.DispatchMidTurn(slashCtx, line); err != nil {
+		if err := dispatchMidTurnCommand(slashCtx, line); err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		}
 		return nil
@@ -163,7 +163,7 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client olla
 }
 
 func handleInputLine(rootCtx context.Context, slashCtx *slash.Ctx, ag *agent.Agent, ui tui.UI, line string) bool {
-	handled, shouldExit, err := slash.Dispatch(slashCtx, line)
+	handled, shouldExit, err := dispatchSlashCommand(slashCtx, line)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return false
