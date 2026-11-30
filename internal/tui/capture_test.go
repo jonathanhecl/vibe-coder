@@ -722,3 +722,26 @@ func TestCaptureAnimationKeepsFooterHeight(t *testing.T) {
 		t.Fatalf("frame still painted after clear: %q", got)
 	}
 }
+
+// A queued prompt running in the background is a new turn, but the draft the
+// user is typing survives it: the insertion point must survive too, not jump to
+// the start and force arrowing back to the end.
+func TestCaptureKeepsCursorAcrossTurns(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("hola mundo"))
+	c.handle([]byte("\x1b[D\x1b[D")) // caret before the last two runes
+
+	// Turn boundary: the capture is disabled at the end of a run and enabled
+	// again when the next queued prompt starts.
+	c.setEnabled(false)
+	c.setEnabled(true)
+
+	c.handle([]byte("X"))
+	draft, _ := c.take()
+	if draft != "hola munXdo" {
+		t.Fatalf("inserted at the wrong place after a turn boundary: %q", draft)
+	}
+}

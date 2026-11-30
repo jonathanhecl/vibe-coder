@@ -302,7 +302,15 @@ func (c *promptCapture) setEnabled(on bool) {
 	if on {
 		c.enabled = true
 		c.atLineStart = true
-		c.cursor = 0
+		// The draft survives an auto-run turn, so the insertion point has to
+		// survive with it: resetting to 0 sent the caret to the start of text the
+		// user was still typing. Only clamp it to the text's length.
+		if c.cursor < 0 {
+			c.cursor = 0
+		}
+		if c.cursor > len(c.draft) {
+			c.cursor = len(c.draft)
+		}
 		if c.raw != nil {
 			fmt.Fprint(c.raw, cursorHide)
 		}
