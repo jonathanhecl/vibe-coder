@@ -50,6 +50,11 @@ type promptCapture struct {
 	phase      runPhase
 	phaseLabel string
 	phaseSince time.Time
+	// animGlyph is the spinner frame rendered inside the box title while a
+	// spinner runs. Keeping the animation on the border instead of a row of its
+	// own keeps the footer height constant, so the box does not jump a line when
+	// the spinner starts or stops.
+	animGlyph string
 	// holdOnce makes the next GetInput show the queue instead of running it.
 	// Used after a cancellation: Ctrl+C stops the work, it does not mean "run
 	// what I queued anyway".
@@ -163,7 +168,11 @@ func (c *promptCapture) phaseTitleLocked() string {
 	if !c.phaseSince.IsZero() {
 		elapsed = " · " + formatElapsed(time.Since(c.phaseSince))
 	}
-	return style.Render("● "+text) + lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)
+	marker := "● "
+	if c.animGlyph != "" {
+		marker = c.animGlyph + " "
+	}
+	return style.Render(marker+text) + lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Render(elapsed)
 }
 
 // noteLineStart records that the cursor now sits at column 0 of a row the UI
@@ -181,6 +190,57 @@ func (c *promptCapture) live() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.enabled && c.raw != nil
+}
+
+// animate installs one spinner frame in the box title and repaints the footer.
+// The animation shares the border with the phase tag, so starting or stopping
+// the spinner never changes the block's height.
+func (c *promptCapture) animate(glyph string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.enabled || c.raw == nil {
+		return
+	}
+	if c.animGlyph == glyph {
+		return
+	}
+	c.animGlyph = glyph
+	c.paintAtomicLocked()
+}
+
+// clearAnimation removes the spinner frame from the title.
+func (c *promptCapture) clearAnimation() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.animGlyph == "" {
+		return
+	}
+	c.animGlyph = ""
+	if c.enabled && c.raw != nil {
+		c.paintAtomicLocked()
+	}
+}
+
+// paintAtomicLocked erases the painted footer and redraws it in one write, so
+// the terminal never commits a blank frame between the two.
+func (c *promptCapture) paintAtomicLocked() {
+	if !c.enabled || c.raw == nil {
+		return
+	}
+	var b strings.Builder
+	if c.visible {
+		b.WriteString(clearPendingRows(c.visibleRows))
+		c.visible = false
+	}
+	if c.atLineStart && !c.suspended {
+		footer, rows := c.footerLocked()
+		b.WriteString(footer)
+		c.visible = true
+		c.visibleRows = rows
+	}
+	if b.Len() > 0 {
+		fmt.Fprint(c.raw, b.String())
+	}
 }
 
 // refresh repaints the footer in place, updating the phase clock. Renderers that
@@ -221,26 +281,7 @@ func (c *promptCapture) refresh() {
 	if !c.enabled || c.raw == nil || c.suspended {
 		return
 	}
-	// One write: a separate clear followed by a paint lets the terminal commit a
-	// blank frame, which reads as flicker on every streamed thinking chunk.
-	var b strings.Builder
-	if c.visible {
-		b.WriteString(clearPendingRows(c.visibleRows))
-		c.visible = false
-	}
-	if c.atLineStart && !c.spinning {
-		// Same footer as a fresh paint: the queued prompts stacked above the
-		// box. Painting only the box here hid the queue on every refresh
-		// (each thinking chunk) and left the row count short, so the next
-		// clear orphaned the queue rows on screen.
-		footer, rows := c.footerLocked()
-		b.WriteString(footer)
-		c.visible = true
-		c.visibleRows = rows
-	}
-	if b.Len() > 0 {
-		fmt.Fprint(c.raw, b.String())
-	}
+	c.paintAtomicLocked()
 }
 
 // Terminal cursor hide/show: while the run-time footer owns the bottom of the

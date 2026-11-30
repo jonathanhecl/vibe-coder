@@ -27,6 +27,9 @@ type spinner struct {
 	started time.Time
 	stopCh  chan struct{}
 	doneCh  chan struct{}
+	// inFooter means the animation lives in the prompt box title instead of a
+	// line of its own (the run-time footer is on screen).
+	inFooter bool
 }
 
 // startSpinner replaces any in-flight animation with a new one. Safe to call
@@ -47,17 +50,20 @@ func (u *PlainUI) startSpinner(label string) {
 		u.spinnerMu.Lock()
 	}
 	sp := &spinner{
-		label:   label,
-		started: time.Now(),
-		stopCh:  make(chan struct{}),
-		doneCh:  make(chan struct{}),
+		label:    label,
+		started:  time.Now(),
+		stopCh:   make(chan struct{}),
+		doneCh:   make(chan struct{}),
+		inFooter: u.capture.live(),
 	}
 	u.spinner = sp
 	u.spinnerMu.Unlock()
 
-	// The spinner owns the cursor row while it runs and renders the draft inside
-	// its block, so the capture must not paint a second line.
-	u.capture.setSpinning(true)
+	if !sp.inFooter {
+		// The spinner owns the cursor row while it runs and renders the draft
+		// inside its block, so the capture must not paint a second line.
+		u.capture.setSpinning(true)
+	}
 	go u.runSpinner(sp)
 }
 
@@ -76,6 +82,13 @@ func (u *PlainUI) stopSpinner() {
 	}
 	close(sp.stopCh)
 	<-sp.doneCh
+
+	if sp.inFooter {
+		// The frame lived in the box title: drop it and repaint the same box, so
+		// the footer keeps its height and the box does not move.
+		u.capture.clearAnimation()
+		return
+	}
 
 	u.mu.Lock()
 	u.clearPendingLocked()
@@ -106,6 +119,10 @@ func (u *PlainUI) runSpinner(sp *spinner) {
 
 	frame := 0
 	paintFrame := func() {
+		if sp.inFooter {
+			u.capture.animate(spinnerFrames[frame%len(spinnerFrames)])
+			return
+		}
 		elapsed := formatElapsed(time.Since(sp.started))
 		label := strings.ReplaceAll(sp.label, "\r\n", " ")
 		label = strings.ReplaceAll(label, "\n", " ")

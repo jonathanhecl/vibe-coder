@@ -689,3 +689,36 @@ func TestRefreshKeepsQueuedPrompts(t *testing.T) {
 		t.Fatalf("footer newlines=%d, want 5", got)
 	}
 }
+
+// The spinner frame lives in the box title while the footer is on screen: the
+// block keeps its height, so the box does not jump a line when the spinner
+// starts or stops.
+func TestCaptureAnimationKeepsFooterHeight(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.handle([]byte("uno\r"))
+	c.setPhase(phaseWaiting, "")
+	c.refresh()
+
+	rows := c.visibleRows
+	if rows == 0 {
+		t.Fatal("footer must be visible")
+	}
+
+	c.animate("⠋")
+	if c.visibleRows != rows {
+		t.Fatalf("animating changed footer height: %d -> %d", rows, c.visibleRows)
+	}
+	if got := stripTestANSI(raw.String()); !strings.Contains(got, "⠋ waiting") {
+		t.Fatalf("frame not rendered in the title: %q", got)
+	}
+
+	c.clearAnimation()
+	if c.visibleRows != rows {
+		t.Fatalf("clearing the animation changed footer height: %d -> %d", rows, c.visibleRows)
+	}
+	if got := stripTestANSI(raw.String()[strings.LastIndex(raw.String(), "\r"):]); strings.Contains(got, "⠋") {
+		t.Fatalf("frame still painted after clear: %q", got)
+	}
+}
