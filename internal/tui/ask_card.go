@@ -38,6 +38,13 @@ type OptionAsker interface {
 	AskOptions(card AskCard) (string, error)
 }
 
+// AskCustomAnswerPrefix marks an answer the user typed through the card's
+// "Type custom answer" row. The text after it is the user's own wording, not an
+// option line, so the tool must return it to the model instead of validating it
+// as a number. The NUL byte cannot be typed, so a real option line never
+// carries it.
+const AskCustomAnswerPrefix = "\x00custom:"
+
 // errAskEscape and errAskTimeout both mean "take the default option". They stay
 // distinct so a timeout is announced and a deliberate ESC is not. errAskTick is
 // not an error the user sees: it asks the line editor to repaint the countdown

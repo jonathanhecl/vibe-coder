@@ -145,11 +145,30 @@ func (t *AskUserQuestionTool) Execute(_ context.Context, params map[string]any) 
 		if qIndex == 0 {
 			cardTitle = title
 		}
-		chosenIdx, err := t.ask(st, out, reader, cardTitle, q)
+		pick, err := t.ask(st, out, reader, cardTitle, q)
 		if err != nil {
 			return errResult(err.Error())
 		}
 
+		qLabel := strings.TrimSpace(q.prompt)
+		if qLabel == "" {
+			qLabel = q.id
+		}
+
+		if pick.custom != "" {
+			// The user answered in their own words through the card: the text
+			// is the answer, not an option to validate against the list.
+			answers[q.id] = pick.custom
+			confirmed = append(confirmed, fmt.Sprintf("- %s: (custom) %s", qLabel, pick.custom))
+			fmt.Fprintf(out, "  %s %s %s\n\n",
+				st.BoldBrightGreen("✓"),
+				st.Dim("Selected:"),
+				st.BrightWhite(pick.custom),
+			)
+			continue
+		}
+
+		chosenIdx := pick.index
 		if chosenIdx < 1 || chosenIdx > len(q.options) {
 			chosenIdx = 1
 		}
@@ -160,10 +179,6 @@ func (t *AskUserQuestionTool) Execute(_ context.Context, params map[string]any) 
 			answers[q.id] = strconv.Itoa(chosenIdx)
 		}
 
-		qLabel := strings.TrimSpace(q.prompt)
-		if qLabel == "" {
-			qLabel = q.id
-		}
 		desc := strings.TrimSpace(sel.description)
 		if desc != "" {
 			if r := []rune(desc); len(r) > 120 {
@@ -191,9 +206,16 @@ func (t *AskUserQuestionTool) Execute(_ context.Context, params map[string]any) 
 	return Result{Output: string(raw), HintsForModel: hints}
 }
 
+// askSelection is one answer: an option index, or free text the user typed
+// through the card's custom-answer row.
+type askSelection struct {
+	index  int
+	custom string
+}
+
 // ask resolves one question through the interactive asker when one is wired up,
 // and otherwise by printing the card and reading stdin.
-func (t *AskUserQuestionTool) ask(st tui.Style, out io.Writer, reader *bufio.Reader, title string, q askQuestion) (int, error) {
+func (t *AskUserQuestionTool) ask(st tui.Style, out io.Writer, reader *bufio.Reader, title string, q askQuestion) (askSelection, error) {
 	if t.asker != nil {
 		return t.askWithUI(title, q)
 	}
@@ -202,8 +224,9 @@ func (t *AskUserQuestionTool) ask(st tui.Style, out io.Writer, reader *bufio.Rea
 
 // askWithUI lets the UI own stdin: it renders the card and returns the line it
 // read with echo enabled. Matching stays here, so a rejected answer is
-// re-asked with the reason attached instead of restarting the card.
-func (t *AskUserQuestionTool) askWithUI(title string, q askQuestion) (int, error) {
+// re-asked with the reason attached instead of restarting the card. A line the
+// UI marked as a custom answer skips matching: it is the user's own wording.
+func (t *AskUserQuestionTool) askWithUI(title string, q askQuestion) (askSelection, error) {
 	opts := make([]AskOption, len(q.options))
 	for i, opt := range q.options {
 		opts[i] = AskOption{ID: opt.id, Label: opt.label, Description: opt.description}
@@ -212,28 +235,34 @@ func (t *AskUserQuestionTool) askWithUI(title string, q askQuestion) (int, error
 	for {
 		line, err := t.asker.Ask(AskRequest{Title: title, Prompt: q.prompt, Options: opts, ErrNote: note})
 		if err != nil {
-			return 0, fmt.Errorf("question cancelled: %w", err)
+			return askSelection{}, fmt.Errorf("question cancelled: %w", err)
+		}
+		if custom, ok := strings.CutPrefix(line, tui.AskCustomAnswerPrefix); ok {
+			if custom = strings.TrimSpace(custom); custom != "" {
+				return askSelection{custom: custom}, nil
+			}
+			return askSelection{index: 1}, nil
 		}
 		if idx, ok := matchAskAnswer(line, q.options); ok {
-			return idx, nil
+			return askSelection{index: idx}, nil
 		}
 		note = fmt.Sprintf("Invalid option %q. Please enter a number (1-%d):", strings.TrimSpace(line), len(q.options))
 	}
 }
 
 // matchOnStdin prints the card and reads answers from the given reader.
-func matchOnStdin(st tui.Style, out io.Writer, reader *bufio.Reader, title string, q askQuestion) int {
+func matchOnStdin(st tui.Style, out io.Writer, reader *bufio.Reader, title string, q askQuestion) askSelection {
 	printAskCard(st, out, title, q)
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil && line == "" {
-			return 1
+			return askSelection{index: 1}
 		}
 		if idx, ok := matchAskAnswer(line, q.options); ok {
-			return idx
+			return askSelection{index: idx}
 		}
 		if err != nil {
-			return 1
+			return askSelection{index: 1}
 		}
 		fmt.Fprintf(out, "  %s\n  %s %s",
 			st.DimYellow(fmt.Sprintf("Invalid option %q. Please enter a number (1-%d):", strings.TrimSpace(line), len(q.options))),

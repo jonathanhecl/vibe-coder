@@ -198,8 +198,8 @@ func TestHybridAskModelSelectionCustomAndEscape(t *testing.T) {
 	tm2, _ = tm2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 	tm2, _ = tm2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("DuckDB")})
 	tm2, cmd2 := tm2.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd2 == nil || tm2.(hybridAskModel).answer != "DuckDB" {
-		t.Fatalf("expected custom answer 'DuckDB', got %q", tm2.(hybridAskModel).answer)
+	if cmd2 == nil || tm2.(hybridAskModel).answer != AskCustomAnswerPrefix+"DuckDB" {
+		t.Fatalf("expected custom answer marked with the prefix, got %q", tm2.(hybridAskModel).answer)
 	}
 
 	// Esc sets escaped=true.

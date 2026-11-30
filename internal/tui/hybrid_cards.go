@@ -285,7 +285,9 @@ func (m hybridAskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if txt == "" {
 					m.escaped = true
 				} else {
-					m.answer = txt
+					// Mark the free text as a custom answer: matching it against
+					// the numbered options rejects anything that is not one.
+					m.answer = AskCustomAnswerPrefix + txt
 				}
 				m.quitting = true
 				return m, tea.Quit

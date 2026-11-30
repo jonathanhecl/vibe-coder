@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
 // recordingAsker replays scripted answers and keeps the requests it saw.
@@ -94,6 +96,51 @@ func TestAskUserQuestionAskerReasksWithNoteOnInvalidAnswer(t *testing.T) {
 	}
 	if !strings.Contains(asker.requests[1].ErrNote, "Please enter a number (1-3)") {
 		t.Fatalf("retry must explain the accepted range, got %q", asker.requests[1].ErrNote)
+	}
+}
+
+// A custom answer typed through the card is the user's own wording: it must
+// reach the model as the answer instead of being rejected as an invalid option.
+func TestAskUserQuestionAskerAcceptsCustomAnswer(t *testing.T) {
+	t.Parallel()
+
+	asker := &recordingAsker{answers: []string{tui.AskCustomAnswerPrefix + "luego te digo"}}
+	var out strings.Builder
+	tool := NewAskUserQuestionToolWithIO(strings.NewReader(""), &out)
+	tool.SetAsker(asker)
+
+	res := tool.Execute(context.Background(), askerTestParams())
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", res.Output)
+	}
+	if !strings.Contains(res.Output, `"negativos":"luego te digo"`) {
+		t.Fatalf("expected the custom answer in the result, got %s", res.Output)
+	}
+	if len(asker.requests) != 1 {
+		t.Fatalf("a custom answer must not be re-asked, got %d requests", len(asker.requests))
+	}
+	if !strings.Contains(res.HintsForModel, "(custom) luego te digo") {
+		t.Fatalf("custom answer must be recorded as a confirmed choice, got %q", res.HintsForModel)
+	}
+	if got := out.String(); !strings.Contains(got, "luego te digo") {
+		t.Fatalf("expected the selected custom answer echoed, got %q", got)
+	}
+}
+
+// A custom answer left blank after the prefix still falls back to the default.
+func TestAskUserQuestionAskerBlankCustomFallsBackToDefault(t *testing.T) {
+	t.Parallel()
+
+	asker := &recordingAsker{answers: []string{tui.AskCustomAnswerPrefix + "   "}}
+	tool := NewAskUserQuestionToolWithIO(strings.NewReader(""), &strings.Builder{})
+	tool.SetAsker(asker)
+
+	res := tool.Execute(context.Background(), askerTestParams())
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", res.Output)
+	}
+	if !strings.Contains(res.Output, `"negativos":"a"`) {
+		t.Fatalf("blank custom answer must select the first option, got %s", res.Output)
 	}
 }
 
