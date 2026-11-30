@@ -56,6 +56,71 @@ func TestSaveModelSettingsPersistsSkillsDirs(t *testing.T) {
 	}
 }
 
+func TestSaveModelSettingsPersistsSoul(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vibe-coder.env")
+	cfg := &Config{ConfigFile: path, Soul: "Eres feliz y entusiasta."}
+	if err := SaveModelSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "SOUL=Eres feliz y entusiasta.") {
+		t.Fatalf("expected SOUL in the config, got:\n%s", raw)
+	}
+	reloaded := &Config{}
+	if err := applyConfigFile(reloaded, path); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Soul != cfg.Soul {
+		t.Fatalf("reloaded Soul=%q, want %q", reloaded.Soul, cfg.Soul)
+	}
+}
+
+func TestSaveModelSettingsKeepsSoulOutOfTemporalAndIsolated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vibe-coder.env")
+	if err := os.WriteFile(path, []byte("SOUL=old default\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Temporal runs never persist the soul.
+	temporal := &Config{ConfigFile: path, Soul: "new", Temporal: true}
+	if err := SaveModelSettings(temporal); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "SOUL=new") || !strings.Contains(string(raw), "SOUL=old default") {
+		t.Fatalf("temporal save must leave the config soul alone, got:\n%s", raw)
+	}
+
+	// Isolated runs keep it in the session unless --global is explicit.
+	isolated := &Config{ConfigFile: path, Soul: "local", Isolated: true}
+	if err := SaveModelSettings(isolated); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "SOUL=local") || !strings.Contains(string(raw), "SOUL=old default") {
+		t.Fatalf("isolated save must leave the config soul alone, got:\n%s", raw)
+	}
+	if err := SaveModelSettingsGlobal(isolated); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "SOUL=local") {
+		t.Fatalf("--global must write the soul, got:\n%s", raw)
+	}
+}
+
 func TestSaveModelSettingsClearsSkillsDirs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "vibe-coder.env")
 	if err := os.WriteFile(path, []byte("SKILLS_DIRS=/old/a\n# stay\n"), 0o600); err != nil {

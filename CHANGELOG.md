@@ -9,6 +9,14 @@ Release archives and generated notes are available on the
 
 ## [Unreleased]
 
+### Added
+
+- **`/soul`: a user-authored persona prompt.** `/soul <texto>` sets a system-level persona (max 1024 characters, counted in runes) that shapes tone, attitude, and approach; it rides in the system message after the base rules and before the project instructions, and never overrides safety, the tool protocol, or explicit instructions. `/soul` shows the current persona and `/soul clear` removes it. `/save` persists it as `SOUL=` in the config; a temporal run never writes it, and an isolated run keeps it in the `.vibe-isolated.jsonl` metadata (`/save --global` is the escape hatch that writes it to the shared config).
+
+### Changed
+
+- **Isolated `/save` no longer writes the shared config.** The transcript and the soul stay in the folder, and the command reports that the global settings were left untouched; `/save --global` restores the old behavior and writes the settings (and the soul default) to the shared config.
+
 ### Breaking
 
 - **The `-i` and `-I` shorthands swapped.** `-i` is now `--isolated` (so `vibe -i` mirrors `vibe -t`) and `-I` is `--interactive`. A script that passed `-i` with `-p` to keep chatting now starts an isolated session instead; use `-I` for the old behavior. `--help` also gained `-t/--temporal` and `-i/--isolated`, which were missing from it entirely.

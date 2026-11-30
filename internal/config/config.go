@@ -165,6 +165,10 @@ type Config struct {
 	ToolsByModel map[string]bool
 	// OllamaHideThink hides native and in-band thinking blocks in TUI (shows response without thinking section).
 	OllamaHideThink bool
+	// Soul is the user-authored persona prompt injected into the system
+	// message. It shapes tone, attitude, and approach without overriding
+	// safety rules or the tool protocol. Persisted as SOUL by /save.
+	Soul string
 	// Harness holds the agent-harness tunables (context budget, tool-result
 	// retention, metrics). Precedence: defaults < config file < env.
 	Harness HarnessConfig

@@ -73,6 +73,8 @@ func applyConfigFile(cfg *Config, path string) error {
 			cfg.Model = value
 		case "UI":
 			cfg.UI = value
+		case "SOUL":
+			cfg.Soul = TruncateSoul(CleanSoul(value))
 		case "SIDECAR_MODEL":
 			cfg.SidecarModel = value
 		case "JEVSTYLE_MODEL", "JEV_STYLE_MODEL", "JEVSTYLE_V3_ENDPOINT", "JEV_STYLE_V3_ENDPOINT":
@@ -300,18 +302,39 @@ func isMigratedKey(key string) bool {
 	return false
 }
 
+// soulPersisted reports whether a settings save may write SOUL to the shared
+// config. Temporal runs never do; isolated runs only with an explicit
+// /save --global.
+func soulPersisted(cfg *Config, forceGlobal bool) bool {
+	if cfg == nil || cfg.Temporal {
+		return false
+	}
+	return forceGlobal || !cfg.Isolated
+}
+
+func removeOrderedKey(keys []string, target string) []string {
+	out := keys[:0]
+	for _, key := range keys {
+		if key != target {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 // persistEntries returns the config keys to write and their canonical order.
 func (c *Config) persistEntries() (map[string]string, []string) {
 	updates := map[string]string{
 		"ASSISTED_YES":       strconv.FormatBool(c.AssistedYes),
 		"HIDE_THINK":         strconv.FormatBool(c.OllamaHideThink),
 		"THINK":              strings.TrimSpace(c.OllamaThinkLevel),
+		"SOUL":               CleanSoul(c.Soul),
 		"KEEP_ALIVE_MAIN":    strconv.Itoa(c.KeepAliveMain),
 		"KEEP_ALIVE_WORKER":  strconv.Itoa(c.KeepAliveWorker),
 		"SKILLS_DIRS":        strings.Join(c.SkillsDirs, string(os.PathListSeparator)),
 		"PERMISSION_TIMEOUT": formatPermissionTimeoutSetting(c.PermissionTimeout),
 	}
-	ordered := []string{"HIDE_THINK", "THINK", "KEEP_ALIVE_MAIN", "KEEP_ALIVE_WORKER", "SKILLS_DIRS", "PERMISSION_TIMEOUT"}
+	ordered := []string{"HIDE_THINK", "THINK", "SOUL", "KEEP_ALIVE_MAIN", "KEEP_ALIVE_WORKER", "SKILLS_DIRS", "PERMISSION_TIMEOUT"}
 	if ui := strings.TrimSpace(c.UI); ui != "" {
 		if norm, ok := NormalizeUIMode(ui); ok {
 			updates["UI"] = norm
@@ -351,8 +374,20 @@ func (c *Config) persistEntries() (map[string]string, []string) {
 // SaveModelSettings persists runtime model settings to the vibe-coder config file.
 // It writes the PROVIDER_*/ROLE_* keys, keeps HIDE_THINK/THINK/ASSISTED_YES and
 // SIDECAR_DISABLED, and drops the legacy model/endpoint keys it replaces while
-// preserving unrelated keys and comments.
+// preserving unrelated keys and comments. SOUL is included outside temporal
+// runs and, unless SaveModelSettingsGlobal forces it, outside isolated runs.
 func SaveModelSettings(cfg *Config) error {
+	return saveModelSettings(cfg, false)
+}
+
+// SaveModelSettingsGlobal backs /save --global: it also writes SOUL from an
+// isolated run, where the default /save keeps the soul in the session file
+// instead of the shared config.
+func SaveModelSettingsGlobal(cfg *Config) error {
+	return saveModelSettings(cfg, true)
+}
+
+func saveModelSettings(cfg *Config, forceGlobal bool) error {
 	path := strings.TrimSpace(cfg.ConfigFile)
 	if path == "" {
 		path = filepath.Join(cfg.ConfigDir, "vibe-coder.env")
@@ -372,6 +407,14 @@ func SaveModelSettings(cfg *Config) error {
 	}
 
 	updates, ordered := cfg.persistEntries()
+	// The soul follows the run's persistence scope: a temporal run never
+	// writes it, an isolated run keeps it in the session file only, and a
+	// permanent run saves it as the default. /save --global overrides the
+	// isolated rule, never the temporal one.
+	if !soulPersisted(cfg, forceGlobal) {
+		delete(updates, "SOUL")
+		ordered = removeOrderedKey(ordered, "SOUL")
+	}
 
 	seen := map[string]bool{}
 	out := make([]string, 0, len(lines)+len(ordered))

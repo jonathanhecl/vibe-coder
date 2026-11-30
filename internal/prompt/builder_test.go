@@ -29,6 +29,31 @@ func TestBuildIncludesEnvironmentBlock(t *testing.T) {
 	}
 }
 
+func TestBuildIncludesSoulBlockBeforeEnvironment(t *testing.T) {
+	cfg := &config.Config{Cwd: "/tmp/project", Soul: "Eres crítico y analítico."}
+	got := Build(cfg)
+
+	soul := "# Soul\nEres crítico y analítico."
+	if !strings.Contains(got, soul) {
+		t.Fatalf("prompt should contain the soul block, got:\n%s", got)
+	}
+	if !strings.Contains(got, "never overrides safety rules") {
+		t.Fatalf("soul block should state its precedence, got:\n%s", got)
+	}
+	soulIdx := strings.Index(got, "# Soul")
+	envIdx := strings.Index(got, "# Environment")
+	if soulIdx < 0 || envIdx < 0 || soulIdx > envIdx {
+		t.Fatalf("soul must come after the base rules and before the environment (soul=%d env=%d)", soulIdx, envIdx)
+	}
+}
+
+func TestBuildOmitsSoulWhenEmpty(t *testing.T) {
+	got := Build(&config.Config{Cwd: "/tmp/project"})
+	if strings.Contains(got, "# Soul") {
+		t.Fatalf("prompt should not contain a soul block when unset, got:\n%s", got)
+	}
+}
+
 func TestBuildLoadsProjectInstructionsAndSanitizes(t *testing.T) {
 	tmp := t.TempDir()
 	project := filepath.Join(tmp, "a", "b")

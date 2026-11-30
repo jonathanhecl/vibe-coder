@@ -82,8 +82,13 @@ func (s *Session) Save() error {
 		return fmt.Errorf("session config is nil")
 	}
 	// Never persist empty sessions: sessions without messages must not
-	// clutter the filesystem or the session list.
+	// clutter the filesystem or the session list. An isolated session with a
+	// soul is the exception: its marker keeps the persona (and the folder's
+	// isolated mode) alive before the first message.
 	if len(messages) == 0 {
+		if cfg.Isolated && strings.TrimSpace(cfg.Soul) != "" {
+			return s.saveIsolated()
+		}
 		return nil
 	}
 	// Temporal sessions never write to disk: session history is discarded
@@ -344,6 +349,7 @@ func (s *Session) LoadIsolated() (bool, error) {
 	var loadedWorkState []byte
 	var loadedMemory []string
 	var loadedPermState json.RawMessage
+	var loadedSoul *string
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxSessionLineBytes)
 	for scanner.Scan() {
@@ -359,6 +365,7 @@ func (s *Session) LoadIsolated() (bool, error) {
 					WorkState   json.RawMessage `json:"work_state"`
 					MemoryTexts []string        `json:"memory_texts"`
 					Permissions json.RawMessage `json:"permissions"`
+					Soul        *string         `json:"soul"`
 				} `json:"_meta"`
 			}
 			if err := json.Unmarshal([]byte(line), &wrapper); err == nil {
@@ -373,6 +380,7 @@ func (s *Session) LoadIsolated() (bool, error) {
 				if len(wrapper.Meta.Permissions) > 0 {
 					loadedPermState = append(json.RawMessage(nil), wrapper.Meta.Permissions...)
 				}
+				loadedSoul = wrapper.Meta.Soul
 			}
 			continue
 		}
@@ -388,6 +396,12 @@ func (s *Session) LoadIsolated() (bool, error) {
 	}
 	if err := scanner.Err(); err != nil {
 		return false, fmt.Errorf("scan isolated session file: %w", err)
+	}
+	// The soul is metadata, not a message: apply it even when the file holds
+	// only its marker (a fresh isolated session where /soul ran before the
+	// first prompt).
+	if loadedSoul != nil && s.cfg != nil {
+		s.cfg.Soul = config.CleanSoul(*loadedSoul)
 	}
 	if len(loaded) == 0 {
 		return false, nil
@@ -424,14 +438,16 @@ func (s *Session) LoadIsolated() (bool, error) {
 func (s *Session) ClearIsolated() error {
 	s.mu.RLock()
 	cwd := ""
+	soul := ""
 	if s.cfg != nil {
 		cwd = s.cfg.Cwd
+		soul = strings.TrimSpace(s.cfg.Soul)
 	}
 	s.mu.RUnlock()
 	s.Clear()
 	if cwd != "" {
 		path := filepath.Join(cwd, IsolatedSessionFileName)
-		if err := writeIsolatedMarker(path, s.ID(), cwd); err != nil {
+		if err := writeIsolatedMarker(path, s.ID(), cwd, soul); err != nil {
 			return err
 		}
 		_ = os.Remove(filepath.Join(cwd, ".vibe-isolated-runs.jsonl"))
@@ -446,12 +462,13 @@ func (s *Session) ClearIsolated() error {
 // writeIsolatedMarker writes the metadata line of an isolated session file
 // without any message, which is how a cleared session keeps its folder
 // isolated.
-func writeIsolatedMarker(path, id, cwd string) error {
+func writeIsolatedMarker(path, id, cwd, soul string) error {
 	payload, err := json.Marshal(map[string]any{
 		"_meta": map[string]any{
 			"session_id":      id,
 			"project_path":    cwd,
 			"pinned_contexts": []string{},
+			"soul":            soul,
 		},
 	})
 	if err != nil {
@@ -478,11 +495,26 @@ func (s *Session) saveIsolated() error {
 	savedRev := s.lastSavedRevision
 	s.mu.RUnlock()
 	memTexts := mem.texts()
+	soul := ""
+	if cfg != nil {
+		soul = strings.TrimSpace(cfg.Soul)
+	}
 
 	if cfg == nil || cfg.Cwd == "" {
 		return fmt.Errorf("isolated session cwd is empty")
 	}
 	if len(messages) == 0 {
+		if soul == "" {
+			return nil
+		}
+		if err := writeIsolatedMarker(filepath.Join(cfg.Cwd, IsolatedSessionFileName), id, cfg.Cwd, soul); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		if s.revision == rev {
+			s.lastSavedRevision = rev
+		}
+		s.mu.Unlock()
 		return nil
 	}
 	if savedRev != 0 && rev == savedRev {
@@ -498,6 +530,7 @@ func (s *Session) saveIsolated() error {
 			"session_id":      id,
 			"project_path":    cfg.Cwd,
 			"pinned_contexts": pinned,
+			"soul":            soul,
 		}
 		if len(workState) > 0 {
 			metaMap["work_state"] = json.RawMessage(workState)

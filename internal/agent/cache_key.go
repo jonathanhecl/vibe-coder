@@ -26,6 +26,7 @@ func stableSystemCacheKey(cfg *config.Config, reg *tools.Registry, contextFinger
 	if cfg != nil {
 		parts = append(parts,
 			strings.TrimSpace(cfg.Cwd),
+			strings.TrimSpace(cfg.Soul),
 			visionFingerprint(cfg),
 			prompt.InstructionsDiskKey(cfg.Cwd),
 			skills.DiskKey(cfg),

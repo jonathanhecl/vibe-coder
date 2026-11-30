@@ -12,9 +12,10 @@ import (
 // started in. The session transcript, the pasted media, the RAG index, and the
 // temporary files (a folder-local .vibe-tmp used as TMPDIR) already live there;
 // prompt recall comes from the transcript itself, so no history file is written.
-// The measured metrics and the logs are not recorded at all, and the settings
-// keep going to the shared config file because they describe the user's models
-// and providers rather than the run.
+// The measured metrics and the logs are not recorded at all. /save keeps the
+// transcript and the soul inside the folder and leaves the shared config
+// alone; /save --global is the explicit escape hatch that writes the settings
+// (and the soul default) to the shared config file.
 const (
 	// IsolatedSessionFileName is the folder-local session that makes a
 	// directory isolated: a run started in a folder holding one continues in

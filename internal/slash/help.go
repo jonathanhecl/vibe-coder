@@ -15,7 +15,10 @@ type helpGroup struct {
 func helpGroups() []helpGroup {
 	return []helpGroup{
 		{"Session", [][2]string{
-			{"/save", "persist model/thinking settings (and the session when permanent)"},
+			{"/save", "persist settings (and the session when permanent); --global in isolated runs"},
+			{"/soul", "show the current persona prompt"},
+			{"/soul <texto>", "set a system-level persona (max 1024 chars)"},
+			{"/soul clear", "remove the persona"},
 			{"/promote", "keep a temporal session (promote to permanent)"},
 			{"/new", "save the current session and start a brand new one"},
 			{"/clear", "show clear options (session, sessions, context)"},

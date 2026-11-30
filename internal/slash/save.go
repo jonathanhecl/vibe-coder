@@ -10,13 +10,41 @@ import (
 // runSaveCommand persists the model/thinking settings changed by /setmodel,
 // /provider, /sidecar, /decision, /think, and /hide-think so they apply on the next run.
 // It also saves the current session when it is permanent; temporal sessions
-// stay ephemeral and must be kept explicitly with /promote.
-func runSaveCommand(c *Ctx) error {
+// stay ephemeral and must be kept explicitly with /promote. In an isolated
+// run it writes only the folder-local session (and the soul in its metadata);
+// --global is the explicit escape hatch that also writes the shared config.
+func runSaveCommand(c *Ctx, args []string) error {
 	if c.Cfg == nil {
 		fmt.Fprintln(c.Out, "No configuration to save.")
 		return nil
 	}
-	if err := config.SaveModelSettings(c.Cfg); err != nil {
+
+	global := false
+	for _, arg := range args {
+		switch strings.ToLower(strings.TrimSpace(arg)) {
+		case "global", "--global", "-g":
+			global = true
+		case "":
+		default:
+			fmt.Fprintf(c.Out, "Unknown /save option %q. Usage: /save [--global]\n", arg)
+			return nil
+		}
+	}
+
+	// An isolated run keeps its settings out of the shared config unless the
+	// user asks for it explicitly. The transcript (and the soul riding in its
+	// metadata) is saved in the folder.
+	if c.Cfg.Isolated && !global {
+		return saveIsolatedOnly(c)
+	}
+
+	var err error
+	if global {
+		err = config.SaveModelSettingsGlobal(c.Cfg)
+	} else {
+		err = config.SaveModelSettings(c.Cfg)
+	}
+	if err != nil {
 		return err
 	}
 	if c.Cfg.Temporal {
@@ -31,9 +59,9 @@ func runSaveCommand(c *Ctx) error {
 		}
 		switch {
 		case c.Cfg.Isolated && cwd != "":
-			fmt.Fprintf(c.Out, "Saved isolated session (%s) and settings - still isolated in %s\n", c.Session.ID(), cwd)
+			fmt.Fprintf(c.Out, "Saved isolated session (%s), settings and soul to the config - still isolated in %s\n", c.Session.ID(), cwd)
 		case c.Cfg.Isolated:
-			fmt.Fprintf(c.Out, "Saved isolated session (%s) and settings - still isolated\n", c.Session.ID())
+			fmt.Fprintf(c.Out, "Saved isolated session (%s), settings and soul to the config - still isolated\n", c.Session.ID())
 		default:
 			fmt.Fprintf(c.Out, "Saved session (%s) and settings\n", c.Session.ID())
 		}
@@ -44,6 +72,31 @@ func runSaveCommand(c *Ctx) error {
 		return nil
 	}
 	fmt.Fprintln(c.Out, "Saved settings")
+	return nil
+}
+
+// saveIsolatedOnly persists the folder-local session without touching the
+// shared config. It is the default /save in isolated mode; /save --global is
+// the explicit escape hatch for settings (and the soul default).
+func saveIsolatedOnly(c *Ctx) error {
+	hasMessages := c.Session != nil && c.Session.MessageCount() > 0
+	hasSoul := strings.TrimSpace(c.Cfg.Soul) != ""
+	if c.Session != nil {
+		if err := c.Session.Save(); err != nil {
+			return err
+		}
+	}
+	cwd := strings.TrimSpace(c.Cfg.Cwd)
+	note := "Global settings untouched (use /save --global to persist them)."
+	saved := c.Session != nil && (hasMessages || hasSoul)
+	switch {
+	case saved && cwd != "":
+		fmt.Fprintf(c.Out, "Saved isolated session (%s) in %s. %s\n", c.Session.ID(), cwd, note)
+	case saved:
+		fmt.Fprintf(c.Out, "Saved isolated session (%s). %s\n", c.Session.ID(), note)
+	default:
+		fmt.Fprintf(c.Out, "Isolated session has no messages yet. %s\n", note)
+	}
 	return nil
 }
 

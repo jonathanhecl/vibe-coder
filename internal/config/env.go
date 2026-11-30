@@ -218,6 +218,9 @@ func applyEnv(cfg *Config) {
 			cfg.OllamaHideThink = b
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("VIBE_CODER_SOUL")); v != "" {
+		cfg.Soul = TruncateSoul(CleanSoul(v))
+	}
 	if v := strings.TrimSpace(os.Getenv("VIBE_CODER_CONTEXT")); v != "" {
 		cfg.ContextFiles = append(cfg.ContextFiles, splitPathList(v)...)
 	}

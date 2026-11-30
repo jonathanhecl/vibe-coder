@@ -191,8 +191,10 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, runSidecarCommand(c, fields[1:])
 	case "/decision":
 		return true, false, runDecisionCommand(c, fields[1:])
+	case "/soul":
+		return true, false, runSoulCommand(c, strings.TrimSpace(strings.TrimPrefix(trimmed, fields[0])))
 	case "/save":
-		return true, false, runSaveCommand(c)
+		return true, false, runSaveCommand(c, fields[1:])
 	case "/promote", "/keep":
 		return true, false, runPromoteCommand(c)
 	case "/hide-think":

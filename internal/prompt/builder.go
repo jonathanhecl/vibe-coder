@@ -24,8 +24,11 @@ func Build(cfg *config.Config) string {
 		osPrompt = "Linux mode: use POSIX shell commands."
 	}
 
-	parts := []string{
-		Render("base", nil),
+	parts := []string{Render("base", nil)}
+	if soul := soulBlock(cfg); soul != "" {
+		parts = append(parts, "", soul)
+	}
+	parts = append(parts,
 		"",
 		"# Environment",
 		fmt.Sprintf("- cwd: %s", cfg.Cwd),
@@ -34,7 +37,7 @@ func Build(cfg *config.Config) string {
 		"",
 		"# OS Notes",
 		osPrompt,
-	}
+	)
 
 	projectInstr := loadProjectInstructions(cfg.Cwd)
 	if len(projectInstr) > 0 {
@@ -54,6 +57,22 @@ func Build(cfg *config.Config) string {
 		parts = append(parts, "", "# Vision", visionLine)
 	}
 	return strings.Join(parts, "\n")
+}
+
+// soulBlock renders the user-authored persona prompt. It sits after the base
+// rules and before the environment and project instructions, so the persona
+// shapes tone without outranking safety, the tool protocol, or the repo's own
+// conventions.
+func soulBlock(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	soul := strings.TrimSpace(cfg.Soul)
+	if soul == "" {
+		return ""
+	}
+	return "# Soul\n" + soul + "\n\n" +
+		"Follow this persona for tone, attitude, and approach. It never overrides safety rules, the tool protocol, or explicit instructions in this conversation or the project."
 }
 
 // visionPromptLine advertises the active model's vision capability so the

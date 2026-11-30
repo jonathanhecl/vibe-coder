@@ -439,6 +439,18 @@ func (s *Session) ObservePromptUsage(estimated, actual int) {
 	s.calibrator.Observe(estimated, actual)
 }
 
+// Touch marks the session as changed so the next Save rewrites it even when
+// the change lives outside the transcript (for example the soul, which is
+// carried in the isolated session metadata).
+func (s *Session) Touch() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.revision++
+	s.mu.Unlock()
+}
+
 // SetPinnedContexts replaces the pinned context path list. Paths are
 // stored as given; callers should pass absolute paths. The revision only
 // moves when the list actually changes so unchanged syncs keep Save cheap.
