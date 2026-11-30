@@ -713,6 +713,9 @@ func (h *HybridUI) renderUserEcho(prompt, val string) string {
 		borderColor = lipgloss.Color("220")
 		labelStyle = hybridUserPlanStyle
 	}
-	body := labelStyle.Render("● user") + " " + formatScrollbackEcho(val)
-	return renderLeftRailBlock(body, borderColor, 0, h.terminalCols())
+	// A full box, not just a rail: the user's message reads as its own card in
+	// the transcript, framed in the brand lime with the label in the title.
+	title := labelStyle.Render("● user")
+	lines := strings.Split(formatScrollbackEcho(val), "\n")
+	return renderTitledBox(lines, lipgloss.NewStyle().Foreground(borderColor), h.hybridBoxWidth(), title)
 }

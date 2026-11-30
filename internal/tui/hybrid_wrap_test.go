@@ -239,8 +239,14 @@ func TestHybridUserEchoNoBlankLinesOnMultilineLongPrompt(t *testing.T) {
 			if strings.TrimRight(plain, " ") != plain {
 				t.Fatalf("cols=%d: line %d has trailing spaces: %q", cols, i, plain)
 			}
-			if !strings.HasPrefix(plain, "┃ ") {
-				t.Fatalf("cols=%d: line %d missing left rail prefix: %q", cols, i, plain)
+			first, last := i == 0, i == len(lines)-1
+			switch {
+			case first && (!strings.HasPrefix(plain, "╭") || !strings.HasSuffix(plain, "╮")):
+				t.Fatalf("cols=%d: bad top border: %q", cols, plain)
+			case last && (!strings.HasPrefix(plain, "╰") || !strings.HasSuffix(plain, "╯")):
+				t.Fatalf("cols=%d: bad bottom border: %q", cols, plain)
+			case !first && !last && (!strings.HasPrefix(plain, "│ ") || !strings.HasSuffix(plain, " │")):
+				t.Fatalf("cols=%d: line %d missing box rails: %q", cols, i, plain)
 			}
 			if w := displayWidth(ln); w >= cols {
 				t.Fatalf("cols=%d: line %d width %d >= %d: %q", cols, i, w, cols, plain)
@@ -390,8 +396,18 @@ func TestHybridUserEchoUsesUserLabelAndLime(t *testing.T) {
 
 	echo := h.renderUserEcho("> ", "hola")
 	plain := stripTestANSI(echo)
-	if !strings.Contains(plain, "● user hola") {
-		t.Fatalf("expected a '● user' label, got: %q", plain)
+	rows := strings.Split(plain, "\n")
+	if len(rows) < 3 {
+		t.Fatalf("expected a box around the user message, got: %q", plain)
+	}
+	if !strings.HasPrefix(rows[0], "╭") || !strings.Contains(rows[0], "● user") {
+		t.Fatalf("expected a '● user' title in the top border, got: %q", rows[0])
+	}
+	if !strings.Contains(rows[1], "hola") {
+		t.Fatalf("expected the message inside the box, got: %q", rows[1])
+	}
+	if !strings.HasPrefix(rows[len(rows)-1], "╰") {
+		t.Fatalf("expected a closing border, got: %q", rows[len(rows)-1])
 	}
 	if strings.Contains(plain, "you") {
 		t.Fatalf("the old 'you' label must be gone: %q", plain)
