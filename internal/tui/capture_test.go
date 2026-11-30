@@ -33,7 +33,7 @@ func TestCaptureDraftBecomesQueuedPrompt(t *testing.T) {
 	if draft != "" {
 		t.Fatalf("draft=%q, want empty after Enter", draft)
 	}
-	if len(queue) != 1 || queue[0] != "arregla el test" {
+	if len(queue) != 1 || queue[0].Text != "arregla el test" {
 		t.Fatalf("queue=%#v", queue)
 	}
 	// The prompt is stacked above the input box as a pending item, not printed
@@ -238,6 +238,66 @@ func TestCaptureDequeuesInOrder(t *testing.T) {
 	}
 }
 
+// /push N flags a queued prompt to run at the next safe point and leaves it in
+// the queue; the agent takes it with takePriority.
+func TestCapturePushMarksPriority(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("primero\r"))
+	c.handle([]byte("segundo\r"))
+	c.handle([]byte("tercero\r"))
+	c.handle([]byte("/push 3\r"))
+
+	if got, ok := c.takePriority(); !ok || got != "tercero" {
+		t.Fatalf("takePriority = (%q, %t), want tercero", got, ok)
+	}
+	if _, ok := c.takePriority(); ok {
+		t.Fatal("only one prompt was pushed")
+	}
+	if got := c.pendingQueue(); got != 2 {
+		t.Fatalf("queued=%d, want 2", got)
+	}
+}
+
+// A pushed prompt jumps the line when the turn ends before the agent took it.
+func TestCaptureDequeuePrefersPriority(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("primero\r"))
+	c.handle([]byte("segundo\r"))
+	c.handle([]byte("/push 2\r"))
+
+	if got, ok := c.dequeue(); !ok || got != "segundo" {
+		t.Fatalf("dequeue = (%q, %t), want the pushed prompt", got, ok)
+	}
+	if got, ok := c.dequeue(); !ok || got != "primero" {
+		t.Fatalf("dequeue = (%q, %t), want primero", got, ok)
+	}
+}
+
+// /top N still moves the prompt to the front without flagging priority.
+func TestCaptureTopMovesWithoutPriority(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("primero\r"))
+	c.handle([]byte("segundo\r"))
+	c.handle([]byte("/top 2\r"))
+
+	queue := c.snapshotQueue()
+	if len(queue) != 2 || queue[0].Text != "segundo" || queue[1].Text != "primero" {
+		t.Fatalf("queue = %#v", queue)
+	}
+	if queue[0].Priority || queue[1].Priority {
+		t.Fatalf("/top must not flag priority: %#v", queue)
+	}
+}
+
 // The unfinished draft is handed to the composer without touching the queue.
 func TestCaptureTakeDraftLeavesQueue(t *testing.T) {
 	t.Parallel()
@@ -395,7 +455,7 @@ func TestCaptureCancelCommandOnLiveLine(t *testing.T) {
 	if draft != "" {
 		t.Fatalf("the command must not stay as a draft: %q", draft)
 	}
-	if len(queue) != 1 || queue[0] != "segundo" {
+	if len(queue) != 1 || queue[0].Text != "segundo" {
 		t.Fatalf("queue=%#v, want [segundo]", queue)
 	}
 }
@@ -415,8 +475,8 @@ func TestCaptureCancelCommandWithoutQueueIsNoOp(t *testing.T) {
 	}
 }
 
-// "/push N" moves the n-th pending prompt to the top and is not queued itself.
-func TestCapturePushCommandOnLiveLine(t *testing.T) {
+// "/top N" moves the n-th pending prompt to the top and is not queued itself.
+func TestCaptureTopCommandOnLiveLine(t *testing.T) {
 	t.Parallel()
 	var raw bytes.Buffer
 	c := newTestCapture(&raw)
@@ -424,10 +484,10 @@ func TestCapturePushCommandOnLiveLine(t *testing.T) {
 	c.handle([]byte("uno\r"))
 	c.handle([]byte("dos\r"))
 	c.handle([]byte("tres\r"))
-	c.handle([]byte("/push 3\r"))
+	c.handle([]byte("/top 3\r"))
 
 	_, queue := c.take()
-	if len(queue) != 3 || queue[0] != "tres" || queue[1] != "uno" || queue[2] != "dos" {
+	if len(queue) != 3 || queue[0].Text != "tres" || queue[1].Text != "uno" || queue[2].Text != "dos" {
 		t.Fatalf("queue=%#v", queue)
 	}
 }
@@ -447,7 +507,7 @@ func TestCaptureEditCommandPullsIntoDraft(t *testing.T) {
 	if draft != "primero" {
 		t.Fatalf("draft=%q, want the edited prompt", draft)
 	}
-	if len(queue) != 1 || queue[0] != "segundo" {
+	if len(queue) != 1 || queue[0].Text != "segundo" {
 		t.Fatalf("queue=%#v", queue)
 	}
 }

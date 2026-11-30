@@ -191,8 +191,32 @@ func (h *HybridUI) QueuedPrompts() int { return h.plain.QueuedPrompts() }
 // CancelQueuedPrompt removes the n-th queued prompt.
 func (h *HybridUI) CancelQueuedPrompt(n int) (string, bool) { return h.plain.CancelQueuedPrompt(n) }
 
-// MoveQueuedPrompt brings the n-th queued prompt to the top: /push N.
-func (h *HybridUI) MoveQueuedPrompt(n int) bool { return h.plain.MoveQueuedPrompt(n) }
+// TopQueuedPrompt brings the n-th queued prompt to the top: /top N.
+func (h *HybridUI) TopQueuedPrompt(n int) bool { return h.plain.TopQueuedPrompt(n) }
+
+// MarkQueuedPromptPriority flags the n-th queued prompt to run at the next safe
+// point in the current turn: /push N.
+func (h *HybridUI) MarkQueuedPromptPriority(n int) (string, bool) {
+	return h.plain.MarkQueuedPromptPriority(n)
+}
+
+// TakePriorityQueuedPrompt pops the oldest pushed prompt for the agent loop.
+func (h *HybridUI) TakePriorityQueuedPrompt() (string, bool) {
+	return h.plain.TakePriorityQueuedPrompt()
+}
+
+// EchoInjectedPrompt paints a pushed prompt in the transcript at the point the
+// agent accepts it, so it reads as a user message even though it was typed
+// while the turn was running.
+func (h *HybridUI) EchoInjectedPrompt(text string) {
+	h.plain.mu.Lock()
+	defer h.plain.mu.Unlock()
+	h.plain.flushPendingToolLocked()
+	h.plain.endAssistantLineLocked()
+	h.plain.capture.withFooterHidden(func() {
+		fmt.Fprintln(h.plain.out, h.renderUserEcho("> ", text))
+	})
+}
 
 func (h *HybridUI) GetInput(prompt string) (string, error) {
 	if !h.isInteractiveTTY() {

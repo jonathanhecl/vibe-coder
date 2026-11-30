@@ -236,14 +236,35 @@ func (u *PlainUI) takeRunDraft() string { return u.capture.takeDraft() }
 func (u *PlainUI) DequeuePrompt() (string, bool) { return u.capture.dequeue() }
 
 // PromptQueue returns a copy of the prompts still queued.
-func (u *PlainUI) PromptQueue() []string { return u.capture.snapshotQueue() }
+func (u *PlainUI) PromptQueue() []QueuedPrompt { return u.capture.snapshotQueue() }
 
 // CancelQueuedPrompt removes the n-th queued prompt (1-based) and returns its
 // text, so /cancel N can drop it by number.
 func (u *PlainUI) CancelQueuedPrompt(n int) (string, bool) { return u.capture.cancelQueued(n) }
 
-// MoveQueuedPrompt brings the n-th queued prompt to the top of the list: /push N.
-func (u *PlainUI) MoveQueuedPrompt(n int) bool { return u.capture.moveQueuedToFront(n) }
+// TopQueuedPrompt brings the n-th queued prompt to the top of the list: /top N.
+func (u *PlainUI) TopQueuedPrompt(n int) bool { return u.capture.moveQueuedToFront(n) }
+
+// MarkQueuedPromptPriority flags the n-th queued prompt to run at the next safe
+// point in the current turn: /push N. The prompt stays in the queue.
+func (u *PlainUI) MarkQueuedPromptPriority(n int) (string, bool) { return u.capture.markPriority(n) }
+
+// TakePriorityQueuedPrompt pops the oldest pushed prompt. The agent calls it at
+// the top of a loop iteration, after a tool call finishes.
+func (u *PlainUI) TakePriorityQueuedPrompt() (string, bool) { return u.capture.takePriority() }
+
+// EchoInjectedPrompt paints a pushed prompt in the transcript at the point the
+// agent accepts it, so it reads as a user message even though it was typed
+// while the turn was running.
+func (u *PlainUI) EchoInjectedPrompt(text string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.flushPendingToolLocked()
+	u.endAssistantLineLocked()
+	u.capture.withFooterHidden(func() {
+		fmt.Fprintf(u.out, "%s %s\n", u.renderPromptString("> "), formatScrollbackEcho(text))
+	})
+}
 
 // QueuedPrompts reports how many prompts wait for the next turn.
 func (u *PlainUI) QueuedPrompts() int { return u.capture.pendingQueue() }
@@ -256,7 +277,7 @@ func (u *PlainUI) HoldQueuedPrompts() { u.capture.holdNext() }
 func (u *PlainUI) TakeQueuedPromptsHold() bool { return u.capture.takeHold() }
 
 // setPromptQueue keeps the prompts the composer did not send.
-func (u *PlainUI) setPromptQueue(queue []string) {
+func (u *PlainUI) setPromptQueue(queue []QueuedPrompt) {
 	u.capture.setQueue(queue)
 }
 

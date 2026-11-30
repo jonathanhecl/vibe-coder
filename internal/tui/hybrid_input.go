@@ -30,7 +30,7 @@ type hybridInputModel struct {
 	quitting        bool
 	// queue holds prompts typed while the previous turn ran. They stay visible
 	// here so they can be reviewed, edited or discarded before one is sent.
-	queue    []string
+	queue    []QueuedPrompt
 	queueIdx int
 }
 
@@ -54,8 +54,8 @@ func (m hybridInputModel) withThinkingAvailable(ok bool) hybridInputModel {
 }
 
 // withQueue hands the composer the prompts captured during the last turn.
-func (m hybridInputModel) withQueue(queue []string) hybridInputModel {
-	m.queue = append([]string(nil), queue...)
+func (m hybridInputModel) withQueue(queue []QueuedPrompt) hybridInputModel {
+	m.queue = append([]QueuedPrompt(nil), queue...)
 	m.queueIdx = 0
 	return m
 }
@@ -156,8 +156,8 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case tea.KeyEnter:
-			// /cancel N, /push N and /edit N act on the queue and keep the
-			// composer open; they never submit.
+			// /cancel N, /top N, /push N and /edit N act on the queue and keep
+			// the composer open; they never submit.
 			if cmd, n, ok := parsePromptQueueCommand(string(m.buf)); ok {
 				m.applyQueueCommand(cmd, n)
 				return m, nil
@@ -438,7 +438,7 @@ func (m *hybridInputModel) takeQueued() {
 	if len(m.queue) == 0 {
 		return
 	}
-	m.buf = []rune(m.queue[m.queueIdx])
+	m.buf = []rune(m.queue[m.queueIdx].Text)
 	m.cursor = len(m.buf)
 	m.queue = append(m.queue[:m.queueIdx], m.queue[m.queueIdx+1:]...)
 	if m.queueIdx >= len(m.queue) {
@@ -460,8 +460,8 @@ func (m *hybridInputModel) editQueued() {
 	m.notice = "Editing a queued prompt."
 }
 
-// applyQueueCommand runs /cancel N, /push N or /edit N against the queue shown
-// under the input, without leaving the composer.
+// applyQueueCommand runs /cancel N, /top N, /push N or /edit N against the
+// queue shown under the input, without leaving the composer.
 func (m *hybridInputModel) applyQueueCommand(cmd string, n int) {
 	if len(m.queue) == 0 {
 		m.buf = nil
@@ -469,23 +469,27 @@ func (m *hybridInputModel) applyQueueCommand(cmd string, n int) {
 		m.notice = "No queued prompts."
 		return
 	}
-	if n > len(m.queue) {
+	if n < 1 || n > len(m.queue) {
 		m.notice = fmt.Sprintf("No queued prompt #%d (%d queued).", n, len(m.queue))
 		return
 	}
 	switch cmd {
 	case "/cancel":
-		text := m.queue[n-1]
+		text := m.queue[n-1].Text
 		m.queue = append(m.queue[:n-1], m.queue[n:]...)
 		m.buf, m.cursor = nil, 0
 		m.notice = fmt.Sprintf("Cancelled #%d: %s", n, queueFirstLine(text))
-	case "/push":
+	case "/top":
 		item := m.queue[n-1]
-		m.queue = append([]string{item}, append(m.queue[:n-1], m.queue[n:]...)...)
+		m.queue = append([]QueuedPrompt{item}, append(m.queue[:n-1], m.queue[n:]...)...)
 		m.buf, m.cursor = nil, 0
-		m.notice = fmt.Sprintf("Moved #%d to the top: %s", n, queueFirstLine(item))
+		m.notice = fmt.Sprintf("Moved #%d to the top: %s", n, queueFirstLine(item.Text))
+	case "/push":
+		m.queue[n-1].Priority = true
+		m.buf, m.cursor = nil, 0
+		m.notice = fmt.Sprintf("Pushed #%d to run at the next step: %s", n, queueFirstLine(m.queue[n-1].Text))
 	case "/edit":
-		text := m.queue[n-1]
+		text := m.queue[n-1].Text
 		m.queue = append(m.queue[:n-1], m.queue[n:]...)
 		m.buf = []rune(text)
 		m.cursor = len(m.buf)
@@ -591,8 +595,18 @@ func (m hybridInputModel) renderQueue(maxWidth int) string {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("74")).Bold(true)
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
 	selected := lipgloss.NewStyle().Foreground(lipgloss.Color("231")).Bold(true)
+	priority := lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
 
 	header := fmt.Sprintf("%d/%d · Enter run · Ctrl+O edit · Ctrl+X discard", m.queueIdx+1, len(m.queue))
+	pushed := 0
+	for _, item := range m.queue {
+		if item.Priority {
+			pushed++
+		}
+	}
+	if pushed > 0 {
+		header = fmt.Sprintf("%d/%d · %d pushed · Enter run · Ctrl+O edit", m.queueIdx+1, len(m.queue), pushed)
+	}
 	lines := []string{accent.Render("queued") + " " + dim.Render(header)}
 
 	start := 0
@@ -614,12 +628,17 @@ func (m hybridInputModel) renderQueue(maxWidth int) string {
 		textWidth = 8
 	}
 	for i := start; i < end; i++ {
-		label := truncateANSIWidth(strings.Join(strings.Fields(m.queue[i]), " "), textWidth)
-		if i == m.queueIdx {
+		label := truncateANSIWidth(strings.Join(strings.Fields(m.queue[i].Text), " "), textWidth)
+		switch {
+		case i == m.queueIdx && m.queue[i].Priority:
+			lines = append(lines, "  "+priority.Render("› "+fmt.Sprintf("%d. %s", i+1, label)))
+		case i == m.queueIdx:
 			lines = append(lines, "  "+selected.Render("› "+fmt.Sprintf("%d. %s", i+1, label)))
-			continue
+		case m.queue[i].Priority:
+			lines = append(lines, "    "+priority.Render(fmt.Sprintf("%d. %s", i+1, label)))
+		default:
+			lines = append(lines, "    "+dim.Render(fmt.Sprintf("%d. %s", i+1, label)))
 		}
-		lines = append(lines, "    "+dim.Render(fmt.Sprintf("%d. %s", i+1, label)))
 	}
 	if len(m.queue) > maxQueueVisible {
 		lines[0] += dim.Render(fmt.Sprintf(" · %d total", len(m.queue)))

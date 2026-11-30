@@ -8,7 +8,11 @@ import (
 )
 
 func queueModel(prompts ...string) hybridInputModel {
-	return newHybridInputModel("> ", StatusInfo{}, nil, nil, 100).withQueue(prompts)
+	queue := make([]QueuedPrompt, len(prompts))
+	for i, prompt := range prompts {
+		queue[i] = QueuedPrompt{Text: prompt}
+	}
+	return newHybridInputModel("> ", StatusInfo{}, nil, nil, 100).withQueue(queue)
 }
 
 func pressKey(t *testing.T, m hybridInputModel, key tea.KeyType) hybridInputModel {
@@ -37,7 +41,7 @@ func TestQueuedPromptRunsOnEmptyEnter(t *testing.T) {
 	if got := m.value(); got != "segundo" {
 		t.Fatalf("value=%q, want the second queued prompt", got)
 	}
-	if len(m.queue) != 1 || m.queue[0] != "primero" {
+	if len(m.queue) != 1 || m.queue[0].Text != "primero" {
 		t.Fatalf("remaining queue=%#v", m.queue)
 	}
 }
@@ -53,7 +57,7 @@ func TestQueuedPromptDoesNotHijackTypedInput(t *testing.T) {
 	if got := m.value(); got != "nuevo" {
 		t.Fatalf("value=%q, want the typed line", got)
 	}
-	if len(m.queue) != 1 || m.queue[0] != "viejo" {
+	if len(m.queue) != 1 || m.queue[0].Text != "viejo" {
 		t.Fatalf("queue must survive a typed send: %#v", m.queue)
 	}
 }
@@ -62,7 +66,7 @@ func TestQueuedPromptDoesNotHijackTypedInput(t *testing.T) {
 func TestQueuedPromptDiscardAndEdit(t *testing.T) {
 	m := queueModel("a", "b")
 	m = pressKey(t, m, tea.KeyCtrlX)
-	if len(m.queue) != 1 || m.queue[0] != "b" {
+	if len(m.queue) != 1 || m.queue[0].Text != "b" {
 		t.Fatalf("after discard queue=%#v", m.queue)
 	}
 
@@ -88,22 +92,37 @@ func TestQueuedPromptsRender(t *testing.T) {
 	}
 }
 
-// /push, /edit and /cancel typed in the composer act on the queue and keep the
-// composer open; they never submit.
+// /top, /push, /edit and /cancel typed in the composer act on the queue and
+// keep the composer open; they never submit.
 func TestComposerQueueCommands(t *testing.T) {
 	m := queueModel("uno", "dos", "tres")
 
-	m.buf = []rune("/push 3")
+	// /top moves a prompt to the front without submitting.
+	m.buf = []rune("/top 3")
+	m.cursor = len(m.buf)
+	m = pressKey(t, m, tea.KeyEnter)
+	if m.submitted {
+		t.Fatal("/top must not submit")
+	}
+	if len(m.queue) != 3 || m.queue[0].Text != "tres" || m.queue[1].Text != "uno" || m.queue[2].Text != "dos" {
+		t.Fatalf("queue after /top = %#v", m.queue)
+	}
+
+	// /push flags priority and keeps the order.
+	m.buf = []rune("/push 2")
 	m.cursor = len(m.buf)
 	m = pressKey(t, m, tea.KeyEnter)
 	if m.submitted {
 		t.Fatal("/push must not submit")
 	}
-	if len(m.queue) != 3 || m.queue[0] != "tres" || m.queue[1] != "uno" || m.queue[2] != "dos" {
+	if len(m.queue) != 3 || m.queue[0].Text != "tres" || m.queue[1].Text != "uno" || m.queue[2].Text != "dos" {
 		t.Fatalf("queue after /push = %#v", m.queue)
 	}
-	if m.notice == "" {
-		t.Fatal("expected a notice for /push")
+	if m.queue[0].Priority || !m.queue[1].Priority || m.queue[2].Priority {
+		t.Fatalf("priority after /push = %#v", m.queue)
+	}
+	if !strings.Contains(m.notice, "Pushed #2") {
+		t.Fatalf("notice after /push = %q", m.notice)
 	}
 
 	m.buf = []rune("/edit 1")
@@ -115,7 +134,7 @@ func TestComposerQueueCommands(t *testing.T) {
 	if got := m.value(); got != "tres" {
 		t.Fatalf("buffer after /edit = %q, want the queued text", got)
 	}
-	if len(m.queue) != 2 || m.queue[0] != "uno" || m.queue[1] != "dos" {
+	if len(m.queue) != 2 || m.queue[0].Text != "uno" || m.queue[1].Text != "dos" {
 		t.Fatalf("queue after /edit = %#v", m.queue)
 	}
 
@@ -125,7 +144,7 @@ func TestComposerQueueCommands(t *testing.T) {
 	if m.submitted {
 		t.Fatal("/cancel must not submit")
 	}
-	if len(m.queue) != 1 || m.queue[0] != "dos" {
+	if len(m.queue) != 1 || m.queue[0].Text != "dos" {
 		t.Fatalf("queue after /cancel = %#v", m.queue)
 	}
 	if m.value() != "" {

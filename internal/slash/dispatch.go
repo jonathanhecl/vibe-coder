@@ -278,6 +278,8 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, runAutoContinueCommand(c, fields[1:])
 	case "/cancel":
 		return true, false, runCancelCommand(c, fields[1:])
+	case "/top":
+		return true, false, runTopCommand(c, fields[1:])
 	case "/push":
 		return true, false, runPushCommand(c, fields[1:])
 	case "/edit":

@@ -11,6 +11,7 @@ Release archives and generated notes are available on the
 
 ### Added
 
+- **Queued prompts can jump into the running turn with `/push N`.** The prompt is painted yellow and stays in the queue; the agent injects it as a user message at the next safe point in the current turn (after a tool call or a thinking block closes) instead of waiting for the turn to end. `/top N` keeps the move-to-the-front behavior, and the composer and the live prompt line understand both commands.
 - **`/soul`: a user-authored persona prompt.** `/soul <texto>` sets a system-level persona (max 1024 characters, counted in runes) that shapes tone, attitude, and approach; it rides in the system message after the base rules and before the project instructions, and never overrides safety, the tool protocol, or explicit instructions. `/soul` shows the current persona and `/soul clear` removes it. `/save` persists it as `SOUL=` in the config; a temporal run never writes it, and an isolated run keeps it in the `.vibe-isolated.jsonl` metadata (`/save --global` is the escape hatch that writes it to the shared config).
 
 ### Changed

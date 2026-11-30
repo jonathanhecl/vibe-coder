@@ -12,6 +12,14 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+// QueuedPrompt is one prompt typed while the agent worked. Priority marks a
+// prompt the user pushed with /push N: it runs at the next safe point in the
+// current turn instead of waiting for the turn to end.
+type QueuedPrompt struct {
+	Text     string
+	Priority bool
+}
+
 // promptCapture keeps what the user types while a turn is running. The terminal
 // is already in non-canonical mode for the ESC monitor, so those bytes reach the
 // UI; instead of dropping everything that is not ESC, they build a draft and a
@@ -43,7 +51,7 @@ type promptCapture struct {
 
 	draft  []rune
 	cursor int
-	queue  []string
+	queue  []QueuedPrompt
 	// phase is what the agent is doing right now, shown as a tag in the box's
 	// top border so a working/thinking run is obvious without reading the
 	// spinner.
@@ -610,8 +618,10 @@ func (c *promptCapture) enqueueLocked() {
 		switch cmd {
 		case "/cancel":
 			c.cancelQueuedLocked(n)
-		case "/push":
+		case "/top":
 			c.moveQueuedToFrontLocked(n)
+		case "/push":
+			c.markQueuedPriorityLocked(n)
 		case "/edit":
 			if pulled, ok := c.takeQueuedLocked(n); ok {
 				c.draft = []rune(pulled)
@@ -624,7 +634,7 @@ func (c *promptCapture) enqueueLocked() {
 		}
 		return
 	}
-	c.queue = append(c.queue, text)
+	c.queue = append(c.queue, QueuedPrompt{Text: text})
 	c.draft = c.draft[:0]
 	c.cursor = 0
 	c.clearPaintedLocked()
@@ -633,11 +643,11 @@ func (c *promptCapture) enqueueLocked() {
 }
 
 // take drains the draft and the queue for the composer.
-func (c *promptCapture) take() (string, []string) {
+func (c *promptCapture) take() (string, []QueuedPrompt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	draft := strings.TrimSpace(string(c.draft))
-	queue := append([]string(nil), c.queue...)
+	queue := append([]QueuedPrompt(nil), c.queue...)
 	c.draft = c.draft[:0]
 	c.cursor = 0
 	c.queue = nil
@@ -645,8 +655,8 @@ func (c *promptCapture) take() (string, []string) {
 	return draft, queue
 }
 
-// parsePromptQueueCommand parses "/cancel N", "/push N" or "/edit N" (N > 0)
-// case-insensitively.
+// parsePromptQueueCommand parses "/cancel N", "/top N", "/push N" or "/edit N"
+// (N > 0) case-insensitively.
 func parsePromptQueueCommand(text string) (cmd string, n int, ok bool) {
 	fields := strings.Fields(text)
 	if len(fields) != 2 {
@@ -654,7 +664,7 @@ func parsePromptQueueCommand(text string) (cmd string, n int, ok bool) {
 	}
 	cmd = strings.ToLower(fields[0])
 	switch cmd {
-	case "/cancel", "/push", "/edit":
+	case "/cancel", "/top", "/push", "/edit":
 	default:
 		return "", 0, false
 	}
@@ -677,7 +687,7 @@ func (c *promptCapture) takeDraft() string {
 }
 
 // moveQueuedToFront moves the n-th queued prompt (1-based) to the top of the
-// list: /push N.
+// list: /top N.
 func (c *promptCapture) moveQueuedToFront(n int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -689,9 +699,43 @@ func (c *promptCapture) moveQueuedToFrontLocked(n int) bool {
 		return false
 	}
 	item := c.queue[n-1]
-	c.queue = append([]string{item}, append(c.queue[:n-1], c.queue[n:]...)...)
+	c.queue = append([]QueuedPrompt{item}, append(c.queue[:n-1], c.queue[n:]...)...)
 	c.clearPaintedLocked()
 	return true
+}
+
+// markPriority flags the n-th queued prompt (1-based) to run at the next safe
+// point in the current turn: /push N. It stays in the queue (painted yellow)
+// until the agent takes it.
+func (c *promptCapture) markPriority(n int) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.markQueuedPriorityLocked(n)
+}
+
+func (c *promptCapture) markQueuedPriorityLocked(n int) (string, bool) {
+	if n < 1 || n > len(c.queue) {
+		return "", false
+	}
+	c.queue[n-1].Priority = true
+	c.clearPaintedLocked()
+	return c.queue[n-1].Text, true
+}
+
+// takePriority pops the oldest prompt flagged with /push N. The agent calls it
+// at the top of a loop iteration, after a tool call finishes.
+func (c *promptCapture) takePriority() (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, item := range c.queue {
+		if !item.Priority {
+			continue
+		}
+		c.queue = append(c.queue[:i], c.queue[i+1:]...)
+		c.clearPaintedLocked()
+		return item.Text, true
+	}
+	return "", false
 }
 
 // takeQueued removes the n-th queued prompt without returning it to the queue:
@@ -706,7 +750,7 @@ func (c *promptCapture) takeQueuedLocked(n int) (string, bool) {
 	if n < 1 || n > len(c.queue) {
 		return "", false
 	}
-	text := c.queue[n-1]
+	text := c.queue[n-1].Text
 	c.queue = append(c.queue[:n-1], c.queue[n:]...)
 	c.clearPaintedLocked()
 	return text, true
@@ -724,30 +768,38 @@ func (c *promptCapture) cancelQueuedLocked(n int) (string, bool) {
 	if n < 1 || n > len(c.queue) {
 		return "", false
 	}
-	text := c.queue[n-1]
+	text := c.queue[n-1].Text
 	c.queue = append(c.queue[:n-1], c.queue[n:]...)
 	c.clearPaintedLocked()
 	return text, true
 }
 
-// dequeue pops the oldest queued prompt. Prompts enqueued with Enter are a
+// dequeue pops the next queued prompt. Prompts enqueued with Enter are a
 // pipeline: they run when the turn ends, not when the user presses Enter again.
+// A prompt flagged with /push N jumps the line, so it is popped first.
 func (c *promptCapture) dequeue() (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.queue) == 0 {
 		return "", false
 	}
-	next := c.queue[0]
-	c.queue = c.queue[1:]
+	idx := 0
+	for i, item := range c.queue {
+		if item.Priority {
+			idx = i
+			break
+		}
+	}
+	next := c.queue[idx].Text
+	c.queue = append(c.queue[:idx], c.queue[idx+1:]...)
 	return next, true
 }
 
 // snapshotQueue copies the pending prompts.
-func (c *promptCapture) snapshotQueue() []string {
+func (c *promptCapture) snapshotQueue() []QueuedPrompt {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]string(nil), c.queue...)
+	return append([]QueuedPrompt(nil), c.queue...)
 }
 
 // holdNext makes the next GetInput review the queue instead of running it.
@@ -768,10 +820,10 @@ func (c *promptCapture) takeHold() bool {
 
 // setQueue stores the prompts the composer left pending, so the next prompt
 // shows them again instead of dropping them.
-func (c *promptCapture) setQueue(queue []string) {
+func (c *promptCapture) setQueue(queue []QueuedPrompt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.queue = append([]string(nil), queue...)
+	c.queue = append([]QueuedPrompt(nil), queue...)
 }
 
 // pendingQueue reports how many prompts are queued (used by tests and status).
@@ -815,12 +867,16 @@ const captureBoxMaxContentRows = 4
 // captureQueueShown bounds how many pending prompts are stacked above the box.
 const captureQueueShown = 3
 
-// The queued prompt's own text wears a dark green, distinct from the dim gray
+// A queued prompt's own text wears a dark green, distinct from the dim gray
 // hint and the lime index: it is the user's words waiting to run, not chrome.
+// A prompt pushed with /push N wears yellow instead: it runs inside the
+// current turn, at the next safe point.
 var (
-	captureQueueHintStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
-	captureQueueIndexStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
-	captureQueueTextStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("28"))
+	captureQueueHintStyle          = lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
+	captureQueueIndexStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	captureQueueTextStyle          = lipgloss.NewStyle().Foreground(lipgloss.Color("28"))
+	captureQueuePriorityIndexStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
+	captureQueuePriorityTextStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
 )
 
 // footerLocked renders the pending queue above the input box. Queued prompts are
@@ -833,7 +889,6 @@ func (c *promptCapture) footerLocked() (string, int) {
 	}
 	cols := c.colsLocked()
 	dim := captureQueueHintStyle
-	accent := captureQueueIndexStyle
 
 	shown := c.queue
 	if len(shown) > captureQueueShown {
@@ -841,16 +896,31 @@ func (c *promptCapture) footerLocked() (string, int) {
 	}
 	var b strings.Builder
 	header := fmt.Sprintf("queued %d · they run when this turn ends", len(c.queue))
+	pushed := 0
+	for _, item := range c.queue {
+		if item.Priority {
+			pushed++
+		}
+	}
+	if pushed > 0 {
+		header = fmt.Sprintf("queued %d · %d pushed to run at the next step", len(c.queue), pushed)
+	}
 	fmt.Fprintf(&b, "%s\n", dim.Render(truncateANSIWidth(header, cols-2)))
 	first := len(c.queue) - len(shown)
 	for i, item := range shown {
-		line := strings.SplitN(strings.ReplaceAll(item, "\r\n", "\n"), "\n", 2)[0]
+		line := strings.SplitN(strings.ReplaceAll(item.Text, "\r\n", "\n"), "\n", 2)[0]
 		line = strings.Join(strings.Fields(line), " ")
 		textWidth := cols - 8
 		if textWidth < 8 {
 			textWidth = 8
 		}
-		fmt.Fprintf(&b, " %s %s\n", accent.Render(fmt.Sprintf("[%d]", first+i+1)), captureQueueTextStyle.Render(truncateANSIWidth(line, textWidth)))
+		indexStyle := captureQueueIndexStyle
+		textStyle := captureQueueTextStyle
+		if item.Priority {
+			indexStyle = captureQueuePriorityIndexStyle
+			textStyle = captureQueuePriorityTextStyle
+		}
+		fmt.Fprintf(&b, " %s %s\n", indexStyle.Render(fmt.Sprintf("[%d]", first+i+1)), textStyle.Render(truncateANSIWidth(line, textWidth)))
 	}
 	b.WriteString(box)
 	return b.String(), boxRows + 1 + len(shown)

@@ -10,18 +10,32 @@ import (
 
 // fakeQueue is a Prompter that also owns the prompt queue, mirroring the TUI.
 type fakeQueue struct {
-	items []string
+	items    []string
+	priority []bool
+}
+
+func newFakeQueue(items ...string) *fakeQueue {
+	return &fakeQueue{items: items, priority: make([]bool, len(items))}
 }
 
 func (f *fakeQueue) GetInput(string) (string, error) { return "", nil }
 func (f *fakeQueue) QueuedPrompts() int              { return len(f.items) }
-func (f *fakeQueue) MoveQueuedPrompt(n int) bool {
+func (f *fakeQueue) TopQueuedPrompt(n int) bool {
 	if n < 1 || n > len(f.items) {
 		return false
 	}
-	item := f.items[n-1]
+	item, prio := f.items[n-1], f.priority[n-1]
 	f.items = append([]string{item}, append(f.items[:n-1], f.items[n:]...)...)
+	f.priority = append([]bool{prio}, append(f.priority[:n-1], f.priority[n:]...)...)
 	return true
+}
+
+func (f *fakeQueue) MarkQueuedPromptPriority(n int) (string, bool) {
+	if n < 1 || n > len(f.items) {
+		return "", false
+	}
+	f.priority[n-1] = true
+	return f.items[n-1], true
 }
 
 func (f *fakeQueue) CancelQueuedPrompt(n int) (string, bool) {
@@ -30,13 +44,14 @@ func (f *fakeQueue) CancelQueuedPrompt(n int) (string, bool) {
 	}
 	text := f.items[n-1]
 	f.items = append(f.items[:n-1], f.items[n:]...)
+	f.priority = append(f.priority[:n-1], f.priority[n:]...)
 	return text, true
 }
 
 func newCancelCtx(items ...string) (*Ctx, *bytes.Buffer) {
 	var out bytes.Buffer
 	cfg := &config.Config{Cwd: "/tmp"}
-	return &Ctx{Cfg: cfg, Out: &out, Prompter: &fakeQueue{items: items}}, &out
+	return &Ctx{Cfg: cfg, Out: &out, Prompter: newFakeQueue(items...)}, &out
 }
 
 func TestCancelCommandRemovesQueuedPrompt(t *testing.T) {
@@ -89,11 +104,11 @@ func TestCancelCommandValidation(t *testing.T) {
 	}
 }
 
-func TestPushCommandMovesPromptToTop(t *testing.T) {
+func TestTopCommandMovesPromptToTop(t *testing.T) {
 	t.Parallel()
 	ctx, out := newCancelCtx("uno", "dos", "tres")
 
-	if _, _, err := Dispatch(ctx, "/push 3"); err != nil {
+	if _, _, err := Dispatch(ctx, "/top 3"); err != nil {
 		t.Fatal(err)
 	}
 	queue := ctx.Prompter.(*fakeQueue)
@@ -101,6 +116,25 @@ func TestPushCommandMovesPromptToTop(t *testing.T) {
 		t.Fatalf("queue=%#v", queue.items)
 	}
 	if !strings.Contains(out.String(), "Moved queued prompt #3 to the top") {
+		t.Fatalf("unexpected output: %q", out.String())
+	}
+}
+
+func TestPushCommandMarksPriority(t *testing.T) {
+	t.Parallel()
+	ctx, out := newCancelCtx("uno", "dos", "tres")
+
+	if _, _, err := Dispatch(ctx, "/push 2"); err != nil {
+		t.Fatal(err)
+	}
+	queue := ctx.Prompter.(*fakeQueue)
+	if len(queue.items) != 3 || queue.items[0] != "uno" || queue.items[1] != "dos" || queue.items[2] != "tres" {
+		t.Fatalf("push must not reorder the queue: %#v", queue.items)
+	}
+	if queue.priority[0] || !queue.priority[1] || queue.priority[2] {
+		t.Fatalf("priority=%#v, want only #2", queue.priority)
+	}
+	if !strings.Contains(out.String(), "Pushed queued prompt #2 to run at the next step: dos") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 }
