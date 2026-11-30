@@ -58,6 +58,9 @@ type Agent struct {
 	perm   *permissions.Manager
 	sess   *session.Session
 	ui     tui.UI
+	// commandRunner executes slash commands typed while a turn is running.
+	// Nil when the runtime has no command surface (tests, one-shot runs).
+	commandRunner func(string) error
 
 	mu          sync.RWMutex
 	delegatedMu sync.Mutex

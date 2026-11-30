@@ -52,6 +52,9 @@ type promptCapture struct {
 	draft  []rune
 	cursor int
 	queue  []QueuedPrompt
+	// commands holds slash commands typed while the turn runs. They are not
+	// prompts for the model: the agent loop runs them at the next safe point.
+	commands []string
 	// phase is what the agent is doing right now, shown as a tag in the box's
 	// top border so a working/thinking run is obvious without reading the
 	// spinner.
@@ -634,6 +637,15 @@ func (c *promptCapture) enqueueLocked() {
 		}
 		return
 	}
+	// A slash command typed mid-run is not a model prompt: queue it for the
+	// agent loop, which runs it at the next safe point, between model calls.
+	if strings.HasPrefix(text, "/") {
+		c.commands = append(c.commands, text)
+		c.draft = c.draft[:0]
+		c.cursor = 0
+		c.clearPaintedLocked()
+		return
+	}
 	c.queue = append(c.queue, QueuedPrompt{Text: text})
 	c.draft = c.draft[:0]
 	c.cursor = 0
@@ -736,6 +748,29 @@ func (c *promptCapture) takePriority() (string, bool) {
 		return item.Text, true
 	}
 	return "", false
+}
+
+// takeCommand pops the next slash command typed while the turn was running.
+// The agent loop calls it at the top of an iteration and runs the command
+// itself, so it never reaches the model as a prompt.
+func (c *promptCapture) takeCommand() (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.commands) == 0 {
+		return "", false
+	}
+	line := c.commands[0]
+	c.commands = c.commands[1:]
+	c.clearPaintedLocked()
+	return line, true
+}
+
+// snapshotCommands copies the slash commands still waiting for the next safe
+// point.
+func (c *promptCapture) snapshotCommands() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.commands...)
 }
 
 // takeQueued removes the n-th queued prompt without returning it to the queue:
@@ -867,6 +902,10 @@ const captureBoxMaxContentRows = 4
 // captureQueueShown bounds how many pending prompts are stacked above the box.
 const captureQueueShown = 3
 
+// captureCommandShown bounds how many pending slash commands are listed above
+// the box. They usually run at the next step, so the list is short-lived.
+const captureCommandShown = 2
+
 // A queued prompt's own text wears a dark green, distinct from the dim gray
 // hint and the lime index: it is the user's words waiting to run, not chrome.
 // A prompt pushed with /push N wears yellow instead: it runs inside the
@@ -879,51 +918,69 @@ var (
 	captureQueuePriorityTextStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
 )
 
-// footerLocked renders the pending queue above the input box. Queued prompts are
-// not transcript lines: they are waiting for this turn to end, so they belong
-// next to the composer that accepted them.
+// footerLocked renders the pending prompts and slash commands above the input
+// box. Queued prompts are not transcript lines: they wait for this turn to end
+// (or for the next safe point when pushed), so they belong next to the composer
+// that accepted them. Slash commands also run at the next safe point, but the
+// runtime executes them instead of the model.
 func (c *promptCapture) footerLocked() (string, int) {
 	box, boxRows := c.boxLocked()
-	if len(c.queue) == 0 {
-		return box, boxRows
-	}
 	cols := c.colsLocked()
 	dim := captureQueueHintStyle
 
-	shown := c.queue
-	if len(shown) > captureQueueShown {
-		shown = shown[len(shown)-captureQueueShown:]
-	}
 	var b strings.Builder
-	header := fmt.Sprintf("queued %d · they run when this turn ends", len(c.queue))
-	pushed := 0
-	for _, item := range c.queue {
-		if item.Priority {
-			pushed++
+	extraRows := 0
+
+	if len(c.queue) > 0 {
+		shown := c.queue
+		if len(shown) > captureQueueShown {
+			shown = shown[len(shown)-captureQueueShown:]
 		}
-	}
-	if pushed > 0 {
-		header = fmt.Sprintf("queued %d · %d pushed to run at the next step", len(c.queue), pushed)
-	}
-	fmt.Fprintf(&b, "%s\n", dim.Render(truncateANSIWidth(header, cols-2)))
-	first := len(c.queue) - len(shown)
-	for i, item := range shown {
-		line := strings.SplitN(strings.ReplaceAll(item.Text, "\r\n", "\n"), "\n", 2)[0]
-		line = strings.Join(strings.Fields(line), " ")
-		textWidth := cols - 8
-		if textWidth < 8 {
-			textWidth = 8
+		header := fmt.Sprintf("queued %d · they run when this turn ends", len(c.queue))
+		pushed := 0
+		for _, item := range c.queue {
+			if item.Priority {
+				pushed++
+			}
 		}
-		indexStyle := captureQueueIndexStyle
-		textStyle := captureQueueTextStyle
-		if item.Priority {
-			indexStyle = captureQueuePriorityIndexStyle
-			textStyle = captureQueuePriorityTextStyle
+		if pushed > 0 {
+			header = fmt.Sprintf("queued %d · %d pushed to run at the next step", len(c.queue), pushed)
 		}
-		fmt.Fprintf(&b, " %s %s\n", indexStyle.Render(fmt.Sprintf("[%d]", first+i+1)), textStyle.Render(truncateANSIWidth(line, textWidth)))
+		fmt.Fprintf(&b, "%s\n", dim.Render(truncateANSIWidth(header, cols-2)))
+		first := len(c.queue) - len(shown)
+		for i, item := range shown {
+			line := strings.SplitN(strings.ReplaceAll(item.Text, "\r\n", "\n"), "\n", 2)[0]
+			line = strings.Join(strings.Fields(line), " ")
+			textWidth := cols - 8
+			if textWidth < 8 {
+				textWidth = 8
+			}
+			indexStyle := captureQueueIndexStyle
+			textStyle := captureQueueTextStyle
+			if item.Priority {
+				indexStyle = captureQueuePriorityIndexStyle
+				textStyle = captureQueuePriorityTextStyle
+			}
+			fmt.Fprintf(&b, " %s %s\n", indexStyle.Render(fmt.Sprintf("[%d]", first+i+1)), textStyle.Render(truncateANSIWidth(line, textWidth)))
+		}
+		extraRows += 1 + len(shown)
 	}
+
+	if len(c.commands) > 0 {
+		shown := c.commands
+		if len(shown) > captureCommandShown {
+			shown = shown[len(shown)-captureCommandShown:]
+		}
+		header := fmt.Sprintf("commands %d · they run at the next step", len(c.commands))
+		fmt.Fprintf(&b, "%s\n", dim.Render(truncateANSIWidth(header, cols-2)))
+		for _, cmd := range shown {
+			fmt.Fprintf(&b, " %s\n", captureQueuePriorityTextStyle.Render(truncateANSIWidth("↪ "+cmd, cols-2)))
+		}
+		extraRows += 1 + len(shown)
+	}
+
 	b.WriteString(box)
-	return b.String(), boxRows + 1 + len(shown)
+	return b.String(), boxRows + extraRows
 }
 
 // boxLocked renders the draft with the same rounded box the composer uses, so

@@ -145,9 +145,10 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 		if ctx.Err() != nil {
 			return turnCancelledErr(ctx.Err())
 		}
-		// A prompt pushed with /push N jumps the queue: add it here, after the
-		// previous tool call (or thinking block) finished and before the next
-		// model call, so the model answers it inside the same turn.
+		// Slash commands typed during the turn run here, between model calls,
+		// so they never reach the model as a prompt. A prompt pushed with
+		// /push N then jumps the queue before the next model call.
+		a.runQueuedCommands()
 		a.injectPriorityPrompt()
 		if wantsTool {
 			tool := a.reg.Get(toolName)

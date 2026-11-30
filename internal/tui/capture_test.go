@@ -298,6 +298,30 @@ func TestCaptureTopMovesWithoutPriority(t *testing.T) {
 	}
 }
 
+// A slash command typed mid-run is not a model prompt: it waits for the agent
+// loop, which runs it at the next safe point.
+func TestCaptureSlashCommandQueuesForTheAgent(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("/save\r"))
+	c.handle([]byte("un prompt\r"))
+
+	if got := c.pendingQueue(); got != 1 {
+		t.Fatalf("queued prompts=%d, want 1 (the command must not be a prompt)", got)
+	}
+	if got, ok := c.takeCommand(); !ok || got != "/save" {
+		t.Fatalf("takeCommand = (%q, %t), want /save", got, ok)
+	}
+	if _, ok := c.takeCommand(); ok {
+		t.Fatal("only one command was typed")
+	}
+	if queue := c.snapshotQueue(); len(queue) != 1 || queue[0].Text != "un prompt" {
+		t.Fatalf("queue = %#v", queue)
+	}
+}
+
 // The unfinished draft is handed to the composer without touching the queue.
 func TestCaptureTakeDraftLeavesQueue(t *testing.T) {
 	t.Parallel()

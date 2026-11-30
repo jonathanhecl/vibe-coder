@@ -253,6 +253,18 @@ func (u *PlainUI) MarkQueuedPromptPriority(n int) (string, bool) { return u.capt
 // the top of a loop iteration, after a tool call finishes.
 func (u *PlainUI) TakePriorityQueuedPrompt() (string, bool) { return u.capture.takePriority() }
 
+// TakeQueuedCommand pops the next slash command typed while the turn was
+// running. The agent loop executes it at the next safe point instead of sending
+// it to the model.
+func (u *PlainUI) TakeQueuedCommand() (string, bool) { return u.capture.takeCommand() }
+
+// QueuedCommands reports how many slash commands wait for the next safe point.
+func (u *PlainUI) QueuedCommands() int { return len(u.capture.snapshotCommands()) }
+
+// RunWithFooterHidden runs fn with the live footer erased and paints it back
+// afterwards, so a mid-turn command writes cleanly above the input box.
+func (u *PlainUI) RunWithFooterHidden(fn func()) { u.capture.withFooterHidden(fn) }
+
 // EchoInjectedPrompt paints a pushed prompt in the transcript at the point the
 // agent accepts it, so it reads as a user message even though it was typed
 // while the turn was running.

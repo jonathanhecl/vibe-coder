@@ -205,6 +205,16 @@ func (h *HybridUI) TakePriorityQueuedPrompt() (string, bool) {
 	return h.plain.TakePriorityQueuedPrompt()
 }
 
+// TakeQueuedCommand pops the next slash command typed while the turn was
+// running.
+func (h *HybridUI) TakeQueuedCommand() (string, bool) {
+	return h.plain.TakeQueuedCommand()
+}
+
+// RunWithFooterHidden runs fn with the live footer erased and paints it back
+// afterwards, so a mid-turn command writes cleanly above the input box.
+func (h *HybridUI) RunWithFooterHidden(fn func()) { h.plain.RunWithFooterHidden(fn) }
+
 // EchoInjectedPrompt paints a pushed prompt in the transcript at the point the
 // agent accepts it, so it reads as a user message even though it was typed
 // while the turn was running.

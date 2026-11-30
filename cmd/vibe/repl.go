@@ -76,6 +76,14 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client olla
 		LSP:           lspMgr,
 	}
 	slashCtx.OnUIChange = makeUISwitcher(cfg, ag, sess, reg, uiBox, slashCtx)
+	// Slash commands typed while the agent works are executed by the runtime
+	// at the next safe point in the loop, never sent to the model as prompts.
+	ag.SetCommandRunner(func(line string) error {
+		if _, err := slash.DispatchMidTurn(slashCtx, line); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		return nil
+	})
 
 	resume := func(ui tui.UI) {
 		if !ag.CanResume() {
@@ -348,6 +356,9 @@ func finishTurn(rootCtx context.Context, cfg *config.Config, sess *session.Sessi
 // exercise the loop limits without a model.
 func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.Session, ag *agent.Agent, ui tui.UI, err error, run func() error) error {
 	printTurnError(err)
+	// Commands typed just before the turn ended are not lost: run them before
+	// handing the prompt back.
+	ag.DrainQueuedCommands()
 	if agent.IsTurnCancelledErr(err) {
 		// Ctrl+C stops the work; it must not trigger the queue on the way out.
 		if holder, ok := ui.(interface{ HoldQueuedPrompts() }); ok {
@@ -412,6 +423,7 @@ func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.S
 			break
 		}
 	}
+	ag.DrainQueuedCommands()
 	reportPendingWork(ag, ui)
 	return err
 }
