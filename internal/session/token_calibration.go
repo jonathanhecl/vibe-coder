@@ -7,8 +7,12 @@ import "sync"
 // prompt tokens is learned from observed usage so budgets and compaction
 // thresholds follow reality instead of a fixed guess.
 const (
-	calibrationMinRatio  = 0.5
-	calibrationMaxRatio  = 2.0
+	calibrationMinRatio = 0.5
+	// HTML, minified code and base64 can tokenize far denser than the
+	// bytes/4 heuristic: a measured 3x ratio is real, not noise. The bound
+	// keeps a pathological measurement from collapsing the window while still
+	// letting the harness learn the tokenizer it is actually talking to.
+	calibrationMaxRatio  = 4.0
 	calibrationSmoothing = 0.2
 )
 

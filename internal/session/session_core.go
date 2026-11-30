@@ -415,6 +415,19 @@ func (s *Session) TokenEstimate() int {
 	return s.calibrator.Adjust(s.tokenEstimate)
 }
 
+// CalibrationFactor reports the learned estimate-to-real token ratio, or 1
+// when nothing has been observed yet. Callers that need to convert a token
+// excess back into bytes use it so they do not cut by the wrong factor.
+func (s *Session) CalibrationFactor() float64 {
+	if s == nil {
+		return 1
+	}
+	s.mu.RLock()
+	cal := s.calibrator
+	s.mu.RUnlock()
+	return cal.Factor()
+}
+
 // CalibrateTokens scales a raw heuristic token estimate by the session's
 // learned provider token ratio. When no provider usage has been observed yet
 // (or s is nil), raw is returned unchanged.

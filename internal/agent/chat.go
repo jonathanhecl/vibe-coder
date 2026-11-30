@@ -31,12 +31,21 @@ type windowStats struct {
 	ToolResultsMasked   int
 	WindowStart         int
 	MessagesDropped     int
+	// ContentTrimmed and ImagesDropped count what fitWireBudget had to cut
+	// from the outgoing request to respect the model's context window.
+	ContentTrimmed int
+	ImagesDropped  int
+	// PromptTooLarge names a request that still cannot fit after trimming
+	// (normally a system prompt plus pinned context larger than the window).
+	// Callers return it before the network call instead of sending a 400.
+	PromptTooLarge string
 }
 
 func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([]ollama.Message, windowStats) {
 	hist := a.sess.MessagesReadOnly()
 	stats := windowStats{MessagesTotal: len(hist)}
 	out := []ollama.Message{{Role: "system", Content: systemPrompt}}
+	budget := a.computeBudget(systemPrompt)
 	if len(hist) == 0 {
 		// A restored checkpoint can be the only context (no transcript yet).
 		// Keep the continuation directive and current state on the wire even
@@ -50,7 +59,11 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 				Content: session.RuntimeReminderPrefix + "\n" + note + "\n[/runtime_reminder]",
 			})
 		}
+		out = a.fitWireBudget(out, budget, &stats)
 		stats.MessagesSent = len(out) - 1
+		for _, m := range out[1:] {
+			stats.TranscriptTokensEst += session.MessageTokenCost(m.Content) + session.ToolCallsCost(m.ToolCalls) + imagePayloadTokens(m.Images)
+		}
 		return out, stats
 	}
 	// Budget the transcript share in tokens (masking + windowing both price
@@ -58,7 +71,6 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 	// pick the window start. The start is sticky: within one session
 	// generation it only moves when the suffix outgrows the transcript
 	// budget, so earlier requests don't reshuffle the visible history.
-	budget := a.computeBudget(systemPrompt)
 	// The window is cut at the same fill point compaction triggers on, so it
 	// only ever trims what compaction already summarized. Cutting sooner
 	// discards history with no summary and no recall.
@@ -114,9 +126,14 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 			Content: session.RuntimeReminderPrefix + "\n" + note + "\n[/runtime_reminder]",
 		})
 	}
+	out = a.fitWireBudget(out, budget, &stats)
 	stats.MessagesSent = len(out) - 1
 	for _, m := range out[1:] {
-		stats.TranscriptTokensEst += session.MessageTokenCost(m.Content) + session.ToolCallsCost(m.ToolCalls)
+		stats.TranscriptTokensEst += session.MessageTokenCost(m.Content) + session.ToolCallsCost(m.ToolCalls) + imagePayloadTokens(m.Images)
+	}
+	if stats.ContentTrimmed > 0 || stats.ImagesDropped > 0 {
+		logger.Infof("context fit: trimmed %d message(s) and dropped %d image(s) to fit the %d-token window",
+			stats.ContentTrimmed, stats.ImagesDropped, a.cfg.ContextWindow)
 	}
 	return out, stats
 }
@@ -303,6 +320,10 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			ctx, cancel := context.WithTimeout(rootCtx, a.cfg.EffectiveChatTimeout())
 			systemPrompt := a.buildSystemPrompt()
 			messages, wstats := a.buildOllamaMessages(ctx, systemPrompt)
+			if wstats.PromptTooLarge != "" {
+				cancel()
+				return "", nil, fmt.Errorf("%w: %s", ErrContextOverflow, wstats.PromptTooLarge)
+			}
 			// Usage belongs to the request that produced it; clear it so a
 			// failed attempt never records the previous turn's counters.
 			a.lastUsage = nil
@@ -446,6 +467,10 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 	ctx, cancel := context.WithTimeout(rootCtx, a.cfg.EffectiveChatTimeout())
 	systemPrompt := a.buildSystemPrompt()
 	messages, wstats := a.buildOllamaMessages(ctx, systemPrompt)
+	if wstats.PromptTooLarge != "" {
+		cancel()
+		return "", nil, fmt.Errorf("%w: %s", ErrContextOverflow, wstats.PromptTooLarge)
+	}
 	// Usage belongs to the sidecar request; clear it so a failed sidecar
 	// attempt never records the previous turn's counters.
 	a.lastUsage = nil
