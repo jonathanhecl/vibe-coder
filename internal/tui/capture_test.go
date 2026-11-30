@@ -298,6 +298,46 @@ func TestCaptureTopMovesWithoutPriority(t *testing.T) {
 	}
 }
 
+// The live line must turn bracketed paste back on: GetInput disables it when it
+// returns, and without the mode a multiline paste arrives as separate lines.
+func TestCaptureEnablesBracketedPasteWhileActive(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := &promptCapture{}
+	c.setRaw(&raw, NewStyleForTest(true))
+
+	c.setEnabled(true)
+	if !strings.Contains(raw.String(), enableBracketedPaste) {
+		t.Fatalf("enabling capture must enable bracketed paste, got %q", raw.String())
+	}
+
+	raw.Reset()
+	c.setEnabled(false)
+	if !strings.Contains(raw.String(), disableBracketedPaste) {
+		t.Fatalf("disabling capture must disable bracketed paste, got %q", raw.String())
+	}
+}
+
+// A bracketed multiline paste stays one draft and becomes one queued prompt,
+// instead of each pasted line turning into its own queue entry.
+func TestCaptureMultilinePasteIsOnePrompt(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("\x1b[200~linea uno\nlinea dos\nlinea tres\x1b[201~"))
+	c.handle([]byte("\r"))
+
+	queue := c.snapshotQueue()
+	if len(queue) != 1 {
+		t.Fatalf("queue=%#v, want exactly one prompt", queue)
+	}
+	want := "linea uno\nlinea dos\nlinea tres"
+	if queue[0].Text != want {
+		t.Fatalf("queued text = %q, want %q", queue[0].Text, want)
+	}
+}
+
 // A slash command typed mid-run is not a model prompt: it waits for the agent
 // loop, which runs it at the next safe point.
 func TestCaptureSlashCommandQueuesForTheAgent(t *testing.T) {

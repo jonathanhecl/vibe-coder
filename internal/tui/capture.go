@@ -323,7 +323,11 @@ func (c *promptCapture) setEnabled(on bool) {
 			c.cursor = len(c.draft)
 		}
 		if c.raw != nil {
-			fmt.Fprint(c.raw, cursorHide)
+			// Bracketed paste has to cover the live line too: without it, a
+			// multiline paste arrives as separate lines and each one becomes its
+			// own queued prompt. GetInput disables the mode when it returns, so
+			// the run has to turn it back on.
+			fmt.Fprint(c.raw, enableBracketedPaste, cursorHide)
 		}
 		// Show the prompt line immediately: the affordance is the point. Waiting
 		// for the first keystroke left the user with no visible place to type.
@@ -333,7 +337,7 @@ func (c *promptCapture) setEnabled(on bool) {
 	c.enabled = false
 	c.clearPaintedLocked()
 	if c.raw != nil {
-		fmt.Fprint(c.raw, cursorShow)
+		fmt.Fprint(c.raw, disableBracketedPaste, cursorShow)
 	}
 }
 
@@ -469,14 +473,19 @@ func (c *promptCapture) feedLocked(b byte) bool {
 
 	case capturePaste:
 		c.paste = append(c.paste, b)
-		if len(c.paste) > capturePasteLimit {
-			c.paste = c.paste[:capturePasteLimit]
-		}
+		// Check the end marker before clamping: a paste larger than the limit
+		// must still close instead of swallowing every later keystroke.
 		if strings.HasSuffix(string(c.paste), "\x1b[201~") {
 			body := c.paste[:len(c.paste)-len("\x1b[201~")]
 			c.paste = c.paste[:0]
 			c.state = captureNormal
-			c.insertLocked(strings.ReplaceAll(string(body), "\r\n", "\n"))
+			text := strings.ReplaceAll(string(body), "\r\n", "\n")
+			text = strings.ReplaceAll(text, "\r", "\n")
+			c.insertLocked(text)
+			return false
+		}
+		if len(c.paste) > capturePasteLimit {
+			c.paste = c.paste[:capturePasteLimit]
 		}
 		return false
 
