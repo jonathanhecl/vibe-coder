@@ -91,7 +91,10 @@ func (h *HybridUI) repaintThinkingBoxLocked(settled, withElapsed bool) {
 	if h.thinkRenderedRows == 0 {
 		_, _ = fmt.Fprintf(h.plain.out, "\n%s\n", box)
 	} else {
-		_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\r\x1b[J%s\n", h.thinkRenderedRows, box)
+		rows := h.thinkRenderedRows
+		h.plain.capture.withFooterHidden(func() {
+			_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\r\x1b[J%s\n", rows, box)
+		})
 	}
 	h.thinkRenderedRows = rows
 }
@@ -440,7 +443,12 @@ func (h *HybridUI) endAssistant(usage TurnUsage) {
 	}
 	if h.plain.streamingAssistant && !h.plain.assistantHadVisible {
 		if h.plain.assistantLines > 0 {
-			_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\x1b[J", h.plain.assistantLines)
+			// The footer sits below the cursor: a raw cursor-up erase would land
+			// inside it and shift the box over the queued prompts.
+			rows := h.plain.assistantLines
+			h.plain.capture.withFooterHidden(func() {
+				_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\x1b[J", rows)
+			})
 		}
 	}
 	if !h.plain.assistantHadVisible {

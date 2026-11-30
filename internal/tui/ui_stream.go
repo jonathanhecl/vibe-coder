@@ -123,7 +123,9 @@ func (u *PlainUI) EndAssistant(usage TurnUsage) {
 	// If the turn produced no visible prose (only a tool call), erase the
 	// assistant label line so the user sees the tool card directly.
 	if u.streamingAssistant && !u.assistantHadVisible {
-		fmt.Fprint(u.out, "\r\x1b[2K")
+		u.capture.withFooterHidden(func() {
+			fmt.Fprint(u.out, "\r\x1b[2K")
+		})
 	}
 	// assistantLines belongs to the reply that printed it. A reply with no
 	// visible prose must not inherit the previous reply's count, or a later
@@ -164,7 +166,10 @@ func (u *PlainUI) CollapseAssistantOutput() {
 
 	if u.assistantLines > 0 {
 		// Move cursor up N lines and clear to the end of the screen.
-		fmt.Fprintf(u.out, "\x1b[%dA\x1b[J", u.assistantLines)
+		rows := u.assistantLines
+		u.capture.withFooterHidden(func() {
+			fmt.Fprintf(u.out, "\x1b[%dA\x1b[J", rows)
+		})
 	} else if u.streamingAssistant {
 		// Clear current line if we streamed on a single line
 		fmt.Fprint(u.out, "\r\x1b[2K")

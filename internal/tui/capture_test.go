@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -602,5 +603,89 @@ func TestCaptureCaretIsRenderedInPlace(t *testing.T) {
 	c.refresh()
 	if got := stripTestANSI(raw.String()); !strings.Contains(got, "a c") {
 		t.Fatalf("caret not between a and c: %q", got)
+	}
+}
+
+// A cursor-up rewrite of transcript rows must not land inside the footer: the
+// footer is hidden first and repainted after, so the box keeps covering the
+// queued prompts instead of being shifted over them.
+func TestFooterHiddenDuringCursorUpEdit(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("uno\r"))
+	c.setPhase(phaseThinking, "")
+	c.refresh()
+	before := raw.String()
+	if !strings.Contains(before, "[1] uno") || !strings.Contains(before, "╭") {
+		t.Fatalf("footer with queue not painted: %q", before)
+	}
+	rowsBefore := c.visibleRows
+	if rowsBefore == 0 {
+		t.Fatal("footer must be visible")
+	}
+
+	// Simulate an assistant-header erase above the footer.
+	c.withFooterHidden(func() {
+		fmt.Fprint(&raw, "\x1b[1A\x1b[J")
+	})
+	if c.visibleRows == 0 {
+		t.Fatal("footer must be repainted after the edit")
+	}
+	after := raw.String()
+	lastBox := after[strings.LastIndex(after, "queued 1"):]
+	if !strings.Contains(lastBox, "[1] uno") || !strings.Contains(lastBox, "╭") {
+		t.Fatalf("queue must survive the edit intact: %q", after)
+	}
+}
+
+// While suspended, streamed writes must not repaint the footer mid-edit.
+func TestFooterSuspendedDuringEdit(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.mu.Lock()
+	c.suspended = true
+	c.mu.Unlock()
+	raw.Reset()
+	if _, err := c.write(&raw, []byte("line\n")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw.String(), "╭") {
+		t.Fatalf("no repaint while suspended: %q", raw.String())
+	}
+	c.mu.Lock()
+	c.suspended = false
+	c.mu.Unlock()
+}
+
+// refresh must repaint the same footer a fresh paint would: queued prompts above
+// the box. Painting only the box hid the queue on every refresh (each thinking
+// chunk) and shortened the row count, so the next clear orphaned the queue rows
+// and the box ended up covering them.
+func TestRefreshKeepsQueuedPrompts(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("primero\r"))
+	c.handle([]byte("segundo\r"))
+	raw.Reset()
+	c.refresh()
+
+	out := raw.String()
+	for _, want := range []string{"queued 2", "[1] primero", "[2] segundo", "╭", "╰"} {
+		if !strings.Contains(stripTestANSI(out), want) {
+			t.Fatalf("refresh lost the queue, got: %q", out)
+		}
+	}
+	// Rows: 1 header + 2 items + 3 box rows. A short count orphans rows.
+	if c.visibleRows != 6 {
+		t.Fatalf("visibleRows=%d, want 6", c.visibleRows)
+	}
+	if got := strings.Count(stripTestANSI(out), "\n"); got != 5 {
+		t.Fatalf("footer newlines=%d, want 5", got)
 	}
 }

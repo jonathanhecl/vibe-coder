@@ -29,6 +29,10 @@ type promptCapture struct {
 	enabled  bool
 	spinning bool
 	visible  bool
+	// suspended suppresses repaint while the caller rewrites transcript rows
+	// with cursor-up escapes: those edits assume the footer is gone, so the
+	// writer must not paint it back mid-edit.
+	suspended bool
 	// visibleRows is how many terminal rows the painted box occupies, so it is
 	// erased exactly (a miscount leaves the old box's tail on screen).
 	visibleRows int
@@ -182,10 +186,39 @@ func (c *promptCapture) live() bool {
 // refresh repaints the footer in place, updating the phase clock. Renderers that
 // stream text without touching the transcript (live thinking) call it so the box
 // stays current without rewriting rows above it.
+// withFooterHidden clears the footer, runs fn (which rewrites transcript rows
+// with cursor-up escapes that assume the footer is gone), then repaints. Any
+// direct cursor-up edit while the footer is painted lands inside the footer and
+// shifts the box over the queued prompts, so every such edit must go through
+// here. It is a no-op when the footer is not on screen.
+func (c *promptCapture) withFooterHidden(fn func()) {
+	c.mu.Lock()
+	wasVisible := c.visible
+	if wasVisible {
+		c.clearPaintedLocked()
+	}
+	c.suspended = true
+	c.mu.Unlock()
+	fn()
+	c.mu.Lock()
+	c.suspended = false
+	// Cursor-up erasures (\x1b[NA\x1b[J) leave the cursor at column 0 of a
+	// cleared row, but the last byte they wrote is 'J', so the byte-based
+	// line-start tracking would refuse to repaint and the box would stay gone
+	// for the whole thinking phase. The contract of fn is that it leaves the
+	// cursor at a line start (all our erasures start from column 0 and print
+	// no text), so restore it explicitly.
+	c.atLineStart = true
+	c.mu.Unlock()
+	if wasVisible {
+		c.refresh()
+	}
+}
+
 func (c *promptCapture) refresh() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.enabled || c.raw == nil {
+	if !c.enabled || c.raw == nil || c.suspended {
 		return
 	}
 	// One write: a separate clear followed by a paint lets the terminal commit a
@@ -196,8 +229,12 @@ func (c *promptCapture) refresh() {
 		c.visible = false
 	}
 	if c.atLineStart && !c.spinning {
-		box, rows := c.boxLocked()
-		b.WriteString(box)
+		// Same footer as a fresh paint: the queued prompts stacked above the
+		// box. Painting only the box here hid the queue on every refresh
+		// (each thinking chunk) and left the row count short, so the next
+		// clear orphaned the queue rows on screen.
+		footer, rows := c.footerLocked()
+		b.WriteString(footer)
 		c.visible = true
 		c.visibleRows = rows
 	}
@@ -276,7 +313,7 @@ func (c *promptCapture) write(w io.Writer, p []byte) (int, error) {
 	if len(p) > 0 {
 		c.atLineStart = p[len(p)-1] == '\n'
 	}
-	if c.enabled && c.atLineStart && !c.spinning {
+	if c.enabled && c.atLineStart && !c.spinning && !c.suspended {
 		c.paintLocked()
 	}
 	return n, err
@@ -710,7 +747,7 @@ func (c *promptCapture) clearPaintedLocked() {
 }
 
 func (c *promptCapture) paintLocked() {
-	if !c.enabled || c.visible || c.spinning || !c.atLineStart || c.raw == nil {
+	if !c.enabled || c.visible || c.spinning || c.suspended || !c.atLineStart || c.raw == nil {
 		return
 	}
 	box, rows := c.footerLocked()
