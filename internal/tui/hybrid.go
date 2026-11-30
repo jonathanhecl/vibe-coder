@@ -416,14 +416,28 @@ func (h *HybridUI) AskOptions(card AskCard) (string, error) {
 	if promptTitle != "" {
 		_, _ = fmt.Fprintf(h.plain.out, "  %s %s\n", h.plain.style.BoldCyan("?"), h.plain.style.BrightWhite(promptTitle))
 	}
-	displayAns := res.answer
-	if n, err := strconv.Atoi(res.answer); err == nil && n >= 1 && n <= len(card.Options) {
-		displayAns = fmt.Sprintf("[%d] %s", n, card.Options[n-1].Label)
-	}
+	displayAns := formatAskAnswer(res.answer, card.Options)
 	_, _ = fmt.Fprintf(h.plain.out, "%s%s\n", optionPromptLine(h.plain.style, "", fmt.Sprintf("Select option (1-%d) [default: 1]", len(card.Options))), displayAns)
 	h.plain.mu.Unlock()
 	return res.answer, nil
 }
+
+// formatAskAnswer turns a card answer into the line shown in the transcript: an
+// option number becomes "[n] label" and a custom answer loses the marker the UI
+// uses to tell the tool it is free text.
+func formatAskAnswer(answer string, options []AskOption) string {
+	if custom, ok := strings.CutPrefix(answer, AskCustomAnswerPrefix); ok {
+		return custom
+	}
+	if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(options) {
+		return fmt.Sprintf("[%d] %s", n, options[n-1].Label)
+	}
+	return answer
+}
+
+// EchoesAnswer reports that the hybrid ask card already printed the chosen
+// answer through the live writer, so AskUserQuestion must not write it again.
+func (h *HybridUI) EchoesAnswer() bool { return true }
 
 // Verify HybridUI exposes os.Stdin/Stdout cleanly even when unused directly.
 var _ = os.Stdin

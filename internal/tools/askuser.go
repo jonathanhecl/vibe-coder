@@ -40,6 +40,20 @@ type Asker interface {
 	Ask(req AskRequest) (string, error)
 }
 
+// AnswerEchoer is implemented by an asker that already prints the chosen answer
+// in the transcript. The tool then skips its own confirmation line: written
+// straight to the terminal it would land under the live prompt box, leaving the
+// painted queued prompts behind as if they were chat history.
+type AnswerEchoer interface {
+	EchoesAnswer() bool
+}
+
+// echoesAnswer reports whether the wired asker already showed the answer.
+func (t *AskUserQuestionTool) echoesAnswer() bool {
+	e, ok := t.asker.(AnswerEchoer)
+	return ok && e.EchoesAnswer()
+}
+
 type AskUserQuestionTool struct {
 	in    io.Reader
 	out   io.Writer
@@ -160,11 +174,13 @@ func (t *AskUserQuestionTool) Execute(_ context.Context, params map[string]any) 
 			// is the answer, not an option to validate against the list.
 			answers[q.id] = pick.custom
 			confirmed = append(confirmed, fmt.Sprintf("- %s: (custom) %s", qLabel, pick.custom))
-			fmt.Fprintf(out, "  %s %s %s\n\n",
-				st.BoldBrightGreen("✓"),
-				st.Dim("Selected:"),
-				st.BrightWhite(pick.custom),
-			)
+			if !t.echoesAnswer() {
+				fmt.Fprintf(out, "  %s %s %s\n\n",
+					st.BoldBrightGreen("✓"),
+					st.Dim("Selected:"),
+					st.BrightWhite(pick.custom),
+				)
+			}
 			continue
 		}
 
@@ -189,13 +205,16 @@ func (t *AskUserQuestionTool) Execute(_ context.Context, params map[string]any) 
 			confirmed = append(confirmed, fmt.Sprintf("- %s: [%d] %s", qLabel, chosenIdx, sel.label))
 		}
 
-		// Immediate visual feedback of the selected option
-		fmt.Fprintf(out, "  %s %s %s %s\n\n",
-			st.BoldBrightGreen("✓"),
-			st.Dim("Selected:"),
-			st.BoldBrightGreen("["+strconv.Itoa(chosenIdx)+"]"),
-			st.BrightWhite(sel.label),
-		)
+		// Immediate visual feedback of the selected option, unless the asker
+		// already echoed it through the live writer.
+		if !t.echoesAnswer() {
+			fmt.Fprintf(out, "  %s %s %s %s\n\n",
+				st.BoldBrightGreen("✓"),
+				st.Dim("Selected:"),
+				st.BoldBrightGreen("["+strconv.Itoa(chosenIdx)+"]"),
+				st.BrightWhite(sel.label),
+			)
+		}
 	}
 
 	raw, _ := json.Marshal(answers)

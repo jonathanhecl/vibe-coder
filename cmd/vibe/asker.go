@@ -15,6 +15,14 @@ import (
 // cycle.
 type tuiAsker struct{ ui tui.OptionAsker }
 
+// EchoesAnswer forwards the UI's claim that it printed the answer itself.
+func (a tuiAsker) EchoesAnswer() bool {
+	if e, ok := a.ui.(interface{ EchoesAnswer() bool }); ok {
+		return e.EchoesAnswer()
+	}
+	return false
+}
+
 func (a tuiAsker) Ask(req tools.AskRequest) (string, error) {
 	opts := make([]tui.AskOption, len(req.Options))
 	for i, opt := range req.Options {

@@ -460,3 +460,14 @@ func TestHybridStyleDisabledFallsBackToPlain(t *testing.T) {
 		t.Fatalf("missing plain content, got:\n%s", got)
 	}
 }
+
+func TestFormatAskAnswerHidesCustomMarker(t *testing.T) {
+	t.Parallel()
+	opts := []AskOption{{Label: "Uno"}, {Label: "Dos"}}
+	if got := formatAskAnswer("2", opts); got != "[2] Dos" {
+		t.Fatalf("option answer = %q", got)
+	}
+	if got := formatAskAnswer(AskCustomAnswerPrefix+"luego te digo", opts); got != "luego te digo" {
+		t.Fatalf("custom answer leaked its marker: %q", got)
+	}
+}

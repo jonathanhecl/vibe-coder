@@ -181,3 +181,42 @@ func TestRegistrySetAskerReachesAskUserQuestion(t *testing.T) {
 		t.Fatal("nil asker must not clear an existing one")
 	}
 }
+
+// askerEcho records whether it claims to print the answer itself.
+type askerEcho struct {
+	recordingAsker
+	echo bool
+}
+
+func (a *askerEcho) EchoesAnswer() bool { return a.echo }
+
+// A UI that already echoed the answer (the hybrid card) must not receive the
+// tool's own confirmation line: written straight to the terminal it lands under
+// the live prompt box and leaves the queued prompts behind as chat history.
+func TestAskUserQuestionSkipsOwnEchoWhenAskerPrintedIt(t *testing.T) {
+	t.Parallel()
+
+	asker := &askerEcho{recordingAsker: recordingAsker{answers: []string{"1"}}, echo: true}
+	var out strings.Builder
+	tool := NewAskUserQuestionToolWithIO(strings.NewReader(""), &out)
+	tool.SetAsker(asker)
+
+	res := tool.Execute(context.Background(), askerTestParams())
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", res.Output)
+	}
+	if strings.Contains(out.String(), "Selected:") {
+		t.Fatalf("tool wrote its own confirmation under the live writer: %q", out.String())
+	}
+
+	// An asker that does not echo keeps the confirmation for the plain UI.
+	asker.echo = false
+	out.Reset()
+	res = tool.Execute(context.Background(), askerTestParams())
+	if res.IsError {
+		t.Fatalf("unexpected error: %s", res.Output)
+	}
+	if !strings.Contains(out.String(), "Selected:") {
+		t.Fatalf("plain asker lost its confirmation: %q", out.String())
+	}
+}
