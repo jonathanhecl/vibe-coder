@@ -267,9 +267,13 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 			return "", io.EOF
 		}
 		val := cleanBracketedPasteMarkers(res.value())
-		if strings.TrimSpace(val) != "" {
-			h.plain.history.add(val)
+		if strings.TrimSpace(val) == "" {
+			// A bare Enter asks to continue, and the REPL paints that card
+			// (EchoContinuation) once it knows a checkpoint can resume. Echoing
+			// here left an empty user box above the message.
+			return val, nil
 		}
+		h.plain.history.add(val)
 
 		h.plain.mu.Lock()
 		echo := h.renderUserEcho(prompt, val)

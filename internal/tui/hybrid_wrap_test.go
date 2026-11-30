@@ -417,3 +417,28 @@ func TestHybridUserEchoUsesUserLabelAndLime(t *testing.T) {
 		t.Fatalf("user label must wear the lime accent, got %v", hybridUserBuildStyle.GetForeground())
 	}
 }
+
+// A bare Enter that continues from a checkpoint is the user's own action: the
+// notice belongs inside their card, not as a loose line under an empty box.
+func TestHybridEchoContinuationInsideUserBox(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	h := newStyledHybridForTest(&out)
+	h.termColsOverride = 80
+
+	h.EchoContinuation("↩ Continuing from checkpoint...")
+	plain := strings.TrimRight(stripTestANSI(out.String()), "\n")
+	rows := strings.Split(plain, "\n")
+	if len(rows) != 3 {
+		t.Fatalf("expected a one-line user box, got %d rows:\n%s", len(rows), plain)
+	}
+	if !strings.HasPrefix(rows[0], "╭") || !strings.Contains(rows[0], "● user") {
+		t.Fatalf("expected the user title in the top border, got: %q", rows[0])
+	}
+	if !strings.Contains(rows[1], "Continuing from checkpoint") {
+		t.Fatalf("expected the notice inside the box, got: %q", rows[1])
+	}
+	if !strings.HasPrefix(rows[2], "╰") {
+		t.Fatalf("expected a closing border, got: %q", rows[2])
+	}
+}

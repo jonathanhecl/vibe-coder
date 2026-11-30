@@ -35,6 +35,13 @@ type UI interface {
 	CollapseAssistantOutput()
 }
 
+// ContinuationEchoer is implemented by a UI that paints the bare-Enter resume
+// inside the user card instead of a loose line below it. Callers fall back to a
+// plain colored line when the active UI does not implement it.
+type ContinuationEchoer interface {
+	EchoContinuation(text string)
+}
+
 // TurnUsage carries the provider-reported generation metrics for the assistant
 // turn that just ended. EvalDuration is the model's own generation time, which
 // Ollama reports in nanoseconds on the final stream chunk. A zero EvalDuration

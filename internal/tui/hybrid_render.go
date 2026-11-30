@@ -703,6 +703,22 @@ func (h *HybridUI) showTodos(items []TodoItem) {
 	_, _ = fmt.Fprintf(h.plain.out, "\n%s\n", panel)
 }
 
+// EchoContinuation paints a bare-Enter resume inside the user card: the action
+// the user just asked for (continue from the checkpoint) reads as their own
+// boxed message, with the notice in orange instead of a loose line below an
+// empty box.
+func (h *HybridUI) EchoContinuation(text string) {
+	if !h.plain.style.Enabled() {
+		return
+	}
+	body := lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Render(text)
+	title := hybridUserBuildStyle.Render("● user")
+	panel := renderTitledBox([]string{body}, lipgloss.NewStyle().Foreground(lipgloss.Color("154")), h.hybridBoxWidth(), title)
+	h.plain.mu.Lock()
+	defer h.plain.mu.Unlock()
+	_, _ = fmt.Fprintln(h.plain.out, panel)
+}
+
 func (h *HybridUI) renderUserEcho(prompt, val string) string {
 	if !h.plain.style.Enabled() {
 		return h.plain.renderPromptString(prompt) + formatScrollbackEcho(val)

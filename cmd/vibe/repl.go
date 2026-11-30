@@ -82,7 +82,12 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client olla
 			return
 		}
 		st := tui.NewStyle(os.Stdout)
-		fmt.Fprintln(os.Stdout, st.Yellow("↩ Continuing from checkpoint..."))
+		const notice = "↩ Continuing from checkpoint..."
+		if echoer, ok := ui.(tui.ContinuationEchoer); ok {
+			echoer.EchoContinuation(notice)
+		} else {
+			fmt.Fprintln(os.Stdout, st.Yellow(notice))
+		}
 		ui.SetPlanMode(ag.InPlanMode())
 		finishTurn(rootCtx, cfg, sess, ag, ui, runContinuationPrompt(rootCtx, ag, ui))
 		_ = sess.Save()
