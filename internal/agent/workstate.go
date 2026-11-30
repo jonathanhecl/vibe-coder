@@ -68,7 +68,7 @@ func (a *Agent) captureWorkState() []byte {
 }
 
 // applyWorkState restores a persisted snapshot into the live stores. All stores
-// are cleared first so switching sessions (e.g. /resume or /session <id>) to
+// are cleared first so switching sessions (e.g. /resume or /resume <id>) to
 // a session with empty, corrupt, or legacy work state never leaks stale TODOs,
 // missions, or notes from the previous session.
 func (a *Agent) applyWorkState(raw []byte) {

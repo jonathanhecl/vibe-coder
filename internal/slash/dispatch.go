@@ -132,13 +132,9 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 	case "/sessions":
 		return true, false, runSessionsCommand(c, fields[1:])
 	case "/session":
-		return true, false, runSessionAlias(c, fields[1:])
+		return true, false, runSessionAnalysisCommand(c, fields[1:])
 	case "/resume":
-		if len(fields) > 1 {
-			fmt.Fprintln(c.Out, "Usage: /resume (takes no arguments; use /session <id> or /session last for other sessions)")
-			return true, false, nil
-		}
-		return true, false, runResume(c)
+		return true, false, runResumeCommand(c, fields[1:])
 	case "/redo":
 		return true, false, runRedoCommand(c)
 	case "/new":

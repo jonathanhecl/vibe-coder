@@ -8,6 +8,25 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
+// runResumeCommand implements /resume [<id>|last]. Without arguments it
+// resumes the last session for the current project; with an id (or unique
+// prefix) it resumes that session; "last" picks the most recently modified
+// saved session.
+func runResumeCommand(c *Ctx, args []string) error {
+	if len(args) == 0 {
+		return runResume(c)
+	}
+	if len(args) > 1 {
+		fmt.Fprintln(c.Out, "Usage: /resume [<id>|last]")
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(args[0])) {
+	case "last", "latest":
+		return runResumeLast(c)
+	}
+	return loadSessionByID(c, args[0])
+}
+
 func runResume(c *Ctx) error {
 	if c.Session.MessageCount() > 0 {
 		if err := c.Session.Save(); err != nil {
@@ -19,7 +38,7 @@ func runResume(c *Ctx) error {
 		return err
 	}
 	if !ok {
-		fmt.Fprintln(c.Out, "No previous session found for the current project path. Use /sessions to list, or /session last.")
+		fmt.Fprintln(c.Out, "No previous session found for the current project path. Use /sessions to list, or /resume last.")
 		return nil
 	}
 	printResumeContext(c, true)
@@ -28,7 +47,7 @@ func runResume(c *Ctx) error {
 }
 
 // loadSessionByID resolves an id (or unique prefix, with paste-block
-// tolerance) and swaps to it. Used by /session <id>.
+// tolerance) and swaps to it. Used by /resume <id>.
 func loadSessionByID(c *Ctx, raw string) error {
 	if c.Session.MessageCount() > 0 {
 		if err := c.Session.Save(); err != nil {

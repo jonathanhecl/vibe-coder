@@ -17,6 +17,7 @@ Release archives and generated notes are available on the
 
 ### Changed
 
+- **`/session` is now a read-only session analysis.** It reports messages (working/archived and by role), context tokens and fill, prompt/completion tokens, generation speed, timings, tool usage and the activity window, and works from the live prompt box too. The quick resume moved to `/resume <id>` and `/resume last`; `/resume` still resumes the project's last session.
 - **Isolated `/save` no longer writes the shared config.** The transcript and the soul stay in the folder, and the command reports that the global settings were left untouched; `/save --global` restores the old behavior and writes the settings (and the soul default) to the shared config.
 
 ### Breaking

@@ -199,32 +199,34 @@ func TestSessionsAndResumeCommands(t *testing.T) {
 	out.Reset()
 	handled, shouldExit, err = Dispatch(ctx, "/resume "+prevID)
 	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected /resume with args result: handled=%t exit=%t err=%v", handled, shouldExit, err)
-	}
-	if !strings.Contains(out.String(), "Usage: /resume") {
-		t.Fatalf("expected /resume with args to print usage, got %q", out.String())
+		t.Fatalf("unexpected /resume <id> result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	if live.ID() != prevID {
-		t.Fatalf("/resume with args must not swap sessions, got %s", live.ID())
+		t.Fatalf("/resume <id> should load %s, got %s", prevID, live.ID())
+	}
+
+	// /session is a read-only analysis now: it never resumes or switches.
+	out.Reset()
+	handled, shouldExit, err = Dispatch(ctx, "/session")
+	if err != nil || !handled || shouldExit {
+		t.Fatalf("unexpected /session result: handled=%t exit=%t err=%v", handled, shouldExit, err)
+	}
+	for _, want := range []string{"Messages", "Tokens", "Performance", "Tools"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("expected /session output to contain %q, got %q", want, out.String())
+		}
+	}
+	if live.ID() != prevID {
+		t.Fatalf("/session must not switch sessions, got %s", live.ID())
 	}
 
 	out.Reset()
 	handled, shouldExit, err = Dispatch(ctx, "/session "+prevID)
 	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected /session <id> alias result: handled=%t exit=%t err=%v", handled, shouldExit, err)
+		t.Fatalf("unexpected /session with args result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	if live.ID() != prevID {
-		t.Fatalf("/session <id> should resume id %s, got %s", prevID, live.ID())
-	}
-
-	out.Reset()
-	shortID := prevID[:16]
-	handled, shouldExit, err = Dispatch(ctx, "/session "+shortID)
-	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected /session <prefix> result: handled=%t exit=%t err=%v", handled, shouldExit, err)
-	}
-	if live.ID() != prevID {
-		t.Fatalf("/session <prefix> should resolve to id %s, got %s", prevID, live.ID())
+		t.Fatalf("/session with args must not resume, got %s", live.ID())
 	}
 }
 
@@ -261,12 +263,12 @@ func TestResumeLastLoadsMostRecent(t *testing.T) {
 		Out:     &out,
 	}
 
-	handled, shouldExit, err := Dispatch(ctx, "/session last")
+	handled, shouldExit, err := Dispatch(ctx, "/resume last")
 	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected /session last result: handled=%t exit=%t err=%v", handled, shouldExit, err)
+		t.Fatalf("unexpected /resume last result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	if live.ID() != newerSess.ID() {
-		t.Fatalf("/session last should load most recent %s, got %s", newerSess.ID(), live.ID())
+		t.Fatalf("/resume last should load most recent %s, got %s", newerSess.ID(), live.ID())
 	}
 	if !strings.Contains(out.String(), "Resumed session") {
 		t.Fatalf("expected resume confirmation, got %q", out.String())
@@ -274,12 +276,12 @@ func TestResumeLastLoadsMostRecent(t *testing.T) {
 	// Now current == newer (just re-saved, so newest on disk); "last" must
 	// skip it and load the older one instead of reloading itself.
 	out.Reset()
-	handled, shouldExit, err = Dispatch(ctx, "/session last")
+	handled, shouldExit, err = Dispatch(ctx, "/resume last")
 	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected /session last result: handled=%t exit=%t err=%v", handled, shouldExit, err)
+		t.Fatalf("unexpected /resume last result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	if live.ID() != oldSess.ID() {
-		t.Fatalf("/session last should skip current and load %s, got %s", oldSess.ID(),
+		t.Fatalf("/resume last should skip current and load %s, got %s", oldSess.ID(),
 			live.ID())
 	}
 
@@ -298,9 +300,9 @@ func TestResumeLastLoadsMostRecent(t *testing.T) {
 		Agent:   &fakePlanAgent{},
 		Out:     &emptyOut,
 	}
-	handled, shouldExit, err = Dispatch(emptyCtx, "/session last")
+	handled, shouldExit, err = Dispatch(emptyCtx, "/resume last")
 	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected empty /session last result: handled=%t exit=%t err=%v", handled, shouldExit, err)
+		t.Fatalf("unexpected empty /resume last result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	if !strings.Contains(emptyOut.String(), "No other saved sessions") {
 		t.Fatalf("expected no-sessions message, got %q", emptyOut.String())
@@ -334,12 +336,12 @@ func TestSessionIDAcceptsPasteBlockMarkers(t *testing.T) {
 
 	// Pasting the id can arrive wrapped in the line editor's paste preview
 	// markers; the lookup must unwrap them instead of failing.
-	handled, shouldExit, err := Dispatch(ctx, "/session [block]"+seedID+"[/block]")
+	handled, shouldExit, err := Dispatch(ctx, "/resume [block]"+seedID+"[/block]")
 	if err != nil || !handled || shouldExit {
-		t.Fatalf("unexpected pasted /session result: handled=%t exit=%t err=%v", handled, shouldExit, err)
+		t.Fatalf("unexpected pasted /resume result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	if live.ID() != seedID {
-		t.Fatalf("pasted /session should load %s, got %s", seedID, live.ID())
+		t.Fatalf("pasted /resume should load %s, got %s", seedID, live.ID())
 	}
 
 	if got := unwrapPasteBlock("plain-id"); got != "plain-id" {
@@ -430,7 +432,7 @@ func TestHelpListsGroupedCommands(t *testing.T) {
 		t.Fatalf("unexpected /help result: handled=%t exit=%t err=%v", handled, shouldExit, err)
 	}
 	got := out.String()
-	for _, want := range []string{"Session", "Model", "Mode", "Git", "Misc", "/sessions", "/session <id>", "/resume", "/sessions delete --all", "/code", "/review", "ESC ESC"} {
+	for _, want := range []string{"Session", "Model", "Mode", "Git", "Misc", "/sessions", "/session", "/resume", "/resume <id>", "/sessions delete --all", "/code", "/review", "ESC ESC"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected /help output to contain %q, got %q", want, got)
 		}

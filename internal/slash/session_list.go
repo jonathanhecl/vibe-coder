@@ -26,21 +26,6 @@ func runSessionsCommand(c *Ctx, args []string) error {
 	}
 }
 
-func runSessionAlias(c *Ctx, args []string) error {
-	if len(args) == 0 {
-		return runSessionsList(c)
-	}
-	first := strings.ToLower(strings.TrimSpace(args[0]))
-	switch first {
-	case "list", "ls", "delete", "del", "rm", "remove":
-		return runSessionsCommand(c, args)
-	case "last", "latest":
-		return runResumeLast(c)
-	default:
-		return loadSessionByID(c, args[0])
-	}
-}
-
 func runSessionsList(c *Ctx) error {
 	infos, err := session.ListSessions(c.Cfg)
 	if err != nil {
@@ -88,7 +73,7 @@ func runSessionsList(c *Ctx) error {
 		)
 		fmt.Fprintln(c.Out, row)
 	}
-	fmt.Fprintln(c.Out, st.Dim("(* = current project path | use /resume, /session <id>, or /sessions delete <id>)"))
+	fmt.Fprintln(c.Out, st.Dim("(* = current project path | use /resume [<id>|last] or /sessions delete <id>)"))
 	return nil
 }
 

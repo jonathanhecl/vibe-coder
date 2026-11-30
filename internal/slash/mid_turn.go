@@ -12,6 +12,7 @@ import (
 var midTurnCommands = map[string]bool{
 	"/soul":         true,
 	"/save":         true,
+	"/session":      true,
 	"/autocontinue": true,
 	"/think":        true,
 	"/sidecar":      true,
