@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 func newTestCapture(raw *bytes.Buffer) *promptCapture {
@@ -743,5 +745,28 @@ func TestCaptureKeepsCursorAcrossTurns(t *testing.T) {
 	draft, _ := c.take()
 	if draft != "hola munXdo" {
 		t.Fatalf("inserted at the wrong place after a turn boundary: %q", draft)
+	}
+}
+
+// The queued prompt is the user's own text: it wears dark green, while the hint
+// and the index keep their own colors.
+func TestQueuedPromptTextIsDarkGreen(t *testing.T) {
+	t.Parallel()
+	if got := captureQueueTextStyle.GetForeground(); got != lipgloss.Color("28") {
+		t.Fatalf("queued prompt text must be dark green, got %v", got)
+	}
+	if got := captureQueueHintStyle.GetForeground(); got != lipgloss.Color("242") {
+		t.Fatalf("queue hint must stay dim gray, got %v", got)
+	}
+	if got := captureQueueIndexStyle.GetForeground(); got != lipgloss.Color("42") {
+		t.Fatalf("queue index must stay green, got %v", got)
+	}
+
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.handle([]byte("texto en cola"))
+	c.handle([]byte("\r"))
+	if out := stripTestANSI(raw.String()); !strings.Contains(out, "[1] texto en cola") {
+		t.Fatalf("queued prompt text missing: %q", out)
 	}
 }

@@ -815,6 +815,14 @@ const captureBoxMaxContentRows = 4
 // captureQueueShown bounds how many pending prompts are stacked above the box.
 const captureQueueShown = 3
 
+// The queued prompt's own text wears a dark green, distinct from the dim gray
+// hint and the lime index: it is the user's words waiting to run, not chrome.
+var (
+	captureQueueHintStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
+	captureQueueIndexStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	captureQueueTextStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("28"))
+)
+
 // footerLocked renders the pending queue above the input box. Queued prompts are
 // not transcript lines: they are waiting for this turn to end, so they belong
 // next to the composer that accepted them.
@@ -824,8 +832,8 @@ func (c *promptCapture) footerLocked() (string, int) {
 		return box, boxRows
 	}
 	cols := c.colsLocked()
-	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
-	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	dim := captureQueueHintStyle
+	accent := captureQueueIndexStyle
 
 	shown := c.queue
 	if len(shown) > captureQueueShown {
@@ -842,7 +850,7 @@ func (c *promptCapture) footerLocked() (string, int) {
 		if textWidth < 8 {
 			textWidth = 8
 		}
-		fmt.Fprintf(&b, " %s %s\n", accent.Render(fmt.Sprintf("[%d]", first+i+1)), dim.Render(truncateANSIWidth(line, textWidth)))
+		fmt.Fprintf(&b, " %s %s\n", accent.Render(fmt.Sprintf("[%d]", first+i+1)), captureQueueTextStyle.Render(truncateANSIWidth(line, textWidth)))
 	}
 	b.WriteString(box)
 	return b.String(), boxRows + 1 + len(shown)
