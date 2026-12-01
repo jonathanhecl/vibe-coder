@@ -89,6 +89,7 @@ func buildChatRequest(req ollama.ChatRequest) (chatCompletionRequest, error) {
 
 	// Tool call ID tracker for matching role="tool" messages to preceding assistant tool_calls.
 	callIDQueues := make(map[string][]string)
+	nextCallSeq := 0
 
 	out.Messages = make([]chatMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
@@ -97,9 +98,10 @@ func buildChatRequest(req ollama.ChatRequest) (chatCompletionRequest, error) {
 			var calls []chatToolCall
 			if len(m.ToolCalls) > 0 {
 				calls = make([]chatToolCall, 0, len(m.ToolCalls))
-				for i, tc := range m.ToolCalls {
+				for _, tc := range m.ToolCalls {
 					name := strings.TrimSpace(tc.Function.Name)
-					id := fmt.Sprintf("call_%s_%d", name, i)
+					id := fmt.Sprintf("call_%s_%d", name, nextCallSeq)
+					nextCallSeq++
 					nameLower := strings.ToLower(name)
 					callIDQueues[nameLower] = append(callIDQueues[nameLower], id)
 

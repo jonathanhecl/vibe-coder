@@ -122,11 +122,36 @@ func TestGoalAnchoredInRuntimeStateNoteOnMultiStepTurn(t *testing.T) {
 		t.Fatalf("expected goal anchor on continuation prompt, got %q", note)
 	}
 	ag.sess.Clear()
-	// Multi-step turn (after a tool call executes): goal is anchored at the tail.
-	ag.noteToolExecuted()
+	// Short tool turn below threshold: no trailing user goal reminder yet so the
+	// model does not re-open the turn with a repeated preamble.
+	for i := 0; i < 3; i++ {
+		ag.noteToolExecuted()
+	}
+	if note := ag.runtimeStateNote(); note != "" {
+		t.Fatalf("expected empty runtimeStateNote on short tool turn, got %q", note)
+	}
+	// Long tool turn reaching threshold: goal is anchored at the tail.
+	for i := 3; i < goalAnchorToolCallThreshold; i++ {
+		ag.noteToolExecuted()
+	}
 	note := ag.runtimeStateNote()
 	if !strings.Contains(note, "<<<USER_GOAL>>>") || !strings.Contains(note, "fix the failing test") {
-		t.Fatalf("expected goal anchor in runtimeStateNote after tool execution, got %q", note)
+		t.Fatalf("expected goal anchor in runtimeStateNote after reaching threshold, got %q", note)
+	}
+	// Compressed wire (masked or trimmed): goal is anchored even on a fresh turn.
+	ag.resetTurnToolCalls()
+	gen := ag.sess.Generation()
+	ag.wireMu.Lock()
+	ag.wire = wireState{set: true, gen: gen, maskBefore: 2}
+	ag.wireMu.Unlock()
+	if note := ag.runtimeStateNote(); !strings.Contains(note, "<<<USER_GOAL>>>") {
+		t.Fatalf("expected goal anchor when wire masking is active, got %q", note)
+	}
+	ag.wireMu.Lock()
+	ag.wire = wireState{set: true, gen: gen, start: 1}
+	ag.wireMu.Unlock()
+	if note := ag.runtimeStateNote(); !strings.Contains(note, "<<<USER_GOAL>>>") {
+		t.Fatalf("expected goal anchor when wire window start > 0, got %q", note)
 	}
 }
 

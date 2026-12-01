@@ -154,6 +154,61 @@ func TestBuildChatRequestToolCallMatching(t *testing.T) {
 	}
 }
 
+func TestBuildChatRequestToolCallIDsUniqueAcrossTurns(t *testing.T) {
+	req := ollama.ChatRequest{
+		Model: "test-model",
+		Messages: []ollama.Message{
+			{
+				Role: "assistant",
+				ToolCalls: []ollama.MessageToolCall{
+					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}},
+					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.go"}}},
+				},
+			},
+			{Role: "tool", ToolName: "Read", Content: "contents of a.go"},
+			{Role: "tool", ToolName: "Read", Content: "contents of b.go"},
+			{
+				Role: "assistant",
+				ToolCalls: []ollama.MessageToolCall{
+					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "c.go"}}},
+					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "d.go"}}},
+				},
+			},
+			{Role: "tool", ToolName: "Read", Content: "contents of c.go"},
+			{Role: "tool", ToolName: "Read", Content: "contents of d.go"},
+		},
+	}
+
+	converted, err := buildChatRequest(req)
+	if err != nil {
+		t.Fatalf("buildChatRequest failed: %v", err)
+	}
+	if len(converted.Messages) != 6 {
+		t.Fatalf("expected 6 messages, got %d", len(converted.Messages))
+	}
+
+	asst1 := converted.Messages[0]
+	asst2 := converted.Messages[3]
+	if asst1.ToolCalls[0].ID != "call_Read_0" || asst1.ToolCalls[1].ID != "call_Read_1" {
+		t.Fatalf("unexpected turn 1 IDs: %s, %s", asst1.ToolCalls[0].ID, asst1.ToolCalls[1].ID)
+	}
+	if asst2.ToolCalls[0].ID != "call_Read_2" || asst2.ToolCalls[1].ID != "call_Read_3" {
+		t.Fatalf("unexpected turn 2 IDs: %s, %s", asst2.ToolCalls[0].ID, asst2.ToolCalls[1].ID)
+	}
+
+	wantToolIDs := map[int]string{
+		1: "call_Read_0",
+		2: "call_Read_1",
+		4: "call_Read_2",
+		5: "call_Read_3",
+	}
+	for idx, wantID := range wantToolIDs {
+		if converted.Messages[idx].Role != "tool" || converted.Messages[idx].ToolCallID != wantID {
+			t.Fatalf("message[%d] = %+v, want role=tool ToolCallID=%q", idx, converted.Messages[idx], wantID)
+		}
+	}
+}
+
 func TestBuildChatRequestResponseFormat(t *testing.T) {
 	messages := []ollama.Message{{Role: "user", Content: "hi"}}
 

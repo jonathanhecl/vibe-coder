@@ -13,11 +13,11 @@ func TestRenderAllTemplates(t *testing.T) {
 		data any
 		want []string
 	}{
-		{"base", nil, []string{"autonomous local-first coding agent"}},
+		{"base", nil, []string{"autonomous local-first coding agent", "without preamble or repeated announcements"}},
 		{"tool_guidelines", struct{ Offline bool }{Offline: false}, []string{"# Tool use"}},
 		{"tool_guidelines", struct{ Offline bool }{Offline: true}, []string{"# Tool use"}},
 		{"tool_protocol_xml", struct{ Tools []string }{Tools: []string{"Read(file_path): read a file"}}, []string{`<invoke name="ToolName">`, "Read(file_path): read a file"}},
-		{"goal", struct{ Goal string }{Goal: "fix it"}, []string{"<<<USER_GOAL>>>", "fix it", "<<<END_USER_GOAL>>>"}},
+		{"goal", struct{ Goal string }{Goal: "fix it"}, []string{"<<<USER_GOAL>>>", "fix it", "<<<END_USER_GOAL>>>", "do not restart or repeat announcements"}},
 		{"plan_mode", nil, []string{"# Plan Mode"}},
 		{"review_mode", nil, []string{"# Review Mode"}},
 		{"offline_mode", nil, []string{"# Offline Mode"}},

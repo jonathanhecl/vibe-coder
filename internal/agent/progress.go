@@ -61,16 +61,35 @@ func (a *Agent) progressPromptBlock() string {
 	return strings.TrimSpace(b.String())
 }
 
+// goalAnchorToolCallThreshold delays repeating the user's goal as a trailing
+// user-role reminder until enough tool calls have accumulated that the original
+// prompt sits far back in the transcript. Short multi-batch read turns keep the
+// prompt close on the wire, and injecting a trailing user reminder right after
+// the first tool call triggers repeated turn-opening preambles.
+const goalAnchorToolCallThreshold = 15
+
+func (a *Agent) wireContextCompressed() bool {
+	if a == nil || a.sess == nil {
+		return false
+	}
+	gen := a.sess.Generation()
+	a.wireMu.Lock()
+	defer a.wireMu.Unlock()
+	return a.wire.set && a.wire.gen == gen && (a.wire.start > 0 || a.wire.maskBefore > 0)
+}
+
 // shouldAnchorGoal reports whether the current request should carry the active
-// goal reminder at the tail of the wire window: once tools have executed this
-// turn, while TODOs or a mission are active, or after compaction summarized the
-// earlier transcript. Single-shot user turns omit it because the user's own
-// message is already at the end of the wire window.
+// goal reminder at the tail of the wire window: once enough tool calls have
+// executed this turn, when the wire window trimmed or masked earlier history,
+// while TODOs or a mission are active, when ephemeral/notes context is present,
+// after compaction summarized the earlier transcript, or on a continuation
+// shorthand. Short uncompacted turns omit it so the model continues cleanly
+// without re-opening the turn.
 func (a *Agent) shouldAnchorGoal() bool {
 	if a == nil {
 		return false
 	}
-	if a.ToolCallsThisTurn() > 0 || a.hasActivePendingTodos() || a.MissionActive() {
+	if a.ToolCallsThisTurn() >= goalAnchorToolCallThreshold || a.wireContextCompressed() || a.hasActivePendingTodos() || a.MissionActive() {
 		return true
 	}
 	if a.runContextNote() != "" || a.sessionNotesPromptBlock() != "" {
