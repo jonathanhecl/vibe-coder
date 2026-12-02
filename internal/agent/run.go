@@ -99,6 +99,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 
 	a.resetTurnToolCalls()
 	a.turnStartMessage = a.sess.MessageCount()
+	a.turnStarted = time.Now()
 	// The repeated-call budget is per turn: a streak left by an earlier request
 	// must not abort this one on its first identical call.
 	a.noProgress.reset()

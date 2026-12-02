@@ -305,29 +305,17 @@ func TestLocalInspectionClassification(t *testing.T) {
 
 // A read of something not inspected yet in this turn is evidence: a scan of a
 // large file must not be nudged at read 8 (the report showed exactly that false
-// positive). Re-reading the same fingerprint still counts.
+// positive), and volume alone is never a nudge either (the second report showed
+// 37 distinct inspections with no loop). Re-reading the same fingerprint still
+// counts.
 func TestInspectionGuardTreatsNewEvidenceAsProgress(t *testing.T) {
 	t.Parallel()
 	g := new(inspectionGuard)
 
-	nudged := false
-	for i := 0; i < inspectionLimit*3; i++ {
-		step := g.observe(true, false, true, true)
-		if step.Stop {
-			t.Fatalf("new evidence tripped the guard at call %d", i)
+	for i := 0; i < 60; i++ {
+		if step := g.observe(true, false, true, true); step.Stop || step.Nudge != inspectionNoNudge {
+			t.Fatalf("novel evidence tripped the guard at call %d: %+v", i, step)
 		}
-		switch step.Nudge {
-		case inspectionDistinctNudge:
-			if step.Distinct != inspectionNovelNudgeAt {
-				t.Fatalf("distinct nudge fired at %d, want %d", step.Distinct, inspectionNovelNudgeAt)
-			}
-			nudged = true
-		case inspectionRepeatNudge:
-			t.Fatalf("novel evidence produced a repeat nudge at call %d", i)
-		}
-	}
-	if !nudged {
-		t.Fatal("a long inspection-only run still deserves the distinct nudge")
 	}
 	// The same evidence, repeated, is churn and must still stop.
 	var stop bool
@@ -534,6 +522,36 @@ func TestReadCoverageEndsAtTheTruncationPoint(t *testing.T) {
 		if ok != tc.ok || got != tc.want {
 			t.Fatalf("truncatedAtLine(%q) = (%d,%t), want (%d,%t)", tc.output, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+// Totals must come from turn-wide counters, not from the 32-entry trail: the
+// report that exposed the cap said "32 inspections" for a 37-inspection turn.
+func TestInspectionTotalsOutliveTheTrailWindow(t *testing.T) {
+	t.Parallel()
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, true)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.js"), []byte("alpha beta gamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	grepTool := tools.NewGrepTool()
+	for i := 0; i < 40; i++ {
+		if _, _, err := ag.executeTool(context.Background(), grepTool, "Grep", map[string]any{
+			"pattern": "symbol-" + strconv.Itoa(i),
+			"path":    dir,
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("grep %d: %v", i, err)
+		}
+	}
+	if got := len(ag.inspectionRecords); got != inspectionTrailMax {
+		t.Fatalf("trail window = %d, want %d", got, inspectionTrailMax)
+	}
+	sum := ag.inspectionSummarySnapshot()
+	if sum.Inspections != 40 || sum.Novel != 40 {
+		t.Fatalf("totals = %+v, want 40 inspections / 40 novel", sum)
+	}
+	if ag.inspection.nudged {
+		t.Fatal("volume alone must never nudge")
 	}
 }
 

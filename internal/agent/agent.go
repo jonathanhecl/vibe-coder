@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/contextfiles"
@@ -140,9 +141,13 @@ type Agent struct {
 	// inspectionRecords is the per-turn trail the anomaly report prints, so a
 	// nudge can be audited call by call.
 	inspectionRecords []inspectionRecord
+	// inspectionTotals counts every scored inspection of the turn; the trail is
+	// a window and must not be used for totals.
+	inspectionTotals inspectionTotals
 	// turnStartMessage is the transcript index where the current turn began,
-	// used to count the narration it produced.
+	// used to count the narration it produced; turnStarted is when it began.
 	turnStartMessage int
+	turnStarted      time.Time
 	// turnConcreteCalls counts successful state-changing calls this turn, and
 	// lastConcreteCall is the call number of the most recent one.
 	turnConcreteCalls atomic.Int32

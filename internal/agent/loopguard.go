@@ -115,15 +115,13 @@ const inspectionNudgeAt = 8
 // large file in chunks and grepping several patterns in one directory are work,
 // not a loop. Counting chunks per target is what nudged a productive turn at
 // read 8, so redundancy is now measured by coverage, not by volume.
+//
+// Volume alone is never a loop signal: the turn that produced this rule ran 45
+// tool calls, 37 of them distinct inspections with no repeated narration and no
+// re-reads, and still had not acted. That is a large investigation, not a
+// stall, so the report shows it and MaxIterations bounds it; only repeated
+// evidence nudges or stops.
 const inspectionLimit = 14
-
-// inspectionNovelNudgeAt is how many distinct inspections one turn may gather
-// without acting before the guard warns that the evidence is piling up unused.
-// It never stops the turn: a long exploration is slow, not a loop, and the
-// iteration cap already bounds it. The threshold sits above a broad one-turn
-// exploration (the report that exposed the old false positive ran 31 distinct
-// inspections) and below MaxIterations.
-const inspectionNovelNudgeAt = 32
 
 // inspectionTrailMax bounds the per-turn inspection trail kept for the anomaly
 // report.
@@ -169,8 +167,6 @@ const (
 	inspectionNoNudge inspectionNudge = iota
 	// inspectionRepeatNudge: the same evidence is being inspected again.
 	inspectionRepeatNudge
-	// inspectionDistinctNudge: many distinct inspections, still no action.
-	inspectionDistinctNudge
 )
 
 // inspectionStep is the guard's verdict for one completed call.
@@ -439,6 +435,7 @@ func (a *Agent) resetInspectionEvidence() {
 	}
 	a.clearInspectionEvidence()
 	a.inspectionRecords = nil
+	a.inspectionTotals = inspectionTotals{}
 }
 
 // markInspectionEvidence records one read-only fingerprint and reports whether it
@@ -458,17 +455,16 @@ func (a *Agent) markInspectionEvidence(sig string) bool {
 }
 
 type inspectionGuard struct {
-	mu             sync.Mutex
-	streak         int
-	nudged         bool
-	distinct       int
-	distinctNudged bool
+	mu       sync.Mutex
+	streak   int
+	nudged   bool
+	distinct int
 }
 
 // observe records one completed tool call. A successful concrete action resets
 // everything. A distinct inspection is evidence: it resets the redundancy
-// streak and only feeds the non-fatal distinct counter. A redundant inspection
-// feeds the streak, which is the only thing that nudges and stops.
+// streak and only feeds the distinct counter the report shows. A redundant
+// inspection feeds the streak, which is the only thing that nudges and stops.
 func (g *inspectionGuard) observe(inspection, concrete, success, novel bool) inspectionStep {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -478,7 +474,7 @@ func (g *inspectionGuard) observe(inspection, concrete, success, novel bool) ins
 	}
 	if concrete {
 		g.streak, g.nudged = 0, false
-		g.distinct, g.distinctNudged = 0, false
+		g.distinct = 0
 		step.Streak, step.Distinct = 0, 0
 		return step
 	}
@@ -489,10 +485,6 @@ func (g *inspectionGuard) observe(inspection, concrete, success, novel bool) ins
 		g.streak, g.nudged = 0, false
 		g.distinct++
 		step.Streak, step.Distinct = 0, g.distinct
-		if g.distinct >= inspectionNovelNudgeAt && !g.distinctNudged {
-			g.distinctNudged = true
-			step.Nudge = inspectionDistinctNudge
-		}
 		return step
 	}
 	g.streak++
@@ -512,7 +504,7 @@ func (g *inspectionGuard) reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.streak, g.nudged = 0, false
-	g.distinct, g.distinctNudged = 0, false
+	g.distinct = 0
 }
 
 func (g *inspectionGuard) snapshot() (streak, distinct int) {
@@ -564,24 +556,39 @@ type inspectionSummary struct {
 	Distinct    int
 }
 
+// inspectionTotals counts the whole turn. It is deliberately separate from the
+// trail window: the report used to derive the totals from the last 32 records,
+// so a 37-inspection turn was reported as 32.
+type inspectionTotals struct {
+	Novel    int
+	Repeat   int
+	Refetch  int
+	Commands int
+}
+
+func (a *Agent) countInspection(verdict string) {
+	switch verdict {
+	case inspectionVerdictNovel:
+		a.inspectionTotals.Novel++
+	case inspectionVerdictRefetch:
+		a.inspectionTotals.Refetch++
+	case inspectionVerdictCommand:
+		a.inspectionTotals.Commands++
+	default:
+		a.inspectionTotals.Repeat++
+	}
+}
+
 func (a *Agent) inspectionSummarySnapshot() inspectionSummary {
-	var s inspectionSummary
+	s := inspectionSummary{}
 	if a == nil {
 		return s
 	}
-	for _, rec := range a.inspectionRecords {
-		s.Inspections++
-		switch rec.Verdict {
-		case inspectionVerdictNovel:
-			s.Novel++
-		case inspectionVerdictRefetch:
-			s.Refetch++
-		case inspectionVerdictCommand:
-			s.Commands++
-		default:
-			s.Repeat++
-		}
-	}
+	s.Novel = a.inspectionTotals.Novel
+	s.Repeat = a.inspectionTotals.Repeat
+	s.Refetch = a.inspectionTotals.Refetch
+	s.Commands = a.inspectionTotals.Commands
+	s.Inspections = s.Novel + s.Repeat + s.Refetch + s.Commands
 	s.Streak, s.Distinct = a.inspection.snapshot()
 	return s
 }
@@ -591,13 +598,6 @@ func (a *Agent) inspectionSummarySnapshot() inspectionSummary {
 const inspectionNudgeMessage = "Stop inspecting: you are asking again for evidence you already have. " +
 	"Use it and take the next concrete action now: change the artifact, produce the requested deliverable, or ask one focused question if the goal is genuinely ambiguous. " +
 	"Do not read the same range or run the same search again unless a specific fact is genuinely missing; if it is, name that fact first. Verify changes after making them, not by re-confirming pre-change state."
-
-// inspectionNovelNudgeMessage is the reminder sent when a turn keeps gathering
-// distinct evidence without acting. It is deliberately not a stop: exploring is
-// work, but at some point the model must spend what it learned.
-const inspectionNovelNudgeMessage = "You have inspected many distinct things in this turn without taking a single concrete action. " +
-	"That is not a loop yet, but it is time to act on what you have: make the change, produce the deliverable, or answer with what the evidence already supports. " +
-	"If a specific fact is still missing, name it, fetch exactly that, and then act. Do not keep broadening the search."
 
 // recoverNoProgress turns a repeated-call stop into one more attempt inside the
 // same turn. An inspection-only stop is never retried here because the model

@@ -255,14 +255,21 @@ func (a *Agent) writeInspectionAccounting(b *strings.Builder) {
 		return
 	}
 	b.WriteString("\n## inspection accounting\n")
-	fmt.Fprintf(b, "- guard: repeat nudge at %d, stop at %d, distinct nudge at %d\n", inspectionNudgeAt, inspectionLimit, inspectionNovelNudgeAt)
-	fmt.Fprintf(b, "- this turn: %d inspections (%d novel, %d repeat, %d refetch, %d read-only commands), %d concrete actions\n",
-		sum.Inspections, sum.Novel, sum.Repeat, sum.Refetch, sum.Commands, int(a.turnConcreteCalls.Load()))
+	fmt.Fprintf(b, "- guard: repeat nudge at %d, stop at %d; volume alone never nudges\n", inspectionNudgeAt, inspectionLimit)
+	other := a.ToolCallsThisTurn() - sum.Inspections
+	if other < 0 {
+		other = 0
+	}
+	fmt.Fprintf(b, "- this turn: %d inspections (%d novel, %d repeat, %d refetch, %d read-only commands), %d concrete actions, %d other tool calls\n",
+		sum.Inspections, sum.Novel, sum.Repeat, sum.Refetch, sum.Commands, int(a.turnConcreteCalls.Load()), other)
 	last := "none this turn"
 	if a.lastConcreteCall > 0 {
 		last = fmt.Sprintf("call #%d", a.lastConcreteCall)
 	}
 	fmt.Fprintf(b, "- streak %d, distinct %d, last concrete action: %s\n", sum.Streak, sum.Distinct, last)
+	if !a.turnStarted.IsZero() {
+		fmt.Fprintf(b, "- turn elapsed: %s\n", time.Since(a.turnStarted).Round(time.Second))
+	}
 }
 
 // writeInspectionTrail prints the guard's per-call verdict, which is the data a

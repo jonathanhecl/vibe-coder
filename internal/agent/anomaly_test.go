@@ -135,6 +135,7 @@ func TestAnomalyReportShowsInspectionTrailAndAccounting(t *testing.T) {
 		"## inspection accounting",
 		"this turn: 4 inspections",
 		"0 concrete actions",
+		"0 other tool calls",
 		"## inspection trail",
 		"#4 Grep",
 		"(range already covered)",

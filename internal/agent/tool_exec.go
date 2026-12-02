@@ -312,6 +312,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	}
 	step := a.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
 	if inspection && !result.IsError && !mode.skipSessionRecord {
+		a.countInspection(verdict)
 		a.recordInspection(toolName, toolParams, verdict, note, step)
 	}
 	if step.Stop {
@@ -326,27 +327,14 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 		}
 		return result, toolRan, fmt.Errorf("%w: %d repetitive read-only inspections completed without a state-changing action", ErrInspectionLoop, step.Streak)
 	}
-	switch step.Nudge {
-	case inspectionRepeatNudge:
-		if !mode.skipSessionRecord {
-			queueOrRun(func() {
-				reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
-					fmt.Sprintf("%d repetitive read-only calls in a row (%d distinct inspections this turn; nudge at %d, stop at %d)", step.Streak, step.Distinct, inspectionNudgeAt, inspectionLimit))
-				a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
-					"inspection streak reached; asking the model to act on the evidence", reportPath, reportBody), false, nil)
-				a.sess.AddRuntimeReminder(inspectionNudgeMessage)
-			})
-		}
-	case inspectionDistinctNudge:
-		if !mode.skipSessionRecord {
-			queueOrRun(func() {
-				reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
-					fmt.Sprintf("%d distinct read-only calls without a state-changing action (nudge at %d)", step.Distinct, inspectionNovelNudgeAt))
-				a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
-					"long inspection run without an action; asking the model to use the evidence", reportPath, reportBody), false, nil)
-				a.sess.AddRuntimeReminder(inspectionNovelNudgeMessage)
-			})
-		}
+	if step.Nudge == inspectionRepeatNudge && !mode.skipSessionRecord {
+		queueOrRun(func() {
+			reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
+				fmt.Sprintf("%d repetitive read-only calls in a row (%d distinct inspections this turn; nudge at %d, stop at %d)", step.Streak, step.Distinct, inspectionNudgeAt, inspectionLimit))
+			a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
+				"inspection streak reached; asking the model to act on the evidence", reportPath, reportBody), false, nil)
+			a.sess.AddRuntimeReminder(inspectionNudgeMessage)
+		})
 	}
 	return result, toolRan, nil
 }
