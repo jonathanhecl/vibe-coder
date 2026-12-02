@@ -1,22 +1,22 @@
 package agent
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
-// resolveImageAttachments converts [image path=...] markers in outgoing user
-// messages into real Ollama image payloads. Markers are produced by Read on
-// image files. They stay as plain text in the session transcript (cheap to
-// persist, summarize and resume) and become bytes only here, at send time.
+// resolveImageAttachments converts image markers in outgoing user messages
+// into real Ollama image payloads. Markers are produced by Read on image files
+// and by an image pasted into the prompt. They stay as plain text in the
+// session transcript (cheap to persist, summarize and resume) and become bytes
+// only here, at send time.
 func (a *Agent) resolveImageAttachments(msgs []ollama.Message) []ollama.Message {
 	out := make([]ollama.Message, len(msgs))
 	latest := -1
 	for i, m := range msgs {
-		if m.Role == "user" && len(vision.ParseMarkers(m.Content)) > 0 {
+		if m.Role == "user" && len(vision.ParseRefs(m.Content)) > 0 {
 			latest = i
 		}
 	}
@@ -25,8 +25,8 @@ func (a *Agent) resolveImageAttachments(msgs []ollama.Message) []ollama.Message 
 		if m.Role != "user" {
 			continue
 		}
-		paths := vision.ParseMarkers(m.Content)
-		if len(paths) == 0 {
+		refs := vision.ParseRefs(m.Content)
+		if len(refs) == 0 {
 			continue
 		}
 		content := m.Content
@@ -34,24 +34,25 @@ func (a *Agent) resolveImageAttachments(msgs []ollama.Message) []ollama.Message 
 			// Only the newest image travels as pixels. Re-sending every past
 			// image made the model answer about an older screenshot instead
 			// of the one the user just sent.
-			out[i].Content = replaceAllMarkers(content, "(earlier image, no longer attached)")
+			out[i].Content = replaceAllRefs(content, "(earlier image, no longer attached)")
 			continue
 		}
 		var images []string
-		for idx, p := range paths {
-			marker := vision.MarkerFor(p)
+		for idx, ref := range refs {
+			marker := ref.Marker()
 			if idx >= vision.MaxImagesPerMessage {
-				content = strings.Replace(content, marker,
-					"(image omitted: at most "+strconv.Itoa(vision.MaxImagesPerMessage)+" images per message)", 1)
+				content = strings.Replace(content, marker, refOmittedNote(), 1)
 				continue
 			}
-			payload, note := a.encodeAttachedImage(p)
+			payload, note := a.encodeImageRef(ref)
 			if note != "" {
 				content = strings.Replace(content, marker, note, 1)
 				continue
 			}
 			images = append(images, payload)
-			a.paths.add(p)
+			if ref.Path != "" {
+				a.paths.add(ref.Path)
+			}
 			// Replace the marker with a pathless note. The image bytes are
 			// already in the message; naming a file only invites the model to
 			// go Read/DescribeImage a path it does not need, which is how a

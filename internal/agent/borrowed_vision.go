@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
@@ -33,21 +32,13 @@ func (a *Agent) resolveOutgoingImages(ctx context.Context, msgs []ollama.Message
 	out := make([]ollama.Message, len(msgs))
 	for i, m := range msgs {
 		out[i] = m
-		if m.Role != "user" || len(vision.ParseMarkers(m.Content)) == 0 {
+		if m.Role != "user" || len(vision.ParseRefs(m.Content)) == 0 {
 			continue
 		}
-		out[i].Content = replaceAllMarkers(m.Content,
+		out[i].Content = replaceAllRefs(m.Content,
 			"(image unavailable: neither "+a.cfg.Model+" nor the sidecar can see images; switch to a vision-capable model with /setmodel)")
 	}
 	return out
-}
-
-func replaceAllMarkers(content, replacement string) string {
-	paths := vision.ParseMarkers(content)
-	for _, p := range paths {
-		content = strings.Replace(content, vision.MarkerFor(p), replacement, 1)
-	}
-	return content
 }
 
 func (a *Agent) mainMaySee() bool {
@@ -70,7 +61,7 @@ func (a *Agent) resolveViaVisionRole(ctx context.Context, msgs []ollama.Message)
 	out := make([]ollama.Message, len(msgs))
 	needed := false
 	for _, m := range msgs {
-		if m.Role == "user" && len(vision.ParseMarkers(m.Content)) > 0 {
+		if m.Role == "user" && len(vision.ParseRefs(m.Content)) > 0 {
 			needed = true
 			break
 		}
@@ -84,19 +75,18 @@ func (a *Agent) resolveViaVisionRole(ctx context.Context, msgs []ollama.Message)
 		if m.Role != "user" {
 			continue
 		}
-		paths := vision.ParseMarkers(m.Content)
-		if len(paths) == 0 {
+		refs := vision.ParseRefs(m.Content)
+		if len(refs) == 0 {
 			continue
 		}
 		content := m.Content
-		for idx, p := range paths {
-			marker := vision.MarkerFor(p)
+		for idx, ref := range refs {
+			marker := ref.Marker()
 			if idx >= vision.MaxImagesPerMessage {
-				content = strings.Replace(content, marker,
-					"(image omitted: at most "+strconv.Itoa(vision.MaxImagesPerMessage)+" images per message)", 1)
+				content = strings.Replace(content, marker, refOmittedNote(), 1)
 				continue
 			}
-			desc, note := a.describeViaVisionRole(ctx, p)
+			desc, note := a.describeImageRef(ctx, ref, true)
 			if note != "" {
 				content = strings.Replace(content, marker, note, 1)
 				continue
@@ -160,7 +150,7 @@ func (a *Agent) resolveViaSidecar(ctx context.Context, msgs []ollama.Message) []
 	out := make([]ollama.Message, len(msgs))
 	needed := false
 	for _, m := range msgs {
-		if m.Role == "user" && len(vision.ParseMarkers(m.Content)) > 0 {
+		if m.Role == "user" && len(vision.ParseRefs(m.Content)) > 0 {
 			needed = true
 			break
 		}
@@ -174,19 +164,18 @@ func (a *Agent) resolveViaSidecar(ctx context.Context, msgs []ollama.Message) []
 		if m.Role != "user" {
 			continue
 		}
-		paths := vision.ParseMarkers(m.Content)
-		if len(paths) == 0 {
+		refs := vision.ParseRefs(m.Content)
+		if len(refs) == 0 {
 			continue
 		}
 		content := m.Content
-		for idx, p := range paths {
-			marker := vision.MarkerFor(p)
+		for idx, ref := range refs {
+			marker := ref.Marker()
 			if idx >= vision.MaxImagesPerMessage {
-				content = strings.Replace(content, marker,
-					"(image omitted: at most "+strconv.Itoa(vision.MaxImagesPerMessage)+" images per message)", 1)
+				content = strings.Replace(content, marker, refOmittedNote(), 1)
 				continue
 			}
-			desc, note := a.describeViaSidecar(ctx, p)
+			desc, note := a.describeImageRef(ctx, ref, false)
 			if note != "" {
 				content = strings.Replace(content, marker, note, 1)
 				continue
