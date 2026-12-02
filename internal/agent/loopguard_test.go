@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -181,13 +182,13 @@ func TestInspectionGuardResetsOnlyOnSuccessfulConcreteAction(t *testing.T) {
 	g := new(inspectionGuard)
 	nudged := false
 	for i := 0; i < inspectionLimit-1; i++ {
-		streak, nudge, stop := g.observe(true, false, true, false)
-		if stop {
-			t.Fatalf("inspection guard stopped early at %d", streak)
+		step := g.observe(true, false, true, false)
+		if step.Stop {
+			t.Fatalf("inspection guard stopped early at %d", step.Streak)
 		}
-		if nudge {
-			if streak != inspectionNudgeAt {
-				t.Fatalf("nudge fired at %d, want %d", streak, inspectionNudgeAt)
+		if step.Nudge == inspectionRepeatNudge {
+			if step.Streak != inspectionNudgeAt {
+				t.Fatalf("nudge fired at %d, want %d", step.Streak, inspectionNudgeAt)
 			}
 			nudged = true
 		}
@@ -195,17 +196,17 @@ func TestInspectionGuardResetsOnlyOnSuccessfulConcreteAction(t *testing.T) {
 	if !nudged {
 		t.Fatal("expected inspection nudge before hitting hard limit")
 	}
-	if streak, _, stop := g.observe(false, true, false, false); stop || streak != inspectionLimit-1 {
-		t.Fatalf("a failed action changed the streak to %d (stop=%t)", streak, stop)
+	if step := g.observe(false, true, false, false); step.Stop || step.Streak != inspectionLimit-1 {
+		t.Fatalf("a failed action changed the streak to %d (stop=%t)", step.Streak, step.Stop)
 	}
 	// Bookkeeping (TodoWrite, SessionNotes) must be neutral: it neither
 	// advances the streak nor resets it, otherwise a read-note-read loop never
 	// reaches the limit.
-	if streak, _, stop := g.observe(false, false, true, false); stop || streak != inspectionLimit-1 {
-		t.Fatalf("a bookkeeping call changed the streak to %d (stop=%t)", streak, stop)
+	if step := g.observe(false, false, true, false); step.Stop || step.Streak != inspectionLimit-1 {
+		t.Fatalf("a bookkeeping call changed the streak to %d (stop=%t)", step.Streak, step.Stop)
 	}
-	if streak, _, stop := g.observe(false, true, true, false); stop || streak != 0 {
-		t.Fatalf("a successful concrete action left streak %d (stop=%t)", streak, stop)
+	if step := g.observe(false, true, true, false); step.Stop || step.Streak != 0 {
+		t.Fatalf("a successful concrete action left streak %d (stop=%t)", step.Streak, step.Stop)
 	}
 }
 
@@ -218,17 +219,17 @@ func TestInspectionGuardIgnoresInterleavedBookkeeping(t *testing.T) {
 		switch i % 4 {
 		case 2:
 			// SessionNotes upsert: neutral.
-			if _, _, stop := g.observe(false, false, true, false); stop {
+			if step := g.observe(false, false, true, false); step.Stop {
 				t.Fatal("neutral bookkeeping must never stop the guard")
 			}
 		case 3:
 			// TodoWrite: neutral.
-			if _, _, stop := g.observe(false, false, true, false); stop {
+			if step := g.observe(false, false, true, false); step.Stop {
 				t.Fatal("neutral bookkeeping must never stop the guard")
 			}
 		default:
 			reads++
-			if _, _, stop := g.observe(true, false, true, false); stop {
+			if step := g.observe(true, false, true, false); step.Stop {
 				if reads != inspectionLimit {
 					t.Fatalf("stopped at %d reads, want %d", reads, inspectionLimit)
 				}
@@ -309,15 +310,29 @@ func TestInspectionGuardTreatsNewEvidenceAsProgress(t *testing.T) {
 	t.Parallel()
 	g := new(inspectionGuard)
 
-	for i := 0; i < inspectionLimit*2; i++ {
-		if _, nudge, stop := g.observe(true, false, true, true); nudge || stop {
+	nudged := false
+	for i := 0; i < inspectionLimit*3; i++ {
+		step := g.observe(true, false, true, true)
+		if step.Stop {
 			t.Fatalf("new evidence tripped the guard at call %d", i)
 		}
+		switch step.Nudge {
+		case inspectionDistinctNudge:
+			if step.Distinct != inspectionNovelNudgeAt {
+				t.Fatalf("distinct nudge fired at %d, want %d", step.Distinct, inspectionNovelNudgeAt)
+			}
+			nudged = true
+		case inspectionRepeatNudge:
+			t.Fatalf("novel evidence produced a repeat nudge at call %d", i)
+		}
+	}
+	if !nudged {
+		t.Fatal("a long inspection-only run still deserves the distinct nudge")
 	}
 	// The same evidence, repeated, is churn and must still stop.
 	var stop bool
 	for i := 0; i < inspectionLimit && !stop; i++ {
-		_, _, stop = g.observe(true, false, true, false)
+		stop = g.observe(true, false, true, false).Stop
 	}
 	if !stop {
 		t.Fatalf("repeated inspections must still stop at %d", inspectionLimit)
@@ -337,11 +352,10 @@ func TestInspectionEvidenceSkipsBash(t *testing.T) {
 	}
 }
 
-// Reading the same large file in chunks is work, but not forever: past
-// inspectionTargetReads, further ranges of one target stop counting as fresh
-// evidence. Without this, every chunk reset the streak and a model that only
-// scanned one file never got nudged or stopped (the reported loop).
-func TestInspectionTargetStopsFundingEndlessChunks(t *testing.T) {
+// Distinct chunks of one large file are work, however many there are; covering
+// the same lines again is churn. This is the distinction the old per-target
+// cap could not make.
+func TestInspectionCoverageTellsChunksFromRereads(t *testing.T) {
 	t.Parallel()
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, true)
 
@@ -353,7 +367,7 @@ func TestInspectionTargetStopsFundingEndlessChunks(t *testing.T) {
 	}
 	readTool := tools.NewReadTool()
 
-	for offset := 0; offset < inspectionTargetReads+2; offset++ {
+	for offset := 0; offset < 20; offset++ {
 		result, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
 			"file_path": path,
 			"offset":    offset * 20,
@@ -366,26 +380,28 @@ func TestInspectionTargetStopsFundingEndlessChunks(t *testing.T) {
 			t.Fatalf("read %d: %s", offset, result.Output)
 		}
 	}
-
-	// The fourth read of the same file is a re-read, so the streak must grow
-	// instead of being cleared by "new evidence".
-	if ag.inspection.streak < 2 {
-		t.Fatalf("re-reading one file kept resetting the guard: streak=%d", ag.inspection.streak)
+	if got := ag.inspection.streak; got != 0 {
+		t.Fatalf("a chunked scan of distinct ranges tripped the guard: streak=%d", got)
 	}
 
-	rereadNoticed := false
-	for _, m := range ag.sess.Messages() {
-		if strings.Contains(m.Content, "Stop re-reading") {
-			rereadNoticed = true
-			break
-		}
+	// Re-reading a range that is already covered is a repeat, and enough of
+	// them still stop the turn. The offset shifts so every call is a distinct
+	// signature (the no-progress guard already handles byte-identical calls).
+	var looped bool
+	for i := 0; i < inspectionLimit+2 && !looped; i++ {
+		_, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
+			"file_path": path,
+			"offset":    5 + i,
+			"limit":     20,
+		}, toolExecutionMode{})
+		looped = IsInspectionLoopErr(err)
 	}
-	if !rereadNoticed {
-		t.Fatal("expected a runtime reminder naming the file that was re-read")
+	if !looped {
+		t.Fatalf("re-reading one covered range must stop the turn, streak=%d", ag.inspection.streak)
 	}
 
-	// A concrete action clears the per-target counters: after an edit, reading
-	// the file again is legitimate evidence.
+	// A concrete action clears coverage: after an edit, reading the file again
+	// is verification, not a repeat.
 	writeTool := tools.NewWriteTool()
 	if _, _, err := ag.executeTool(context.Background(), writeTool, "Write", map[string]any{
 		"file_path": path,
@@ -393,7 +409,166 @@ func TestInspectionTargetStopsFundingEndlessChunks(t *testing.T) {
 	}, toolExecutionMode{}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if len(ag.inspectionTargets) != 0 || len(ag.inspectionSeen) != 0 {
-		t.Fatalf("concrete action must clear inspection evidence, got targets=%v seen=%v", ag.inspectionTargets, ag.inspectionSeen)
+	if len(ag.inspectionSeen) != 0 || len(ag.inspectionCoverage) != 0 || len(ag.inspectionResultMsg) != 0 {
+		t.Fatalf("concrete action must clear inspection evidence, got seen=%d coverage=%d results=%d",
+			len(ag.inspectionSeen), len(ag.inspectionCoverage), len(ag.inspectionResultMsg))
+	}
+	if _, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
+		"file_path": path,
+		"offset":    0,
+		"limit":     20,
+	}, toolExecutionMode{}); err != nil {
+		t.Fatalf("read after write: %v", err)
+	}
+	if got := ag.inspection.streak; got != 0 {
+		t.Fatalf("reading the changed file must be evidence again, streak=%d", got)
+	}
+}
+
+// Greps with different patterns in one directory are different evidence: keying
+// a target on the directory made 17 productive searches share one read budget.
+func TestInspectionGrepPatternsInOneDirectoryAreDistinct(t *testing.T) {
+	t.Parallel()
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, true)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.js"), []byte("alpha beta gamma delta epsilon zeta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	grepTool := tools.NewGrepTool()
+	for _, pattern := range []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "missing-value"} {
+		if _, _, err := ag.executeTool(context.Background(), grepTool, "Grep", map[string]any{
+			"pattern": pattern,
+			"path":    dir,
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("grep %q: %v", pattern, err)
+		}
+	}
+	if got := ag.inspection.streak; got != 0 {
+		t.Fatalf("distinct patterns in one directory tripped the guard: streak=%d", got)
+	}
+	// The same pattern in the same directory is a repeat.
+	if _, _, err := ag.executeTool(context.Background(), grepTool, "Grep", map[string]any{
+		"pattern": "alpha",
+		"path":    dir,
+	}, toolExecutionMode{}); err != nil {
+		t.Fatalf("repeated grep: %v", err)
+	}
+	if got := ag.inspection.streak; got != 1 {
+		t.Fatalf("the same pattern must count as a repeat, streak=%d", got)
+	}
+}
+
+// The turn that exposed the false positive: 12 chunked reads of one large file,
+// 17 greps with different patterns over two directories, and two read-only shell
+// commands, all distinct. It is exploration, so the guard must stay quiet.
+func TestInspectionGuardStaysQuietOnTheReportedExplorationTurn(t *testing.T) {
+	t.Parallel()
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, true)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.js")
+	body := strings.Repeat("function handler(event) { return event.value; }\n", 1500)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readTool := tools.NewReadTool()
+	for i := 0; i < 12; i++ {
+		start := 1 + i*125
+		if _, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
+			"file_path":  path,
+			"start_line": start,
+			"end_line":   start + 124,
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+	}
+	grepTool := tools.NewGrepTool()
+	for i := 0; i < 17; i++ {
+		if _, _, err := ag.executeTool(context.Background(), grepTool, "Grep", map[string]any{
+			"pattern": "symbol-" + strconv.Itoa(i),
+			"path":    dir,
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("grep %d: %v", i, err)
+		}
+	}
+	bash := ag.reg.Get("Bash")
+	for _, command := range []string{"printf 'check 1'", "printf 'check 2'"} {
+		if _, _, err := ag.executeTool(context.Background(), bash, "Bash", map[string]any{
+			"command": command,
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("bash %q: %v", command, err)
+		}
+	}
+
+	if got := ag.inspection.streak; got != 2 {
+		t.Fatalf("streak = %d, want 2 (the two read-only commands are the only counted calls)", got)
+	}
+	if ag.inspection.nudged {
+		t.Fatal("the guard nudged a productive exploration turn")
+	}
+	if got := ag.inspection.distinct; got != 29 {
+		t.Fatalf("distinct inspections = %d, want 29 (12 reads + 17 greps)", got)
+	}
+	for _, m := range ag.sess.Messages() {
+		if strings.Contains(m.Content, "Stop inspecting") {
+			t.Fatalf("the guard nudged a productive exploration turn: %q", m.Content)
+		}
+	}
+}
+
+// A read cut by the output limit must not mark the rest of the range covered:
+// the resume point the tool prints is where coverage ends.
+func TestReadCoverageEndsAtTheTruncationPoint(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		output string
+		want   int
+		ok     bool
+	}{
+		{"body\n[read truncated at line 21; call Read again with start_line=21 to continue]", 20, true},
+		{"[read truncated at line 41; call Read again with start_line=41 to continue]", 40, true},
+		{"plain output without a marker", 0, false},
+		{"[read truncated at line 1; call Read again with start_line=1 to continue]", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := truncatedAtLine(tc.output)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("truncatedAtLine(%q) = (%d,%t), want (%d,%t)", tc.output, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// A result the wire elided is not "already in context": re-fetching it is
+// recovery, and the guard must not score it as a loop.
+func TestInspectionRefetchAfterWireElisionIsNovel(t *testing.T) {
+	t.Parallel()
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, true)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.js")
+	if err := os.WriteFile(path, []byte(strings.Repeat("const x = 1;\n", 40)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readTool := tools.NewReadTool()
+	read := func() {
+		if _, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
+			"file_path":  path,
+			"start_line": 1,
+			"end_line":   20,
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+	}
+	read()
+	if got := ag.inspection.streak; got != 0 {
+		t.Fatalf("first read must be evidence, streak=%d", got)
+	}
+	// Simulate the wire masking every result so far, as compaction does.
+	ag.wire = wireState{set: true, gen: ag.sess.Generation(), maskBefore: ag.sess.MessageCount()}
+	read()
+	if got := ag.inspection.streak; got != 0 {
+		t.Fatalf("re-fetching an elided result must count as evidence, streak=%d", got)
+	}
+	last := ag.inspectionRecords[len(ag.inspectionRecords)-1]
+	if last.Verdict != inspectionVerdictRefetch {
+		t.Fatalf("last verdict = %q, want %q", last.Verdict, inspectionVerdictRefetch)
 	}
 }

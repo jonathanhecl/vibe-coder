@@ -98,14 +98,14 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	a.ensureNotesSession()
 
 	a.resetTurnToolCalls()
+	a.turnStartMessage = a.sess.MessageCount()
 	// The repeated-call budget is per turn: a streak left by an earlier request
 	// must not abort this one on its first identical call.
 	a.noProgress.reset()
 	// The inspection-only budget is also scoped to this turn, and with it the
-	// set of read-only calls already seen.
+	// set of read-only calls and the line spans already covered.
 	a.inspection.reset()
-	a.inspectionSeen = nil
-	a.inspectionTargets = nil
+	a.resetInspectionEvidence()
 	// The repeated-answer budget is per turn for the same reason.
 	a.replyRepeat.reset()
 	var resumed *resumeCheckpoint

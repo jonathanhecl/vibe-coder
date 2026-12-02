@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,65 @@ func TestAnomalyReportIsAnonymized(t *testing.T) {
 	} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("report missing %q:\n%s", want, report)
+		}
+	}
+}
+
+// The report must explain the guard's decision, not just its total: how many
+// calls were novel, how many repeated, and which call advanced the streak. That
+// is what tells a false positive from a real loop after the fact.
+func TestAnomalyReportShowsInspectionTrailAndAccounting(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	cfg := &config.Config{Model: "m", ContextWindow: 65536, Cwd: tmp, SessionsDir: filepath.Join(tmp, "s"), StateDir: tmp}
+	sess := session.New(cfg)
+	reg := tools.NewRegistry()
+	reg.RegisterDefaults()
+	ag := New(cfg, fakeClient{}, reg, permissions.NewManager(&config.Config{YesMode: true}), sess, &fakeUI{})
+	ag.turnStartMessage = sess.MessageCount()
+
+	file := filepath.Join(tmp, "app.js")
+	if err := os.WriteFile(file, []byte(strings.Repeat("const valorSecreto = 1;\n", 60)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readTool := tools.NewReadTool()
+	for _, span := range [][2]int{{1, 20}, {21, 40}, {5, 25}} {
+		if _, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
+			"file_path":  file,
+			"start_line": span[0],
+			"end_line":   span[1],
+		}, toolExecutionMode{}); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+	}
+	if _, _, err := ag.executeTool(context.Background(), reg.Get("Grep"), "Grep", map[string]any{
+		"pattern": "valorSecreto",
+		"path":    tmp,
+	}, toolExecutionMode{}); err != nil {
+		t.Fatalf("grep: %v", err)
+	}
+	sess.AddAssistant("Let me read one more chunk before editing.")
+	sess.AddAssistant("Let me read one more chunk before editing, then edit.")
+
+	_, body := ag.writeAnomalyReport("inspection-nudge", "3 read-only calls")
+	for _, want := range []string{
+		"## inspection accounting",
+		"this turn: 4 inspections",
+		"0 concrete actions",
+		"## inspection trail",
+		"#4 Grep",
+		"(range already covered)",
+		"pattern#",
+		"## turn narration",
+		"near-duplicate blocks: 1",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("report missing %q:\n%s", want, body)
+		}
+	}
+	for _, leak := range []string{"valorSecreto", "app.js", file} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("report leaks %q:\n%s", leak, body)
 		}
 	}
 }

@@ -43,8 +43,7 @@ func (a *Agent) injectPriorityPrompt() bool {
 	a.noProgress.reset()
 	a.replyRepeat.reset()
 	a.inspection.reset()
-	a.inspectionSeen = nil
-	a.inspectionTargets = nil
+	a.resetInspectionEvidence()
 	a.persistMissionProgress()
 	return true
 }

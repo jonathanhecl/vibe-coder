@@ -44,10 +44,22 @@ func IsIterationCapErr(err error) bool {
 }
 
 // resetTurnToolCalls starts a fresh tool-activity counter for a Run.
-func (a *Agent) resetTurnToolCalls() { a.turnToolCalls.Store(0) }
+func (a *Agent) resetTurnToolCalls() {
+	a.turnToolCalls.Store(0)
+	a.turnConcreteCalls.Store(0)
+	a.lastConcreteCall = 0
+}
 
 // noteToolExecuted records that a tool actually ran during this turn.
 func (a *Agent) noteToolExecuted() { a.turnToolCalls.Add(1) }
+
+// noteConcreteAction records a successful state-changing call, so the anomaly
+// report can say how long a turn inspected before it acted (or that it never
+// acted at all).
+func (a *Agent) noteConcreteAction() {
+	a.turnConcreteCalls.Add(1)
+	a.lastConcreteCall = a.ToolCallsThisTurn()
+}
 
 // ToolCallsThisTurn reports how many tools executed in the last/current Run.
 // The mission loop uses it as a decision-review trigger and for run logs; the

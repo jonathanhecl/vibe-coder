@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -102,111 +105,340 @@ func (g *noProgressGuard) reset() {
 	g.call, g.output, g.streak = "", "", 0
 }
 
-// inspectionNudgeAt injects one non-fatal reminder to act on gathered evidence
-// before the hard inspectionLimit stops the turn.
+// inspectionNudgeAt injects one non-fatal reminder when the same evidence is
+// being inspected again, before the hard inspectionLimit stops the turn.
 const inspectionNudgeAt = 8
 
-// inspectionLimit bounds consecutive successful local inspections without an
-// intervening state-changing action.
+// inspectionLimit bounds consecutive *redundant* inspections - a range already
+// covered, a pattern already run, a read-only command - without an intervening
+// state-changing action. Distinct evidence never counts toward it: scanning a
+// large file in chunks and grepping several patterns in one directory are work,
+// not a loop. Counting chunks per target is what nudged a productive turn at
+// read 8, so redundancy is now measured by coverage, not by volume.
 const inspectionLimit = 14
 
-// inspectionTargetReads is how many times one target (a file, a pattern, a
-// query) may be inspected in a turn before further reads of it stop counting as
-// fresh evidence. Reading a large file in chunks is work; reading the same file
-// again and again, each time a new range, is the loop the evidence rule used to
-// hide: the guard was reset on every chunk, so it never nudged or stopped.
-const inspectionTargetReads = 3
+// inspectionNovelNudgeAt is how many distinct inspections one turn may gather
+// without acting before the guard warns that the evidence is piling up unused.
+// It never stops the turn: a long exploration is slow, not a loop, and the
+// iteration cap already bounds it. The threshold sits above a broad one-turn
+// exploration (the report that exposed the old false positive ran 31 distinct
+// inspections) and below MaxIterations.
+const inspectionNovelNudgeAt = 32
 
-// inspectionTargetSig names what a read-only call inspects, ignoring the range
-// and limit so every chunk of one file shares a target. It returns "" for calls
-// with no single target, which are left on the evidence-only path.
-func inspectionTargetSig(toolName string, params map[string]any) string {
-	keys := []string{"file_path", "path", "pattern", "query", "url", "notebook_path"}
+// inspectionTrailMax bounds the per-turn inspection trail kept for the anomaly
+// report.
+const inspectionTrailMax = 32
+
+// lineRange is one inclusive span of file lines.
+type lineRange struct{ start, end int }
+
+// coveredRange is a span a Read already returned this turn, tagged with the
+// transcript index of that result: once the wire elides the result, its span no
+// longer counts as "already seen" and re-reading it is recovery, not a loop.
+type coveredRange struct {
+	span lineRange
+	msg  int
+}
+
+// inspectionRecord is one completed inspection as the guard scored it. It backs
+// the anomaly report's inspection trail, so a nudge can be audited call by call
+// instead of inferred from totals.
+type inspectionRecord struct {
+	Call     int
+	Tool     string
+	Target   string // raw path/pattern/query; the report replaces it with an id
+	Kind     string // path | pattern | query | command | other
+	Range    string
+	Verdict  string // novel | repeat | refetch | command
+	Streak   int
+	Distinct int
+	Note     string
+}
+
+const (
+	inspectionVerdictNovel   = "novel"
+	inspectionVerdictRepeat  = "repeat"
+	inspectionVerdictRefetch = "refetch"
+	inspectionVerdictCommand = "command"
+)
+
+// inspectionNudge tells the caller which reminder to inject.
+type inspectionNudge int
+
+const (
+	inspectionNoNudge inspectionNudge = iota
+	// inspectionRepeatNudge: the same evidence is being inspected again.
+	inspectionRepeatNudge
+	// inspectionDistinctNudge: many distinct inspections, still no action.
+	inspectionDistinctNudge
+)
+
+// inspectionStep is the guard's verdict for one completed call.
+type inspectionStep struct {
+	Streak   int
+	Distinct int
+	Nudge    inspectionNudge
+	Stop     bool
+}
+
+// inspectionTarget names what a read-only call inspects and what kind of thing
+// that is. It is tool-specific on purpose: a Grep inspects a pattern (the path
+// only scopes it), so seventeen patterns in one directory are seventeen
+// targets, not one directory re-read. Read inspects a file; the rest fall back
+// to the first location or query argument.
+func inspectionTarget(toolName string, params map[string]any) (target, kind string) {
+	if params == nil {
+		return "", ""
+	}
+	switch toolName {
+	case "Grep", "Glob":
+		pattern := firstStringParam(params, "pattern")
+		if pattern == "" {
+			return "", ""
+		}
+		if base := firstStringParam(params, "path", "dir", "directory", "root", "file_path"); base != "" {
+			return pattern + "\x00" + filepath.Clean(base), "pattern"
+		}
+		return pattern, "pattern"
+	case "Read":
+		if path := firstStringParam(params, "file_path", "path"); path != "" {
+			return filepath.Clean(path), "path"
+		}
+		return "", ""
+	}
+	if path := firstStringParam(params, "file_path", "path", "notebook_path"); path != "" {
+		return filepath.Clean(path), "path"
+	}
+	if query := firstStringParam(params, "query", "url"); query != "" {
+		return query, "query"
+	}
+	return "", ""
+}
+
+func firstStringParam(params map[string]any, keys ...string) string {
 	for _, key := range keys {
-		value, ok := params[key]
-		if !ok {
-			continue
+		if value, ok := params[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
 		}
-		text, ok := value.(string)
-		if !ok || strings.TrimSpace(text) == "" {
-			continue
-		}
-		return toolName + "\x00" + text
 	}
 	return ""
 }
 
-// noteInspectionTarget counts one inspection of a target and reports how many
-// times it has been inspected this turn. A state-changing action clears the
-// counters, so the file can be read again after it changed.
-func (a *Agent) noteInspectionTarget(sig string) int {
-	if a == nil || sig == "" {
-		return 0
+// readRequestedRange normalizes the three ways Read can ask for a span. end 0
+// means "to the end of the file".
+func readRequestedRange(params map[string]any) lineRange {
+	start := readParamInt(params["start_line"], 0)
+	if start <= 0 {
+		offset := readParamInt(params["offset"], 0)
+		if offset < 0 {
+			offset = 0
+		}
+		start = offset + 1
 	}
-	if a.inspectionTargets == nil {
-		a.inspectionTargets = make(map[string]int)
+	end := readParamInt(params["end_line"], 0)
+	if limit := readParamInt(params["limit"], 0); limit > 0 {
+		if limitEnd := start + limit - 1; end <= 0 || limitEnd < end {
+			end = limitEnd
+		}
 	}
-	a.inspectionTargets[sig]++
-	return a.inspectionTargets[sig]
+	if start <= 0 {
+		start = 1
+	}
+	if end > 0 && end < start {
+		end = start
+	}
+	return lineRange{start: start, end: end}
+}
+
+func readRangeLabel(params map[string]any) string {
+	r := readRequestedRange(params)
+	if r.end <= 0 {
+		return fmt.Sprintf("%d+", r.start)
+	}
+	return fmt.Sprintf("%d-%d", r.start, r.end)
+}
+
+// inspectionEvidenceKey fingerprints what a call inspects. Read keys carry the
+// requested span (two different ranges are two different inspections); Grep and
+// Glob key on the pattern plus its base path, ignoring flags that do not change
+// the target.
+func (a *Agent) inspectionEvidenceKey(toolName string, params map[string]any) string {
+	target, kind := inspectionTarget(toolName, params)
+	if target == "" || kind == "" {
+		return toolCallSignature(toolName, params)
+	}
+	key := toolName + "\x00" + kind + "\x00" + target
+	if kind == "path" {
+		key += "\x00" + readRangeLabel(params)
+	}
+	return key
+}
+
+// noteInspection scores one completed read-only call: novel (new evidence),
+// repeat (already covered or seen), or refetch (its earlier result was elided
+// from the wire, so asking again is recovery rather than a loop).
+func (a *Agent) noteInspection(toolName string, params map[string]any, output string, cacheHit, recorded bool) (novel bool, verdict, note string) {
+	if a == nil || a.sess == nil {
+		return false, inspectionVerdictRepeat, ""
+	}
+	target, kind := inspectionTarget(toolName, params)
+	key := a.inspectionEvidenceKey(toolName, params)
+	refetch := false
+	if idx, ok := a.inspectionResultMsg[key]; ok && !a.isMessageVisibleInWire(idx, a.sess.Generation()) {
+		refetch = true
+	}
+	fresh := a.markInspectionEvidence(key)
+	verdict, note = inspectionVerdictRepeat, ""
+	switch {
+	case cacheHit:
+		note = "content already visible in the wire"
+	case refetch:
+		novel, verdict, note = true, inspectionVerdictRefetch, "earlier result was elided"
+	case kind == "path" && toolName == "Read":
+		adds, why := a.readBringsNewLines(target, readRequestedRange(params))
+		switch {
+		case !fresh:
+			note = "same range requested twice"
+		case !adds:
+			note = why
+		default:
+			novel, verdict = true, inspectionVerdictNovel
+		}
+	case !fresh:
+		note = "same target already inspected"
+	default:
+		novel, verdict = true, inspectionVerdictNovel
+	}
+	if recorded {
+		if toolName == "Read" && !cacheHit {
+			a.rememberCoverage(target, params, output)
+		}
+		if a.inspectionResultMsg == nil {
+			a.inspectionResultMsg = make(map[string]int)
+		}
+		a.inspectionResultMsg[key] = a.sess.MessageCount() - 1
+	}
+	return novel, verdict, note
+}
+
+// readBringsNewLines reports whether a Read asked for lines this turn has not
+// already covered, ignoring spans whose result the wire elided.
+func (a *Agent) readBringsNewLines(path string, requested lineRange) (bool, string) {
+	start, end := requested.start, requested.end
+	if start <= 0 {
+		start = 1
+	}
+	if end <= 0 {
+		end = math.MaxInt32
+	}
+	span := end - start + 1
+	remaining := []lineRange{{start: start, end: end}}
+	for _, covered := range a.inspectionCoverage[path] {
+		if !a.isMessageVisibleInWire(covered.msg, a.sess.Generation()) {
+			continue
+		}
+		remaining = subtractRange(remaining, covered.span)
+		if len(remaining) == 0 {
+			return false, "range already covered"
+		}
+	}
+	fresh := 0
+	for _, r := range remaining {
+		fresh += r.end - r.start + 1
+	}
+	// A read that is mostly already-known lines is a re-read; a few shared lines
+	// around a chunk boundary are not.
+	if fresh*2 < span {
+		return false, "range already covered"
+	}
+	return true, ""
+}
+
+// subtractRange removes cut from spans and returns the uncovered pieces.
+func subtractRange(spans []lineRange, cut lineRange) []lineRange {
+	out := spans[:0]
+	for _, s := range spans {
+		if cut.end < s.start || cut.start > s.end {
+			out = append(out, s)
+			continue
+		}
+		if cut.start > s.start {
+			out = append(out, lineRange{start: s.start, end: cut.start - 1})
+		}
+		if cut.end < s.end {
+			out = append(out, lineRange{start: cut.end + 1, end: s.end})
+		}
+	}
+	return out
+}
+
+// rememberCoverage records the span a Read actually returned. A read cut by the
+// output limit says where to continue, so only the lines before that point are
+// covered and the rest stays novel.
+func (a *Agent) rememberCoverage(path string, params map[string]any, output string) {
+	if path == "" || a.sess == nil {
+		return
+	}
+	r := readRequestedRange(params)
+	if r.end <= 0 {
+		r.end = math.MaxInt32
+	}
+	if last, ok := truncatedAtLine(output); ok && last >= r.start && last < r.end {
+		r.end = last
+	}
+	list := a.inspectionCoverage[path]
+	list = append(list, coveredRange{span: r, msg: a.sess.MessageCount() - 1})
+	if len(list) > inspectionTrailMax*8 {
+		list = list[len(list)-inspectionTrailMax*8:]
+	}
+	if a.inspectionCoverage == nil {
+		a.inspectionCoverage = make(map[string][]coveredRange)
+	}
+	a.inspectionCoverage[path] = list
+}
+
+// truncatedAtLine reads the resume point a cut Read reports ("[read truncated at
+// line N; call Read again with start_line=N to continue]") and returns the last
+// line actually returned. A range that simply ended where it was asked to is
+// not a truncation: it reports the line after the range too, which is exactly
+// the last covered line.
+func truncatedAtLine(output string) (int, bool) {
+	const marker = "[read truncated at line "
+	idx := strings.Index(output, marker)
+	if idx < 0 {
+		return 0, false
+	}
+	rest := output[idx+len(marker):]
+	end := strings.IndexByte(rest, ';')
+	if end < 0 {
+		return 0, false
+	}
+	line, err := strconv.Atoi(strings.TrimSpace(rest[:end]))
+	if err != nil || line <= 1 {
+		return 0, false
+	}
+	return line - 1, true
 }
 
 // clearInspectionEvidence forgets what was already inspected after a concrete
 // action: the artifact changed, so reading it again is verification, not a
 // repeat of evidence gathered before the edit.
 func (a *Agent) clearInspectionEvidence() {
-	if a != nil {
-		a.inspectionSeen = nil
-		a.inspectionTargets = nil
+	if a == nil {
+		return
 	}
+	a.inspectionSeen = nil
+	a.inspectionCoverage = nil
+	a.inspectionResultMsg = nil
 }
 
-// inspectionRereadMessage names the file being re-read and demands the next
-// concrete action, so the model can see what the guard noticed.
-func inspectionRereadMessage(target string, reads int) string {
-	name := target
-	if idx := strings.IndexByte(name, '\x00'); idx >= 0 {
-		name = name[idx+1:]
+// resetInspectionEvidence starts a turn with no memory of earlier inspections.
+func (a *Agent) resetInspectionEvidence() {
+	if a == nil {
+		return
 	}
-	return fmt.Sprintf("Stop re-reading %s: you have inspected it %d times this turn without changing anything. "+
-		"Use what you already have and make the next concrete change now (Write, Edit, or a mutating Bash command). "+
-		"Do not open another range of the same file unless a specific fact is still missing; if it is, name that fact before reading again.", name, reads)
-}
-
-type inspectionGuard struct {
-	mu     sync.Mutex
-	streak int
-	nudged bool
-}
-
-// observe records one completed tool call. Successful concrete actions reset
-// the streak, and so does a read that adds new evidence (a range or query never
-// inspected this turn): scanning a 900-line file in chunks is work, not a stall.
-// Bookkeeping calls and failures leave the streak untouched. At
-// inspectionNudgeAt, nudge is returned once so the model gets a warning before
-// stop fires at inspectionLimit.
-func (g *inspectionGuard) observe(inspection, concrete, success, newEvidence bool) (streak int, nudge bool, stop bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !success {
-		return g.streak, false, false
-	}
-	if concrete || newEvidence {
-		g.streak = 0
-		g.nudged = false
-		return 0, false, false
-	}
-	if !inspection {
-		return g.streak, false, false
-	}
-	g.streak++
-	if g.streak >= inspectionLimit {
-		return g.streak, false, true
-	}
-	if g.streak >= inspectionNudgeAt && !g.nudged {
-		g.nudged = true
-		return g.streak, true, false
-	}
-	return g.streak, false, false
+	a.clearInspectionEvidence()
+	a.inspectionRecords = nil
 }
 
 // markInspectionEvidence records one read-only fingerprint and reports whether it
@@ -225,18 +457,147 @@ func (a *Agent) markInspectionEvidence(sig string) bool {
 	return true
 }
 
+type inspectionGuard struct {
+	mu             sync.Mutex
+	streak         int
+	nudged         bool
+	distinct       int
+	distinctNudged bool
+}
+
+// observe records one completed tool call. A successful concrete action resets
+// everything. A distinct inspection is evidence: it resets the redundancy
+// streak and only feeds the non-fatal distinct counter. A redundant inspection
+// feeds the streak, which is the only thing that nudges and stops.
+func (g *inspectionGuard) observe(inspection, concrete, success, novel bool) inspectionStep {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	step := inspectionStep{Streak: g.streak, Distinct: g.distinct}
+	if !success {
+		return step
+	}
+	if concrete {
+		g.streak, g.nudged = 0, false
+		g.distinct, g.distinctNudged = 0, false
+		step.Streak, step.Distinct = 0, 0
+		return step
+	}
+	if !inspection {
+		return step
+	}
+	if novel {
+		g.streak, g.nudged = 0, false
+		g.distinct++
+		step.Streak, step.Distinct = 0, g.distinct
+		if g.distinct >= inspectionNovelNudgeAt && !g.distinctNudged {
+			g.distinctNudged = true
+			step.Nudge = inspectionDistinctNudge
+		}
+		return step
+	}
+	g.streak++
+	step.Streak = g.streak
+	if g.streak >= inspectionLimit {
+		step.Stop = true
+		return step
+	}
+	if g.streak >= inspectionNudgeAt && !g.nudged {
+		g.nudged = true
+		step.Nudge = inspectionRepeatNudge
+	}
+	return step
+}
+
 func (g *inspectionGuard) reset() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.streak = 0
-	g.nudged = false
+	g.streak, g.nudged = 0, false
+	g.distinct, g.distinctNudged = 0, false
+}
+
+func (g *inspectionGuard) snapshot() (streak, distinct int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.streak, g.distinct
+}
+
+// recordInspection keeps one scored call for the anomaly report's trail.
+func (a *Agent) recordInspection(toolName string, params map[string]any, verdict, note string, step inspectionStep) {
+	if a == nil {
+		return
+	}
+	target, kind := inspectionTarget(toolName, params)
+	if strings.EqualFold(toolName, "Bash") {
+		// A command is never stored: the report must not leak it.
+		target, kind = "", "command"
+	} else if kind == "" {
+		kind = "other"
+	}
+	rec := inspectionRecord{
+		Call:     a.ToolCallsThisTurn(),
+		Tool:     toolName,
+		Target:   target,
+		Kind:     kind,
+		Verdict:  verdict,
+		Streak:   step.Streak,
+		Distinct: step.Distinct,
+		Note:     note,
+	}
+	if toolName == "Read" {
+		rec.Range = reportCallRangeParams(params)
+	}
+	a.inspectionRecords = append(a.inspectionRecords, rec)
+	if len(a.inspectionRecords) > inspectionTrailMax {
+		a.inspectionRecords = a.inspectionRecords[len(a.inspectionRecords)-inspectionTrailMax:]
+	}
+}
+
+// inspectionSummary is what the report shows for the turn: how many
+// inspections were novel, how many repeated, and how many actions followed.
+type inspectionSummary struct {
+	Inspections int
+	Novel       int
+	Repeat      int
+	Refetch     int
+	Commands    int
+	Streak      int
+	Distinct    int
+}
+
+func (a *Agent) inspectionSummarySnapshot() inspectionSummary {
+	var s inspectionSummary
+	if a == nil {
+		return s
+	}
+	for _, rec := range a.inspectionRecords {
+		s.Inspections++
+		switch rec.Verdict {
+		case inspectionVerdictNovel:
+			s.Novel++
+		case inspectionVerdictRefetch:
+			s.Refetch++
+		case inspectionVerdictCommand:
+			s.Commands++
+		default:
+			s.Repeat++
+		}
+	}
+	s.Streak, s.Distinct = a.inspection.snapshot()
+	return s
 }
 
 // inspectionNudgeMessage is the reminder sent when the same evidence is being
 // re-read; distinct reads no longer reach this point.
-const inspectionNudgeMessage = "Stop inspecting: you have run several read-only calls without acting. " +
-	"Use the evidence already gathered and take the next concrete action now: change the artifact, produce the requested deliverable, or ask one focused question if the goal is genuinely ambiguous. " +
-	"Do not inspect again unless you can name a specific new fact that is missing. Verify changes after making them, not by re-confirming pre-change state."
+const inspectionNudgeMessage = "Stop inspecting: you are asking again for evidence you already have. " +
+	"Use it and take the next concrete action now: change the artifact, produce the requested deliverable, or ask one focused question if the goal is genuinely ambiguous. " +
+	"Do not read the same range or run the same search again unless a specific fact is genuinely missing; if it is, name that fact first. Verify changes after making them, not by re-confirming pre-change state."
+
+// inspectionNovelNudgeMessage is the reminder sent when a turn keeps gathering
+// distinct evidence without acting. It is deliberately not a stop: exploring is
+// work, but at some point the model must spend what it learned.
+const inspectionNovelNudgeMessage = "You have inspected many distinct things in this turn without taking a single concrete action. " +
+	"That is not a loop yet, but it is time to act on what you have: make the change, produce the deliverable, or answer with what the evidence already supports. " +
+	"If a specific fact is still missing, name it, fetch exactly that, and then act. Do not keep broadening the search."
 
 // recoverNoProgress turns a repeated-call stop into one more attempt inside the
 // same turn. An inspection-only stop is never retried here because the model

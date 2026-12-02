@@ -169,7 +169,19 @@ func (a *Agent) buildAnomalyReport(kind, detail string) string {
 		fmt.Fprintf(&b, "- checklist: %d in progress, %d pending\n", len(inProgress), len(pending))
 	}
 
-	tools, exts, events, resultBytes, failures, distinctPaths := a.collectAnomalyStats()
+	pathIDs := map[string]string{}
+	nextPathID := func(path string) string {
+		clean := filepath.Clean(strings.TrimSpace(path))
+		if id, ok := pathIDs[clean]; ok {
+			return id
+		}
+		id := fmt.Sprintf("path#%d", len(pathIDs)+1)
+		pathIDs[clean] = id
+		return id
+	}
+
+	tools, exts, events, resultBytes, failures := a.collectAnomalyStats(nextPathID)
+	distinctPaths := len(pathIDs)
 	if len(tools) > 0 {
 		b.WriteString("\n## tool calls\n")
 		names := make([]string, 0, len(tools))
@@ -193,6 +205,8 @@ func (a *Agent) buildAnomalyReport(kind, detail string) string {
 			fmt.Fprintf(&b, "- %s: %d\n", ext, exts[ext])
 		}
 	}
+	a.writeInspectionAccounting(&b)
+	a.writeInspectionTrail(&b, nextPathID)
 	if len(events) > 0 {
 		b.WriteString("\n## recent calls\n")
 		for _, ev := range events {
@@ -226,30 +240,144 @@ func (a *Agent) buildAnomalyReport(kind, detail string) string {
 			fmt.Fprintf(&b, "- %s\n", line)
 		}
 	}
+	a.writeNarrationStats(&b)
 	b.WriteString("\nNo task text, file name, command or output is included in this report.\n")
 	return b.String()
 }
 
+// writeInspectionAccounting explains the guard's own verdict: how many calls it
+// scored as novel evidence, how many as repeats, and how many concrete actions
+// the turn produced. A nudge with many novel calls and zero actions is the
+// signature of a false positive.
+func (a *Agent) writeInspectionAccounting(b *strings.Builder) {
+	sum := a.inspectionSummarySnapshot()
+	if sum.Inspections == 0 && a.ToolCallsThisTurn() == 0 {
+		return
+	}
+	b.WriteString("\n## inspection accounting\n")
+	fmt.Fprintf(b, "- guard: repeat nudge at %d, stop at %d, distinct nudge at %d\n", inspectionNudgeAt, inspectionLimit, inspectionNovelNudgeAt)
+	fmt.Fprintf(b, "- this turn: %d inspections (%d novel, %d repeat, %d refetch, %d read-only commands), %d concrete actions\n",
+		sum.Inspections, sum.Novel, sum.Repeat, sum.Refetch, sum.Commands, int(a.turnConcreteCalls.Load()))
+	last := "none this turn"
+	if a.lastConcreteCall > 0 {
+		last = fmt.Sprintf("call #%d", a.lastConcreteCall)
+	}
+	fmt.Fprintf(b, "- streak %d, distinct %d, last concrete action: %s\n", sum.Streak, sum.Distinct, last)
+}
+
+// writeInspectionTrail prints the guard's per-call verdict, which is the data a
+// nudge needs: it shows exactly which call advanced the streak and why.
+func (a *Agent) writeInspectionTrail(b *strings.Builder, nextPathID func(string) string) {
+	if a == nil || len(a.inspectionRecords) == 0 {
+		return
+	}
+	const shown = 16
+	start := 0
+	if len(a.inspectionRecords) > shown {
+		start = len(a.inspectionRecords) - shown
+	}
+	b.WriteString("\n## inspection trail\n")
+	for _, rec := range a.inspectionRecords[start:] {
+		parts := []string{fmt.Sprintf("#%d", rec.Call), rec.Tool}
+		switch rec.Kind {
+		case "path":
+			if rec.Target != "" {
+				parts = append(parts, nextPathID(rec.Target))
+			}
+		case "pattern":
+			pattern, base, _ := strings.Cut(rec.Target, "\x00")
+			target := "pattern#" + shortHash(pattern)
+			if base != "" {
+				target += " in " + nextPathID(base)
+			}
+			parts = append(parts, target)
+		case "query":
+			if rec.Target != "" {
+				parts = append(parts, "query#"+shortHash(rec.Target))
+			}
+		}
+		if rec.Range != "" {
+			parts = append(parts, rec.Range)
+		}
+		parts = append(parts, rec.Verdict, fmt.Sprintf("streak=%d", rec.Streak), fmt.Sprintf("distinct=%d", rec.Distinct))
+		if rec.Note != "" {
+			parts = append(parts, "("+rec.Note+")")
+		}
+		fmt.Fprintf(b, "- %s\n", strings.Join(parts, " "))
+	}
+}
+
+// writeNarrationStats counts the turn's assistant text blocks and how many of
+// them restate an earlier one. A task-level loop usually shows up here first:
+// the model keeps announcing the same next step while the tools never change,
+// which no tool-call counter can see.
+func (a *Agent) writeNarrationStats(b *strings.Builder) {
+	blocks, duplicates, longest := a.turnNarrationStats()
+	if blocks == 0 {
+		return
+	}
+	b.WriteString("\n## turn narration\n")
+	fmt.Fprintf(b, "- assistant text blocks: %d, near-duplicate blocks: %d, longest repeat run: %d\n", blocks, duplicates, longest)
+}
+
+// turnNarrationStats walks the current turn's assistant text and compares each
+// block with the previous few, using the same word-set overlap the repeated
+// reply guard uses. Nothing is printed but the counts.
+func (a *Agent) turnNarrationStats() (blocks, duplicates, longest int) {
+	if a == nil || a.sess == nil {
+		return 0, 0, 0
+	}
+	hist := a.sess.MessagesReadOnly()
+	start := a.turnStartMessage
+	if start < 0 || start > len(hist) {
+		start = 0
+	}
+	var recent []map[string]struct{}
+	run := 0
+	for _, m := range hist[start:] {
+		if m.Role != "assistant" {
+			continue
+		}
+		words := replyWordSet(strings.TrimSpace(m.Content))
+		if len(words) == 0 {
+			continue
+		}
+		blocks++
+		similar := false
+		for _, prev := range recent {
+			if wordSetOverlap(prev, words) >= repeatedReplySimilarity {
+				similar = true
+				break
+			}
+		}
+		if similar {
+			duplicates++
+			run++
+		} else {
+			run = 1
+		}
+		if run > longest {
+			longest = run
+		}
+		recent = append(recent, words)
+		if len(recent) > repeatedReplyWindow {
+			recent = recent[len(recent)-repeatedReplyWindow:]
+		}
+	}
+	return blocks, duplicates, longest
+}
+
 // collectAnomalyStats walks the session transcript and returns anonymized
-// counters plus the last calls. Paths are replaced by stable per-report ids.
-func (a *Agent) collectAnomalyStats() (map[string]int, map[string]int, []anomalyEvent, int, int, int) {
+// counters plus the last calls. Paths are replaced by stable per-report ids
+// through nextPathID, shared with the inspection trail.
+func (a *Agent) collectAnomalyStats(nextPathID func(string) string) (map[string]int, map[string]int, []anomalyEvent, int, int) {
 	tools := map[string]int{}
 	exts := map[string]int{}
-	pathIDs := map[string]string{}
 	var events []anomalyEvent
 	resultBytes := 0
 	failures := 0
 	if a == nil || a.sess == nil {
-		return tools, exts, events, 0, 0, 0
-	}
-	nextPathID := func(path string) string {
-		clean := filepath.Clean(strings.TrimSpace(path))
-		if id, ok := pathIDs[clean]; ok {
-			return id
-		}
-		id := fmt.Sprintf("path#%d", len(pathIDs)+1)
-		pathIDs[clean] = id
-		return id
+		return tools, exts, events, 0, 0
 	}
 	hist := a.sess.MessagesReadOnly()
 	lastEvent := -1
@@ -289,7 +417,7 @@ func (a *Agent) collectAnomalyStats() (map[string]int, map[string]int, []anomaly
 	if len(events) > anomalyRecentCalls {
 		events = events[len(events)-anomalyRecentCalls:]
 	}
-	return tools, exts, events, resultBytes, failures, len(pathIDs)
+	return tools, exts, events, resultBytes, failures
 }
 
 // toolCallPath extracts the only argument that names a location, for the
@@ -352,21 +480,37 @@ func isReportPathKey(key string) bool {
 // toolCallRange names the slice of a file a Read asked for; line numbers are not
 // identifying and tell a chunked scan from a repeated single range.
 func reportCallRange(call ollama.MessageToolCall) string {
-	args := call.Function.Arguments
+	return reportCallRangeParams(call.Function.Arguments)
+}
+
+// reportCallRangeParams is reportCallRange for the guard's in-memory records,
+// which hold the request arguments directly.
+func reportCallRangeParams(args map[string]any) string {
 	if len(args) == 0 {
 		return ""
 	}
 	start := intFromArg(args["start_line"])
 	end := intFromArg(args["end_line"])
 	limit := intFromArg(args["limit"])
-	switch {
-	case start > 0 || end > 0:
-		if end > 0 {
-			return fmt.Sprintf("lines %d-%d", start, end)
+	offset := intFromArg(args["offset"])
+	if start <= 0 && offset > 0 {
+		start = offset + 1
+	}
+	if start <= 0 && (end > 0 || limit > 0) {
+		start = 1
+	}
+	if limit > 0 && start > 0 {
+		if limitEnd := start + limit - 1; end <= 0 || limitEnd < end {
+			end = limitEnd
 		}
+	}
+	switch {
+	case start > 0 && end > 0:
+		return fmt.Sprintf("lines %d-%d", start, end)
+	case start > 0:
 		return fmt.Sprintf("lines %d-", start)
-	case limit > 0:
-		return fmt.Sprintf("limit %d", limit)
+	case end > 0:
+		return fmt.Sprintf("lines 1-%d", end)
 	}
 	if maxBytes := intFromArg(args["max_bytes"]); maxBytes > 0 {
 		return fmt.Sprintf("max %dB", maxBytes)

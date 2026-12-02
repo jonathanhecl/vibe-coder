@@ -286,50 +286,67 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	if _, loop := a.noProgress.observe(callSig, outputSig); loop {
 		return result, toolRan, fmt.Errorf("%w: %s produced identical output %d times in a row", ErrNoProgress, toolName, noProgressLimit)
 	}
-	// A read-only call that inspects something new this turn is evidence, not a
-	// stall: it clears the streak instead of feeding it. Repeated ranges/queries
-	// and read-only shell commands are what the guard counts.
+	// A read-only call is evidence when it inspects something new: a file range
+	// the turn has not covered, a pattern it has not run, a query it has not
+	// made. Distinct evidence resets the streak; re-reading covered evidence
+	// feeds it. A result the wire already elided is never "already seen": the
+	// model re-fetches it because it must, not because it loops.
 	newEvidence := false
-	if inspection && !concrete && !strings.EqualFold(toolName, "Bash") {
-		// A new range of the same file is only fresh evidence up to a point.
-		// Past that, further chunks feed the streak, so progressive scanning of
-		// one file can no longer keep the guard quiet forever.
-		target := inspectionTargetSig(toolName, toolParams)
-		reads := 0
-		if !result.IsError {
-			reads = a.noteInspectionTarget(target)
-		}
-		newEvidence = a.markInspectionEvidence(callSig) && reads <= inspectionTargetReads
-		if reads == inspectionTargetReads+1 && !mode.skipSessionRecord {
-			a.sess.AddRuntimeReminder(inspectionRereadMessage(target, reads))
+	verdict, note := "", ""
+	if inspection && !concrete && !result.IsError {
+		if strings.EqualFold(toolName, "Bash") {
+			// Varying a read-only command is the classic inspection-only stall
+			// this guard exists for, so commands never count as evidence.
+			verdict = inspectionVerdictCommand
+		} else {
+			newEvidence, verdict, note = a.noteInspection(toolName, toolParams, result.Output, cacheHit, !mode.skipSessionRecord)
 		}
 	}
 	if concrete && !result.IsError {
 		// The artifact changed: a read that was redundant before the edit may be
 		// necessary now.
 		a.clearInspectionEvidence()
+		if !mode.skipSessionRecord {
+			a.noteConcreteAction()
+		}
 	}
-	streak, nudge, stop := a.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
-	if stop {
+	step := a.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
+	if inspection && !result.IsError && !mode.skipSessionRecord {
+		a.recordInspection(toolName, toolParams, verdict, note, step)
+	}
+	if step.Stop {
 		// A hard inspection stop is the strongest anti-loop signal: keep an
 		// anonymized account of what the run looked like before it stopped, and
 		// show it so it can be copied out of the chat.
 		reportPath, reportBody := a.writeAnomalyReport("inspection-stop",
-			fmt.Sprintf("%d consecutive read-only calls without a state-changing action", streak))
+			fmt.Sprintf("%d repetitive read-only calls in a row without a state-changing action (%d distinct inspections this turn)", step.Streak, step.Distinct))
 		if !mode.skipSessionRecord {
 			a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
-				"inspection stop: the agent kept reading without acting", reportPath, reportBody), false, nil)
+				"inspection stop: the same evidence kept being inspected", reportPath, reportBody), false, nil)
 		}
-		return result, toolRan, fmt.Errorf("%w: %d consecutive read-only inspections completed without a state-changing action", ErrInspectionLoop, streak)
+		return result, toolRan, fmt.Errorf("%w: %d repetitive read-only inspections completed without a state-changing action", ErrInspectionLoop, step.Streak)
 	}
-	if nudge && !mode.skipSessionRecord {
-		queueOrRun(func() {
-			reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
-				fmt.Sprintf("%d read-only calls in a row (nudge at %d, stop at %d)", streak, inspectionNudgeAt, inspectionLimit))
-			a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
-				"inspection streak reached; asking the model to act on the evidence", reportPath, reportBody), false, nil)
-			a.sess.AddRuntimeReminder(inspectionNudgeMessage)
-		})
+	switch step.Nudge {
+	case inspectionRepeatNudge:
+		if !mode.skipSessionRecord {
+			queueOrRun(func() {
+				reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
+					fmt.Sprintf("%d repetitive read-only calls in a row (%d distinct inspections this turn; nudge at %d, stop at %d)", step.Streak, step.Distinct, inspectionNudgeAt, inspectionLimit))
+				a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
+					"inspection streak reached; asking the model to act on the evidence", reportPath, reportBody), false, nil)
+				a.sess.AddRuntimeReminder(inspectionNudgeMessage)
+			})
+		}
+	case inspectionDistinctNudge:
+		if !mode.skipSessionRecord {
+			queueOrRun(func() {
+				reportPath, reportBody := a.writeAnomalyReport("inspection-nudge",
+					fmt.Sprintf("%d distinct read-only calls without a state-changing action (nudge at %d)", step.Distinct, inspectionNovelNudgeAt))
+				a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
+					"long inspection run without an action; asking the model to use the evidence", reportPath, reportBody), false, nil)
+				a.sess.AddRuntimeReminder(inspectionNovelNudgeMessage)
+			})
+		}
 	}
 	return result, toolRan, nil
 }

@@ -129,11 +129,24 @@ type Agent struct {
 	// inspectionSeen fingerprints the read-only calls already made this turn, so
 	// a new range or query counts as evidence and a repeated one as churn.
 	inspectionSeen map[string]struct{}
-	// inspectionTargets counts how many times one target (a file, a pattern, a
-	// query) has been inspected this turn. A new range of the same file stops
-	// counting as fresh evidence past inspectionTargetReads, so scanning a large
-	// file in chunks cannot fund an endless read-only run.
-	inspectionTargets map[string]int
+	// inspectionCoverage records which file spans a Read already returned this
+	// turn, tagged with the transcript index of each result, so a re-read is
+	// judged by coverage and a result the wire elided is not "already seen".
+	inspectionCoverage map[string][]coveredRange
+	// inspectionResultMsg maps an evidence key to the transcript index of its
+	// result, which is how a re-fetch after wire masking is told apart from a
+	// loop.
+	inspectionResultMsg map[string]int
+	// inspectionRecords is the per-turn trail the anomaly report prints, so a
+	// nudge can be audited call by call.
+	inspectionRecords []inspectionRecord
+	// turnStartMessage is the transcript index where the current turn began,
+	// used to count the narration it produced.
+	turnStartMessage int
+	// turnConcreteCalls counts successful state-changing calls this turn, and
+	// lastConcreteCall is the call number of the most recent one.
+	turnConcreteCalls atomic.Int32
+	lastConcreteCall  int
 	// lastStop records how the provider ended the reply that just streamed,
 	// so a tool call whose arguments end mid-JSON is reported as truncation
 	// instead of a malformed call.
