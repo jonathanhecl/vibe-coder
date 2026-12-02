@@ -700,12 +700,11 @@ func (m hybridInputModel) View() string {
 // markers stay out of the buffer, so this line is the only place they surface.
 func (m hybridInputModel) renderAttachments(maxWidth int) string {
 	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
-	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
 	label := fmt.Sprintf("📎 %d image(s) attached · Backspace on an empty prompt removes one", len(m.attachments))
 	if len(m.attachments) == 1 {
 		label = "📎 1 image attached · Backspace on an empty prompt removes it"
 	}
-	return "  " + accent.Render(truncateANSIWidth(label, maxWidth-2)) + dim.Render("")
+	return "  " + accent.Render(truncateANSIWidth(label, maxWidth-2))
 }
 
 // maxQueueVisible bounds how many queued prompts are listed at once: the queue
