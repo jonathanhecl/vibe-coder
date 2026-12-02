@@ -57,7 +57,7 @@ func wireImageAttacher(ui tui.UI, slashCtx *slash.Ctx) {
 	if ui == nil || slashCtx == nil {
 		return
 	}
-	setter, ok := ui.(interface{ SetImageAttacher(func() (string, error)) })
+	setter, ok := ui.(tui.ImageAttacher)
 	if !ok {
 		return
 	}

@@ -335,7 +335,7 @@ func main() {
 	// collect keystrokes nobody reads. Keep it for runs that will enter the
 	// REPL, and leave the ESC monitor (cancellation) untouched.
 	if cfg.Prompt != "" && !shouldContinueInteractiveAfterPrompt(cfg, stdinIsTTY(), stdoutIsTTY()) {
-		if setter, ok := ui.(interface{ SetLiveCapture(bool) }); ok {
+		if setter, ok := ui.(tui.LiveCapture); ok {
 			setter.SetLiveCapture(false)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/terminal"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
+	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
 type toolExecutionMode struct {
@@ -70,16 +71,16 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	// working, not a new one. Both clocks are set before the ESC monitor turns
 	// the live box on, so its first paint already shows the right number.
 	if !continuation && !isContinuationMessage(userInput) {
-		if starter, ok := a.ui.(interface{ StartUserPrompt() }); ok {
-			starter.StartUserPrompt()
+		if clock, ok := a.ui.(tui.TurnClock); ok {
+			clock.StartUserPrompt()
 		}
 	}
 	// A new turn measures its own duration: restart the UI turn timer here so
 	// the "responded in" footer covers this request instead of the session.
 	a.ui.StartTurn()
 	defer func() {
-		if ender, ok := a.ui.(interface{ EndTurn() }); ok {
-			ender.EndTurn()
+		if clock, ok := a.ui.(tui.TurnClock); ok {
+			clock.EndTurn()
 		}
 	}()
 	if err := a.ui.StartESCMonitor(cancel); err != nil {

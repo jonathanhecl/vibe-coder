@@ -36,6 +36,28 @@ type UI interface {
 	CollapseAssistantOutput()
 }
 
+// ImageAttacher is implemented by a UI that can attach a clipboard image to the
+// prompt being typed (Ctrl+G). The runtime wires the clipboard through it; a UI
+// that does not implement it simply has no gesture.
+type ImageAttacher interface {
+	SetImageAttacher(attach func() (string, error))
+}
+
+// TurnClock is implemented by a UI that paints how long the current ask has
+// been running. StartUserPrompt restarts the clock because the user sent a new
+// prompt; EndTurn closes the span of the turn that just finished. Continuations
+// and auto-continue turns call neither, so the total keeps accumulating.
+type TurnClock interface {
+	StartUserPrompt()
+	EndTurn()
+}
+
+// LiveCapture is implemented by a UI whose run-time prompt box can be turned
+// off for a run that will never reach the composer (a one-shot -p).
+type LiveCapture interface {
+	SetLiveCapture(on bool)
+}
+
 // ContinuationEchoer is implemented by a UI that paints the bare-Enter resume
 // inside the user card instead of a loose line below it. Callers fall back to a
 // plain colored line when the active UI does not implement it.

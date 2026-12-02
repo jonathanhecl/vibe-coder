@@ -581,3 +581,38 @@ func TestHybridInputModelCtrlGAttachesAnImage(t *testing.T) {
 		t.Fatalf("attachments = %#v, want the image", cur.attachments)
 	}
 }
+
+// HybridUI keeps its PlainUI in a named field, so it does not inherit the
+// optional surfaces. A missing wrapper would silently disable the feature in
+// TUI mode (which is the default), so each one is forwarded explicitly and
+// checked here.
+func TestHybridUIForwardsOptionalHooks(t *testing.T) {
+	h := NewHybrid(&config.Config{HistoryFile: ""})
+	defer h.Stop()
+
+	called := false
+	h.SetImageAttacher(func() (string, error) {
+		called = true
+		return "[image mem=1]", nil
+	})
+	attach := h.plain.imageAttacher()
+	if attach == nil {
+		t.Fatal("SetImageAttacher did not reach the plain UI")
+	}
+	if marker, err := attach(); err != nil || !called || marker != "[image mem=1]" {
+		t.Fatalf("attach() = (%q, %v), called=%t", marker, err, called)
+	}
+
+	h.StartUserPrompt()
+	h.plain.capture.beginTurn()
+	h.plain.capture.turnStarted = time.Now().Add(-5 * time.Second)
+	h.EndTurn()
+	if h.plain.capture.totalElapsed <= 0 {
+		t.Fatal("EndTurn did not reach the capture clock")
+	}
+
+	h.SetLiveCapture(false)
+	if h.plain.liveCaptureAllowed() {
+		t.Fatal("SetLiveCapture did not reach the plain UI")
+	}
+}

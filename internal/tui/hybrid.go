@@ -131,6 +131,19 @@ func (h *HybridUI) StopESCMonitor() { h.plain.StopESCMonitor() }
 
 func (h *HybridUI) StartTurn() { h.plain.StartTurn() }
 
+// The optional surfaces below are forwarded explicitly: HybridUI holds its
+// PlainUI as a named field, so embedding does not promote these methods and a
+// missing wrapper would silently disable the feature in TUI mode.
+func (h *HybridUI) SetImageAttacher(attach func() (string, error)) {
+	h.plain.SetImageAttacher(attach)
+}
+
+func (h *HybridUI) StartUserPrompt() { h.plain.StartUserPrompt() }
+
+func (h *HybridUI) EndTurn() { h.plain.EndTurn() }
+
+func (h *HybridUI) SetLiveCapture(on bool) { h.plain.SetLiveCapture(on) }
+
 func (h *HybridUI) SeedHistory(entries []string) { h.plain.SeedHistory(entries) }
 
 func (h *HybridUI) SetPlanMode(enabled bool) {
@@ -483,7 +496,12 @@ func (h *HybridUI) EchoesAnswer() bool { return true }
 
 // Verify HybridUI exposes os.Stdin/Stdout cleanly even when unused directly.
 var _ = os.Stdin
-var _ UI = (*HybridUI)(nil)
+var (
+	_ UI            = (*HybridUI)(nil)
+	_ ImageAttacher = (*HybridUI)(nil)
+	_ TurnClock     = (*HybridUI)(nil)
+	_ LiveCapture   = (*HybridUI)(nil)
+)
 var _ OptionAsker = (*HybridUI)(nil)
 var _ StatusUpdater = (*HybridUI)(nil)
 var _ SlashCommandSetter = (*HybridUI)(nil)
