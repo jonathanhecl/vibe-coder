@@ -1145,3 +1145,83 @@ func (c *promptCapture) boxWidthLockedForTest() int {
 	}
 	return boxWidth
 }
+
+// The edit counter dedupes by file and sums the lines of every edit, so the
+// badge reads as "how many files and how many lines this ask touched".
+func TestCaptureEditCounterDedupesAndSums(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.noteFileEdit("/repo/a.go", 100, 5)
+	c.noteFileEdit("/repo/b.go", 21, 7)
+	c.noteFileEdit("/repo/a.go", 3, 0) // second edit of the same file
+
+	badge := c.editBadgeLocked()
+	for _, want := range []string{"2 files", "+124", "-12"} {
+		if !strings.Contains(badge, want) {
+			t.Fatalf("badge = %q, want it to contain %q", badge, want)
+		}
+	}
+	if strings.Contains(badge, "3 files") {
+		t.Fatalf("badge counted the file twice: %q", badge)
+	}
+	// A single file reads as "1 file".
+	c.startUserPrompt()
+	c.noteFileEdit("/repo/a.go", 1, 0)
+	if badge := c.editBadgeLocked(); !strings.Contains(badge, "1 file") || strings.Contains(badge, "1 files") {
+		t.Fatalf("badge = %q, want singular", badge)
+	}
+}
+
+// The counter lives on the bottom border next to the total clock, so the box
+// stays three rows tall.
+func TestCaptureEditBadgePaintsOnTheBottomBorder(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.startUserPrompt()
+	c.noteFileEdit("/repo/a.go", 121, 12)
+	c.beginTurn()
+	c.turnStarted = time.Now().Add(-65 * time.Second)
+
+	box, rows := c.boxLocked()
+	lines := strings.Split(box, "\n")
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, "1 file") || !strings.Contains(last, "+121") || !strings.Contains(last, "-12") {
+		t.Fatalf("bottom border = %q, want the edit counter", last)
+	}
+	if !strings.Contains(last, "total 1m05s") {
+		t.Fatalf("bottom border = %q, want the total clock on the right", last)
+	}
+	if rows != len(lines) || !strings.HasSuffix(last, "╯") {
+		t.Fatalf("bottom border did not close the box: %q", last)
+	}
+	for _, line := range lines {
+		if got := displayWidth(line); got != c.boxWidthLockedForTest() {
+			t.Fatalf("line width = %d, want %d: %q", got, c.boxWidthLockedForTest(), line)
+		}
+	}
+}
+
+// A new prompt clears the counter, and the summary consumes it.
+func TestCaptureEditCounterResets(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.noteFileEdit("/repo/a.go", 5, 0)
+	c.startUserPrompt()
+	if badge := c.editBadgeLocked(); badge != "" {
+		t.Fatalf("badge = %q after a new prompt, want empty", badge)
+	}
+
+	c.noteFileEdit("/repo/a.go", 5, 0)
+	files, added, removed := c.takeEditStats()
+	if len(files) != 1 || added != 5 || removed != 0 {
+		t.Fatalf("takeEditStats = (%v, +%d, -%d)", files, added, removed)
+	}
+	if files, _, _ := c.takeEditStats(); len(files) != 0 {
+		t.Fatalf("a second take returned %v, want the counter consumed", files)
+	}
+}

@@ -618,4 +618,15 @@ func TestHybridUIForwardsOptionalHooks(t *testing.T) {
 	if h.plain.liveCaptureAllowed() {
 		t.Fatal("SetLiveCapture did not reach the plain UI")
 	}
+
+	h.NoteFileEdit("/repo/x.go", 3, 1)
+	if files, added, removed := h.plain.capture.takeEditStats(); len(files) != 1 || added != 3 || removed != 1 {
+		t.Fatalf("NoteFileEdit did not reach the capture: %v +%d -%d", files, added, removed)
+	}
+	// ShowEditSummary prints to stdout, so the counter is what is asserted.
+	h.NoteFileEdit("/repo/y.go", 1, 0)
+	h.ShowEditSummary()
+	if files, _, _ := h.plain.capture.takeEditStats(); len(files) != 0 {
+		t.Fatal("ShowEditSummary did not consume the counter")
+	}
 }

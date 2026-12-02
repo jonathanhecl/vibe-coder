@@ -144,6 +144,12 @@ func (h *HybridUI) EndTurn() { h.plain.EndTurn() }
 
 func (h *HybridUI) SetLiveCapture(on bool) { h.plain.SetLiveCapture(on) }
 
+func (h *HybridUI) NoteFileEdit(path string, added, removed int) {
+	h.plain.NoteFileEdit(path, added, removed)
+}
+
+func (h *HybridUI) ShowEditSummary() { h.plain.ShowEditSummary() }
+
 func (h *HybridUI) SeedHistory(entries []string) { h.plain.SeedHistory(entries) }
 
 func (h *HybridUI) SetPlanMode(enabled bool) {
@@ -501,6 +507,8 @@ var (
 	_ ImageAttacher = (*HybridUI)(nil)
 	_ TurnClock     = (*HybridUI)(nil)
 	_ LiveCapture   = (*HybridUI)(nil)
+	_ EditTracker   = (*HybridUI)(nil)
+	_ EditSummary   = (*HybridUI)(nil)
 )
 var _ OptionAsker = (*HybridUI)(nil)
 var _ StatusUpdater = (*HybridUI)(nil)

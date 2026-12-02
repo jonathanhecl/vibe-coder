@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,16 @@ type UI interface {
 	CollapseAssistantOutput()
 }
 
+var (
+	// The concrete plain renderer implements every optional surface it declares,
+	// so a signature drift breaks the build instead of the feature.
+	_ ImageAttacher = (*PlainUI)(nil)
+	_ TurnClock     = (*PlainUI)(nil)
+	_ LiveCapture   = (*PlainUI)(nil)
+	_ EditTracker   = (*PlainUI)(nil)
+	_ EditSummary   = (*PlainUI)(nil)
+)
+
 // ImageAttacher is implemented by a UI that can attach a clipboard image to the
 // prompt being typed (Ctrl+G). The runtime wires the clipboard through it; a UI
 // that does not implement it simply has no gesture.
@@ -56,6 +67,19 @@ type TurnClock interface {
 // off for a run that will never reach the composer (a one-shot -p).
 type LiveCapture interface {
 	SetLiveCapture(on bool)
+}
+
+// EditTracker is implemented by a UI that counts the files and lines the agent
+// changed during the current ask, for the live counter on the prompt box and the
+// summary printed when the turn ends. Paths are absolute.
+type EditTracker interface {
+	NoteFileEdit(path string, added, removed int)
+}
+
+// EditSummary is implemented by a UI that prints the edited-files summary when
+// a turn ends, consuming the counter.
+type EditSummary interface {
+	ShowEditSummary()
 }
 
 // ContinuationEchoer is implemented by a UI that paints the bare-Enter resume
@@ -292,6 +316,88 @@ func (u *PlainUI) liveCaptureAllowed() bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return !u.captureDenied
+}
+
+// NoteFileEdit records one file's added and removed lines for the live counter
+// and the end-of-turn summary.
+func (u *PlainUI) NoteFileEdit(path string, added, removed int) {
+	u.capture.noteFileEdit(path, added, removed)
+}
+
+// ShowEditSummary prints what the turn changed: how many files, how many lines
+// each way, and the file names. Nothing is printed when no file changed.
+func (u *PlainUI) ShowEditSummary() {
+	files, added, removed := u.capture.takeEditStats()
+	if len(files) == 0 {
+		return
+	}
+	st := u.style
+	label := fmt.Sprintf("%d file", len(files))
+	if len(files) != 1 {
+		label = fmt.Sprintf("%d files", len(files))
+	}
+	var counts []string
+	if added > 0 {
+		counts = append(counts, st.Green(fmt.Sprintf("+%d", added)))
+	}
+	if removed > 0 {
+		counts = append(counts, st.Red(fmt.Sprintf("-%d", removed)))
+	}
+	line := "✎ " + st.Dim(label+" edited")
+	if len(counts) > 0 {
+		line += " · " + strings.Join(counts, " ")
+	}
+
+	names := editFileNames(u.cfgCwd(), files)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.flushPendingToolLocked()
+	u.endAssistantLineLocked()
+	if width := terminalColumns(u.out); width > 2 {
+		line = truncateANSIWidth(line, width-2)
+		if names != "" {
+			names = truncateANSIWidth(names, width-2)
+		}
+	}
+	fmt.Fprintln(u.out, line)
+	if names != "" {
+		fmt.Fprintln(u.out, "  "+st.Dim(names))
+	}
+}
+
+// editFileNames renders the edited files relative to the workspace, with a
+// compact tail when the list is long.
+func editFileNames(cwd string, files []string) string {
+	const maxNames = 6
+	shown := files
+	extra := 0
+	if len(shown) > maxNames {
+		shown = shown[:maxNames]
+		extra = len(files) - maxNames
+	}
+	names := make([]string, 0, len(shown))
+	for _, path := range shown {
+		name := path
+		if cwd != "" {
+			if rel, err := filepath.Rel(cwd, path); err == nil && !strings.HasPrefix(rel, "..") {
+				name = rel
+			}
+		}
+		names = append(names, name)
+	}
+	out := strings.Join(names, " · ")
+	if extra > 0 {
+		out += fmt.Sprintf(" · +%d more", extra)
+	}
+	return out
+}
+
+// cfgCwd is the workspace the counter renders paths against.
+func (u *PlainUI) cfgCwd() string {
+	if u == nil || u.cfg == nil {
+		return ""
+	}
+	return u.cfg.Cwd
 }
 
 // SetImageAttacher wires the Ctrl+V clipboard image gesture. attach returns the

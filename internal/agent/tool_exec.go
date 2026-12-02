@@ -114,7 +114,11 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 		return tools.Result{Output: deny, IsError: true}, outcome, nil
 	}
 
+	var baseline editBaseline
 	if toolName == "Write" || toolName == "Edit" {
+		// Snapshot the file for the edit counter before it changes; the
+		// checkpoint below snapshots its own copy for undo.
+		baseline = newEditBaseline(asString(toolParams["file_path"]))
 		// Create a checkpoint before mutating files so failed edits can be
 		// inspected or rolled back by the user outside the agent loop.
 		// The snapshot covers only the edited file; the working tree stays put.
@@ -168,6 +172,11 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 			if err := a.cp.Discard(); err != nil {
 				logger.Errorf("Failed to discard unfinished checkpoint for %s: %v", toolName, err)
 			}
+		}
+		if !result.IsError {
+			// Count the change only after the tool succeeded: a rejected or
+			// failed edit never touched the file.
+			baseline.report(a.ui)
 		}
 	}
 	logger.Infof("Tool %s Execute completed. is_error=%t, output_len=%d", toolName, result.IsError, len(result.Output))

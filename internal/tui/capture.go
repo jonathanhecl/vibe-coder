@@ -68,6 +68,11 @@ type promptCapture struct {
 	totalElapsed time.Duration
 	turnStarted  time.Time
 	turnActive   bool
+	// editStats counts the files and lines the agent changed for the current
+	// ask. Files are keyed by absolute path; editOrder keeps the first-seen
+	// order so the end-of-turn summary reads chronologically.
+	editOrder []string
+	editLines map[string]editLineStat
 	// commands holds slash commands typed while the turn runs. They are not
 	// prompts for the model: the agent loop runs them at the next safe point.
 	commands []string
@@ -128,14 +133,84 @@ func (c *promptCapture) setRaw(w io.Writer, st Style) {
 	c.style = st
 }
 
-// startUserPrompt restarts the total clock: the user just sent a prompt. A
-// continuation of the same prompt must not call this.
+// editLineStat is one file's contribution to the edit counter.
+type editLineStat struct {
+	added   int
+	removed int
+}
+
+// startUserPrompt restarts the total clock and the edit counter: the user just
+// sent a prompt. A continuation of the same prompt must not call this.
 func (c *promptCapture) startUserPrompt() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.totalElapsed = 0
 	c.turnStarted = time.Time{}
 	c.turnActive = false
+	c.editOrder = nil
+	c.editLines = nil
+}
+
+// noteFileEdit records what one edit changed in a file. A file counts once no
+// matter how many edits it took; its lines add up.
+func (c *promptCapture) noteFileEdit(path string, added, removed int) {
+	if strings.TrimSpace(path) == "" || (added == 0 && removed == 0) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.editLines == nil {
+		c.editLines = make(map[string]editLineStat)
+	}
+	stat, seen := c.editLines[path]
+	if !seen {
+		c.editOrder = append(c.editOrder, path)
+	}
+	stat.added += added
+	stat.removed += removed
+	c.editLines[path] = stat
+}
+
+// editTotalsLocked is the number of changed files and their line counts.
+func (c *promptCapture) editTotalsLocked() (files, added, removed int) {
+	for _, stat := range c.editLines {
+		added += stat.added
+		removed += stat.removed
+	}
+	return len(c.editOrder), added, removed
+}
+
+// takeEditStats returns the files edited so far (in first-seen order) and their
+// totals, then clears them: the end-of-turn summary consumes the counter.
+func (c *promptCapture) takeEditStats() (files []string, added, removed int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	files = append([]string(nil), c.editOrder...)
+	_, added, removed = c.editTotalsLocked()
+	c.editOrder = nil
+	c.editLines = nil
+	return files, added, removed
+}
+
+// editBadgeLocked renders the edit counter for the box's bottom-left corner:
+// "3 files +121 -12", or "" when nothing was edited yet.
+func (c *promptCapture) editBadgeLocked() string {
+	files, added, removed := c.editTotalsLocked()
+	if files == 0 {
+		return ""
+	}
+	label := "1 file"
+	if files != 1 {
+		label = fmt.Sprintf("%d files", files)
+	}
+	parts := []string{captureTotalStyle.Render(label)}
+	if added > 0 {
+		parts = append(parts, captureEditAddStyle.Render(fmt.Sprintf("+%d", added)))
+	}
+	if removed > 0 {
+		parts = append(parts, captureEditRemoveStyle.Render(fmt.Sprintf("-%d", removed)))
+	}
+	return strings.Join(parts, " ")
 }
 
 // beginTurn opens one turn span of the current prompt. The clock keeps
@@ -1094,6 +1169,9 @@ var (
 	// captureTotalStyle is the total clock on the box's bottom border: dim, so
 	// it reads as chrome next to the phase tag and the task.
 	captureTotalStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	// The edit counter mirrors a diff: added lines in green, removed in red.
+	captureEditAddStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	captureEditRemoveStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
 )
 
 // footerLocked renders the pending prompts and slash commands above the input
@@ -1262,7 +1340,7 @@ func (c *promptCapture) boxLocked() (string, int) {
 	if c.task != "" {
 		task = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true).Render(c.task)
 	}
-	box := renderBoxWithBottomTitle(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked(), task, c.totalTitleLocked())
+	box := renderBoxWithBottomTitles(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked(), task, c.editBadgeLocked(), c.totalTitleLocked())
 	return box, strings.Count(box, "\n") + 1
 }
 

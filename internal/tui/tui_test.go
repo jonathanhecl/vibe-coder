@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
 func TestAskPermissionReadsLineWhenRawModeUnavailable(t *testing.T) {
@@ -600,5 +602,45 @@ func TestInteractiveInputCtrlGInsertsAnImageChip(t *testing.T) {
 	}
 	if got != "[image mem=img11]" {
 		t.Fatalf("returned %q, want the marker", got)
+	}
+}
+
+// The end-of-turn summary reports what the turn changed and consumes the
+// counter, so the next turn starts from zero.
+func TestPlainUIShowEditSummary(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var out bytes.Buffer
+	u := &PlainUI{out: &out, style: NewStyleForTest(false), cfg: &config.Config{Cwd: dir}}
+
+	u.NoteFileEdit(filepath.Join(dir, "a.go"), 100, 5)
+	u.NoteFileEdit(filepath.Join(dir, "b.go"), 21, 7)
+	u.ShowEditSummary()
+
+	got := out.String()
+	for _, want := range []string{"2 files edited", "+121", "-12", "a.go · b.go"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("summary = %q, want it to contain %q", got, want)
+		}
+	}
+
+	out.Reset()
+	u.ShowEditSummary()
+	if got := out.String(); got != "" {
+		t.Fatalf("a second summary printed %q, want nothing", got)
+	}
+}
+
+// With nothing edited the summary is silent, not a "0 files" line after every
+// read-only turn.
+func TestPlainUIShowEditSummarySilentWhenNothingChanged(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	u := &PlainUI{out: &out, style: NewStyleForTest(false)}
+
+	u.ShowEditSummary()
+
+	if out.Len() != 0 {
+		t.Fatalf("summary = %q, want nothing", out.String())
 	}
 }

@@ -41,6 +41,7 @@ func runInitialPrompt(rootCtx context.Context, cfg *config.Config, ag *agent.Age
 	if err := runPrompt(rootCtx, ag, ui, cfg.Prompt); err != nil {
 		return false, err
 	}
+	showEditSummary(ui)
 	if cfg == nil || !cfg.Temporal {
 		if err := sess.Save(); err != nil {
 			return false, fmt.Errorf("failed to save session: %w", err)
@@ -379,6 +380,7 @@ func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.S
 				err, ag.CanResume(), ag.PendingTodoCount(), ag.InPlanMode(), ag.InReviewMode(),
 				ag.StaleChecklist(time.Now()), ag.LastStopReason())
 		}
+		showEditSummary(ui)
 		reportPendingWork(ag, ui)
 		return err
 	}
@@ -425,8 +427,18 @@ func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.S
 		}
 	}
 	ag.DrainQueuedCommands()
+	showEditSummary(ui)
 	reportPendingWork(ag, ui)
 	return err
+}
+
+// showEditSummary prints the files and lines the turn changed. It runs before
+// the pending-work report so "what was done" reads before "what is left", and
+// it is silent when nothing was edited.
+func showEditSummary(ui tui.UI) {
+	if s, ok := ui.(tui.EditSummary); ok {
+		s.ShowEditSummary()
+	}
 }
 
 // runPrompt runs one user prompt and then honours any mission the agent

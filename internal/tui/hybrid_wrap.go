@@ -539,13 +539,13 @@ func renderBoxWithTitle(lines []string, borderStyle lipgloss.Style, boxWidth int
 // checklist task ("3/5 fix the parser"), so the task sits in the corner while
 // the phase and its clock stay on the left.
 func renderBoxWithTitles(lines []string, borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle string) string {
-	return renderBoxWithBottomTitle(lines, borderStyle, boxWidth, leftTitle, rightTitle, "")
+	return renderBoxWithBottomTitles(lines, borderStyle, boxWidth, leftTitle, rightTitle, "", "")
 }
 
-// renderBoxWithBottomTitle is renderBoxWithTitles with an optional label on the
-// bottom border, used by the live prompt box to show the total elapsed time
-// without adding a row.
-func renderBoxWithBottomTitle(lines []string, borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle, bottomTitle string) string {
+// renderBoxWithBottomTitles is renderBoxWithTitles with optional labels on the
+// bottom border, used by the live prompt box for the edit counter (left) and
+// the total elapsed time (right) without adding a row.
+func renderBoxWithBottomTitles(lines []string, borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle, bottomLeft, bottomRight string) string {
 	innerWidth := boxWidth - 4 // "│ " + content + " │"
 	if innerWidth < 2 {
 		innerWidth = 2
@@ -553,7 +553,7 @@ func renderBoxWithBottomTitle(lines []string, borderStyle lipgloss.Style, boxWid
 	}
 
 	top := renderTopBorder(borderStyle, boxWidth, leftTitle, rightTitle)
-	bottom := renderBottomBorder(borderStyle, boxWidth, "", bottomTitle)
+	bottom := renderBottomBorder(borderStyle, boxWidth, bottomLeft, bottomRight)
 	leftRail := borderStyle.Render("│")
 	rightRail := borderStyle.Render("│")
 
@@ -591,9 +591,10 @@ func renderBoxWithBottomTitle(lines []string, borderStyle lipgloss.Style, boxWid
 	return b.String()
 }
 
-// renderBottomBorder draws the bottom border with optional labels. It mirrors
-// renderTopBorder, including the exact-width guarantee: the right label shrinks
-// first, then the left one.
+// renderBottomBorder draws the bottom border with optional labels and the same
+// exact-width guarantee as renderTopBorder. Here the LEFT label shrinks first:
+// the right corner carries the total clock, which stays legible longer than the
+// edit counter next to it.
 func renderBottomBorder(borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle string) string {
 	avail := boxWidth - 2
 	left := strings.TrimSpace(leftTitle)
@@ -606,18 +607,6 @@ func renderBottomBorder(borderStyle lipgloss.Style, boxWidth int, leftTitle, rig
 	if right != "" {
 		rightPart = 3 + displayWidth(right)
 	}
-	for leftPart+rightPart > avail-1 && right != "" {
-		over := leftPart + rightPart - (avail - 1)
-		target := displayWidth(right) - over
-		if target < 0 {
-			target = 0
-		}
-		right = truncateANSIWidth(right, target)
-		rightPart = 0
-		if right != "" {
-			rightPart = 3 + displayWidth(right)
-		}
-	}
 	for leftPart+rightPart > avail-1 && left != "" {
 		over := leftPart + rightPart - (avail - 1)
 		target := displayWidth(left) - over
@@ -628,6 +617,18 @@ func renderBottomBorder(borderStyle lipgloss.Style, boxWidth int, leftTitle, rig
 		leftPart = 0
 		if left != "" {
 			leftPart = 3 + displayWidth(left)
+		}
+	}
+	for leftPart+rightPart > avail-1 && right != "" {
+		over := leftPart + rightPart - (avail - 1)
+		target := displayWidth(right) - over
+		if target < 0 {
+			target = 0
+		}
+		right = truncateANSIWidth(right, target)
+		rightPart = 0
+		if right != "" {
+			rightPart = 3 + displayWidth(right)
 		}
 	}
 	gap := avail - leftPart - rightPart

@@ -74,6 +74,26 @@ func unifiedDiff(a, b string) string {
 	return sb.String()
 }
 
+// LineDelta reports how many lines a change added and removed, using the same
+// diff the Edit preview shows: a replaced block counts as all its old lines
+// removed plus all its new lines added. It is what the UI's "+121 -12" counter
+// reports, so the numbers match what the user saw in the card.
+func LineDelta(before, after string) (added, removed int) {
+	diff := unifiedDiff(before, after)
+	if diff == "" {
+		return 0, 0
+	}
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+"):
+			added++
+		case strings.HasPrefix(line, "-"):
+			removed++
+		}
+	}
+	return added, removed
+}
+
 // lineSeparator returns the dominant newline sequence in s.
 func lineSeparator(s string) string {
 	crlf := strings.Count(s, "\r\n")
