@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -1072,4 +1073,75 @@ func TestCaptureCtrlGAttachesAnImage(t *testing.T) {
 	if len(queue) != 1 || queue[0].Text != "mira\n\n[image mem=img6]" {
 		t.Fatalf("queue = %#v, want the prompt plus the marker", queue)
 	}
+}
+
+// The total clock keeps adding turn spans for the same prompt and only restarts
+// when the user sends a new one.
+func TestCaptureTotalClockAccumulatesAcrossTurns(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.startUserPrompt()
+	c.beginTurn()
+	c.turnStarted = time.Now().Add(-30 * time.Second) // this turn has run 30s
+	c.endTurn()
+	if got := c.totalElapsed; got < 29*time.Second || got > 32*time.Second {
+		t.Fatalf("totalElapsed = %v, want ~30s", got)
+	}
+
+	// A continuation opens a new turn: its own span is added, the previous one
+	// stays in the total.
+	c.beginTurn()
+	c.turnStarted = time.Now().Add(-10 * time.Second)
+	title := c.totalTitleLocked()
+	if !strings.Contains(title, "40s") {
+		t.Fatalf("total title = %q, want 40s", title)
+	}
+	c.endTurn()
+
+	// A brand new user prompt starts over.
+	c.startUserPrompt()
+	if c.totalElapsed != 0 {
+		t.Fatalf("totalElapsed = %v after a new prompt, want 0", c.totalElapsed)
+	}
+	if title := c.totalTitleLocked(); title != "" {
+		t.Fatalf("total title = %q, want none before the turn starts", title)
+	}
+}
+
+// The total is painted on the bottom border, so it does not cost a row.
+func TestCaptureTotalClockPaintsOnTheBottomBorder(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.startUserPrompt()
+	c.beginTurn()
+	c.turnStarted = time.Now().Add(-90 * time.Second)
+
+	box, _ := c.boxLocked()
+	lines := strings.Split(box, "\n")
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, "total 1m30s") {
+		t.Fatalf("bottom border = %q, want the total clock", last)
+	}
+	if !strings.HasSuffix(last, "╯") {
+		t.Fatalf("bottom border does not close the box: %q", last)
+	}
+	if w := displayWidth(last); w != c.boxWidthLockedForTest() {
+		t.Fatalf("bottom border width = %d, want the box width %d", w, c.boxWidthLockedForTest())
+	}
+}
+
+// boxWidthLockedForTest mirrors the width rule in boxLocked for the assertions.
+func (c *promptCapture) boxWidthLockedForTest() int {
+	cols := c.colsLocked()
+	boxWidth := cols - 2
+	if boxWidth < 12 {
+		boxWidth = cols
+		if boxWidth < 6 {
+			boxWidth = 6
+		}
+	}
+	return boxWidth
 }

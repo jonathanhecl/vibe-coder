@@ -81,13 +81,17 @@ func (fakeClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.C
 }
 
 type fakeUI struct {
-	calls      int
-	startTurns int
+	calls       int
+	startTurns  int
+	userPrompts int
+	endTurns    int
 }
 
 func (f *fakeUI) StartESCMonitor(func()) error { return nil }
 func (f *fakeUI) StopESCMonitor()              {}
 func (f *fakeUI) StartTurn()                   { f.startTurns++ }
+func (f *fakeUI) StartUserPrompt()             { f.userPrompts++ }
+func (f *fakeUI) EndTurn()                     { f.endTurns++ }
 func (f *fakeUI) SetPlanMode(bool)             {}
 func (f *fakeUI) StreamAssistant(string)       {}
 func (f *fakeUI) EndAssistant(tui.TurnUsage)   {}

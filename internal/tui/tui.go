@@ -370,10 +370,21 @@ func (u *PlainUI) SeedHistory(entries []string) {
 // once per turn, before the agent starts working.
 func (u *PlainUI) StartTurn() {
 	u.capture.setPhase(phaseIdle, "")
+	u.capture.beginTurn()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.turnStart = time.Now()
 }
+
+// StartUserPrompt restarts the total clock painted on the live prompt box: the
+// user just sent a prompt. Auto-continue turns and checkpoint resumes do not
+// call it, so their time adds up instead of starting over.
+func (u *PlainUI) StartUserPrompt() { u.capture.startUserPrompt() }
+
+// EndTurn closes the span of the turn that just finished, so the idle gap until
+// the next turn (a checkpoint resume later, for example) is not counted in the
+// total clock.
+func (u *PlainUI) EndTurn() { u.capture.endTurn() }
 
 // SetPlanMode switches UI accent colors for role labels between plan/build.
 func (u *PlainUI) SetPlanMode(enabled bool) {

@@ -539,6 +539,13 @@ func renderBoxWithTitle(lines []string, borderStyle lipgloss.Style, boxWidth int
 // checklist task ("3/5 fix the parser"), so the task sits in the corner while
 // the phase and its clock stay on the left.
 func renderBoxWithTitles(lines []string, borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle string) string {
+	return renderBoxWithBottomTitle(lines, borderStyle, boxWidth, leftTitle, rightTitle, "")
+}
+
+// renderBoxWithBottomTitle is renderBoxWithTitles with an optional label on the
+// bottom border, used by the live prompt box to show the total elapsed time
+// without adding a row.
+func renderBoxWithBottomTitle(lines []string, borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle, bottomTitle string) string {
 	innerWidth := boxWidth - 4 // "│ " + content + " │"
 	if innerWidth < 2 {
 		innerWidth = 2
@@ -546,7 +553,7 @@ func renderBoxWithTitles(lines []string, borderStyle lipgloss.Style, boxWidth in
 	}
 
 	top := renderTopBorder(borderStyle, boxWidth, leftTitle, rightTitle)
-	bottom := borderStyle.Render("╰" + strings.Repeat("─", boxWidth-2) + "╯")
+	bottom := renderBottomBorder(borderStyle, boxWidth, "", bottomTitle)
 	leftRail := borderStyle.Render("│")
 	rightRail := borderStyle.Render("│")
 
@@ -581,6 +588,69 @@ func renderBoxWithTitles(lines []string, borderStyle lipgloss.Style, boxWidth in
 	}
 
 	b.WriteString(bottom)
+	return b.String()
+}
+
+// renderBottomBorder draws the bottom border with optional labels. It mirrors
+// renderTopBorder, including the exact-width guarantee: the right label shrinks
+// first, then the left one.
+func renderBottomBorder(borderStyle lipgloss.Style, boxWidth int, leftTitle, rightTitle string) string {
+	avail := boxWidth - 2
+	left := strings.TrimSpace(leftTitle)
+	right := strings.TrimSpace(rightTitle)
+
+	leftPart, rightPart := 0, 0
+	if left != "" {
+		leftPart = 3 + displayWidth(left)
+	}
+	if right != "" {
+		rightPart = 3 + displayWidth(right)
+	}
+	for leftPart+rightPart > avail-1 && right != "" {
+		over := leftPart + rightPart - (avail - 1)
+		target := displayWidth(right) - over
+		if target < 0 {
+			target = 0
+		}
+		right = truncateANSIWidth(right, target)
+		rightPart = 0
+		if right != "" {
+			rightPart = 3 + displayWidth(right)
+		}
+	}
+	for leftPart+rightPart > avail-1 && left != "" {
+		over := leftPart + rightPart - (avail - 1)
+		target := displayWidth(left) - over
+		if target < 0 {
+			target = 0
+		}
+		left = truncateANSIWidth(left, target)
+		leftPart = 0
+		if left != "" {
+			leftPart = 3 + displayWidth(left)
+		}
+	}
+	gap := avail - leftPart - rightPart
+	if gap < 0 {
+		gap = 0
+	}
+
+	var b strings.Builder
+	b.WriteString(borderStyle.Render("╰"))
+	if left != "" {
+		b.WriteString(borderStyle.Render("─"))
+		b.WriteString(" ")
+		b.WriteString(left)
+		b.WriteString(" ")
+	}
+	b.WriteString(borderStyle.Render(strings.Repeat("─", gap)))
+	if right != "" {
+		b.WriteString(" ")
+		b.WriteString(right)
+		b.WriteString(" ")
+		b.WriteString(borderStyle.Render("─"))
+	}
+	b.WriteString(borderStyle.Render("╯"))
 	return b.String()
 }
 

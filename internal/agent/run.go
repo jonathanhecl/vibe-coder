@@ -64,13 +64,28 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	ctx, cancel := context.WithCancel(rootCtx)
 	defer cancel()
 	defer terminal.DefaultManager().TerminateAll()
+	// A turn that carries a real user prompt restarts the total clock the live
+	// prompt box shows. Auto-continue, checkpoint resumes and typed "continue"
+	// shorthands keep the clock running: they are the same request still
+	// working, not a new one. Both clocks are set before the ESC monitor turns
+	// the live box on, so its first paint already shows the right number.
+	if !continuation && !isContinuationMessage(userInput) {
+		if starter, ok := a.ui.(interface{ StartUserPrompt() }); ok {
+			starter.StartUserPrompt()
+		}
+	}
+	// A new turn measures its own duration: restart the UI turn timer here so
+	// the "responded in" footer covers this request instead of the session.
+	a.ui.StartTurn()
+	defer func() {
+		if ender, ok := a.ui.(interface{ EndTurn() }); ok {
+			ender.EndTurn()
+		}
+	}()
 	if err := a.ui.StartESCMonitor(cancel); err != nil {
 		return err
 	}
 	defer a.ui.StopESCMonitor()
-	// A new turn measures its own duration: restart the UI turn timer here so
-	// the "responded in" footer covers this request instead of the session.
-	a.ui.StartTurn()
 	// Persist the checklist/task state and the continuation cursor at the end
 	// of every turn so a crash or restart never loses where the work stopped.
 	defer func() {

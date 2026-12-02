@@ -60,6 +60,14 @@ type promptCapture struct {
 	// attach reads a clipboard image and returns its marker. Nil when the
 	// runtime has no clipboard attachment wired.
 	attach func() (string, error)
+	// totalElapsed is the work time accumulated for the current chain of turns,
+	// measured from the user's last prompt. Auto-continue and checkpoint
+	// resumes add to it instead of restarting it; only a new user prompt
+	// resets it. turnStarted/turnActive cover the turn in flight, so the
+	// painted total is totalElapsed + time since turnStarted.
+	totalElapsed time.Duration
+	turnStarted  time.Time
+	turnActive   bool
 	// commands holds slash commands typed while the turn runs. They are not
 	// prompts for the model: the agent loop runs them at the next safe point.
 	commands []string
@@ -118,6 +126,57 @@ func (c *promptCapture) setRaw(w io.Writer, st Style) {
 	defer c.mu.Unlock()
 	c.raw = w
 	c.style = st
+}
+
+// startUserPrompt restarts the total clock: the user just sent a prompt. A
+// continuation of the same prompt must not call this.
+func (c *promptCapture) startUserPrompt() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.totalElapsed = 0
+	c.turnStarted = time.Time{}
+	c.turnActive = false
+}
+
+// beginTurn opens one turn span of the current prompt. The clock keeps
+// accumulating across turns, so auto-continue and checkpoint resumes only add
+// their own span.
+func (c *promptCapture) beginTurn() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.turnActive && !c.turnStarted.IsZero() {
+		c.totalElapsed += time.Since(c.turnStarted)
+	}
+	c.turnStarted = time.Now()
+	c.turnActive = true
+}
+
+// endTurn folds the span of the turn that just finished into the total, so the
+// idle gap before the next turn is not counted.
+func (c *promptCapture) endTurn() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.turnActive || c.turnStarted.IsZero() {
+		return
+	}
+	c.totalElapsed += time.Since(c.turnStarted)
+	c.turnStarted = time.Time{}
+	c.turnActive = false
+}
+
+// totalTitleLocked renders the total elapsed time for the bottom border of the
+// live box, or "" when no prompt has started the clock yet.
+func (c *promptCapture) totalTitleLocked() string {
+	total := c.totalElapsed
+	if c.turnActive && !c.turnStarted.IsZero() {
+		total += time.Since(c.turnStarted)
+	}
+	if total <= 0 && !c.turnActive {
+		return ""
+	}
+	// Plain text, no clock emoji: U+23F1 is double-width in some fonts, which
+	// would shift the right corner of the border by a cell.
+	return captureTotalStyle.Render("total " + formatElapsed(total))
 }
 
 // setAttacher installs the Ctrl+V clipboard image callback. It is set once at
@@ -1032,6 +1091,9 @@ var (
 	captureQueueTextStyle          = lipgloss.NewStyle().Foreground(lipgloss.Color("28"))
 	captureQueuePriorityIndexStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
 	captureQueuePriorityTextStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true)
+	// captureTotalStyle is the total clock on the box's bottom border: dim, so
+	// it reads as chrome next to the phase tag and the task.
+	captureTotalStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
 )
 
 // footerLocked renders the pending prompts and slash commands above the input
@@ -1200,7 +1262,7 @@ func (c *promptCapture) boxLocked() (string, int) {
 	if c.task != "" {
 		task = lipgloss.NewStyle().Foreground(lipgloss.Color("220")).Bold(true).Render(c.task)
 	}
-	box := renderBoxWithTitles(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked(), task)
+	box := renderBoxWithBottomTitle(wrapped, lipgloss.NewStyle().Foreground(lipgloss.Color("42")), boxWidth, c.phaseTitleLocked(), task, c.totalTitleLocked())
 	return box, strings.Count(box, "\n") + 1
 }
 
