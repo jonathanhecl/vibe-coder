@@ -40,7 +40,7 @@ func NewMarkdownRenderer(style Style) *MarkdownRenderer {
 }
 
 // NewRichMarkdownRenderer enables syntax-aware code block rendering intended
-// for the rich UI mode.
+// for the hybrid TUI.
 func NewRichMarkdownRenderer(style Style) *MarkdownRenderer {
 	return &MarkdownRenderer{style: style, rich: true}
 }

@@ -360,13 +360,13 @@ func TestLoadUIModePrecedence(t *testing.T) {
 
 	t.Setenv("LOCALAPPDATA", filepath.Join(tmp, "localapp"))
 	t.Setenv("VIBE_CODER_CONFIG", configFile)
-	t.Setenv("VIBE_CODER_UI", "rich")
+	t.Setenv("VIBE_CODER_UI", "tui")
 
 	fromEnv, err := Load(nil)
 	if err != nil {
 		t.Fatalf("load config from env: %v", err)
 	}
-	if fromEnv.UI != "rich" {
+	if fromEnv.UI != "tui" {
 		t.Fatalf("expected env UI override, got %q", fromEnv.UI)
 	}
 
@@ -376,6 +376,32 @@ func TestLoadUIModePrecedence(t *testing.T) {
 	}
 	if fromCLI.UI != "plain" {
 		t.Fatalf("expected cli UI override, got %q", fromCLI.UI)
+	}
+
+	// -cli wins over the configured mode so the classic prompt is one flag away
+	// even when the config (or the env) asks for the TUI.
+	fromFlag, err := Load([]string{"-cli"})
+	if err != nil {
+		t.Fatalf("load config from -cli: %v", err)
+	}
+	if fromFlag.UI != "plain" {
+		t.Fatalf("-cli: got %q, want plain", fromFlag.UI)
+	}
+}
+
+// The hybrid TUI is the default mode: a config with no UI line gets it.
+func TestLoadUIModeDefaultsToTUI(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("LOCALAPPDATA", tmp)
+	t.Setenv("VIBE_CODER_CONFIG", filepath.Join(tmp, "vibe-coder.env"))
+	t.Setenv("VIBE_CODER_UI", "")
+
+	cfg, err := Load(nil)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.UI != "tui" {
+		t.Fatalf("default UI = %q, want tui", cfg.UI)
 	}
 }
 
@@ -833,7 +859,6 @@ func TestNormalizeAndLoadUIModeAliases(t *testing.T) {
 		{"cli", "plain"},
 		{"tui", "tui"},
 		{"hybrid", "tui"},
-		{"rich", "rich"},
 	}
 	for _, tc := range cases {
 		tmp := t.TempDir()
@@ -846,6 +871,22 @@ func TestNormalizeAndLoadUIModeAliases(t *testing.T) {
 		if cfg.UI != tc.want {
 			t.Fatalf("--ui %s: got %q, want %q", tc.flag, cfg.UI, tc.want)
 		}
+	}
+}
+
+// The removed modes must be rejected with a message that says so, instead of
+// silently falling back to another renderer.
+func TestUIModeRemovedRichIsRejected(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("LOCALAPPDATA", tmp)
+	t.Setenv("VIBE_CODER_CONFIG", filepath.Join(tmp, "vibe-coder.env"))
+
+	_, err := Load([]string{"--ui", "rich"})
+	if err == nil {
+		t.Fatal("--ui rich must fail")
+	}
+	if !strings.Contains(err.Error(), "removed") {
+		t.Fatalf("error = %v, want it to say the mode was removed", err)
 	}
 }
 

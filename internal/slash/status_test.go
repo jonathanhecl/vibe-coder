@@ -35,7 +35,7 @@ func TestStatusStyledUsesBannerLayout(t *testing.T) {
 	cfg := &config.Config{
 		Model:           "llama3.2:3b",
 		OllamaHost:      "http://mac-mini.local:11434",
-		UI:              "rich",
+		UI:              "tui",
 		OllamaHideThink: true,
 		ContextWindow:   32768,
 		Cwd:             tmp,
@@ -50,7 +50,7 @@ func TestStatusStyledUsesBannerLayout(t *testing.T) {
 	if !strings.Contains(rendered, "\x1b[") {
 		t.Fatalf("expected ANSI styling, got %q", rendered)
 	}
-	for _, want := range []string{"status", "llama3.2:3b", "[ollama]", "rich", "Hide think", "on"} {
+	for _, want := range []string{"status", "llama3.2:3b", "[ollama]", "tui", "Hide think", "on"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("expected %q in styled status, got %q", want, rendered)
 		}
@@ -185,7 +185,7 @@ func TestStatusShowsHiddenThinkingAndUI(t *testing.T) {
 	tmp := t.TempDir()
 	cfg := &config.Config{
 		Model:           "llama3.2:3b",
-		UI:              "rich",
+		UI:              "tui",
 		OllamaHideThink: true,
 		ContextWindow:   32768,
 		Cwd:             tmp,
@@ -197,7 +197,7 @@ func TestStatusShowsHiddenThinkingAndUI(t *testing.T) {
 
 	writeStatus(ctx, tui.NewStyleForTest(false))
 	rendered := out.String()
-	if !strings.Contains(rendered, "UI: rich") {
+	if !strings.Contains(rendered, "UI: tui") {
 		t.Fatalf("expected UI line, got %q", rendered)
 	}
 	if !strings.Contains(rendered, "Hide think: on") {

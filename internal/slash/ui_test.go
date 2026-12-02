@@ -39,7 +39,7 @@ func TestUICommandSwitchAndPersist(t *testing.T) {
 	if !handled || exit || err != nil {
 		t.Fatalf("unexpected /ui result: handled=%t exit=%t err=%v", handled, exit, err)
 	}
-	if !strings.Contains(out.String(), "plain (classic CLI)") {
+	if !strings.Contains(out.String(), "cli (classic prompt)") {
 		t.Fatalf("expected current UI mode output, got %q", out.String())
 	}
 

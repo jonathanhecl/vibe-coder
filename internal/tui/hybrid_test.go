@@ -17,12 +17,12 @@ func TestNewFromModeSupportsHybridAndAliases(t *testing.T) {
 		mode string
 		want string
 	}{
-		{"", "*tui.PlainUI"},
+		// No mode means the TUI: it is the default of the system.
+		{"", "*tui.HybridUI"},
 		{"plain", "*tui.PlainUI"},
 		{"cli", "*tui.PlainUI"},
 		{"tui", "*tui.HybridUI"},
 		{"hybrid", "*tui.HybridUI"},
-		{"rich", "*tui.RichUI"},
 	}
 	for _, tc := range cases {
 		ui, err := NewFromMode(&config.Config{UI: tc.mode})
@@ -39,15 +39,15 @@ func TestNewFromModeSupportsHybridAndAliases(t *testing.T) {
 			if _, ok := ui.(*HybridUI); !ok {
 				t.Fatalf("NewFromMode(%q) = %T, want HybridUI", tc.mode, ui)
 			}
-		case "*tui.RichUI":
-			if _, ok := ui.(*RichUI); !ok {
-				t.Fatalf("NewFromMode(%q) = %T, want RichUI", tc.mode, ui)
-			}
 		}
 	}
 
 	if _, err := NewFromMode(&config.Config{UI: "invalid"}); err == nil {
 		t.Fatal("expected error for invalid UI mode")
+	}
+	// rich was removed; it must not resolve to another renderer by accident.
+	if _, err := NewFromMode(&config.Config{UI: "rich"}); err == nil {
+		t.Fatal("expected error for the removed rich mode")
 	}
 }
 

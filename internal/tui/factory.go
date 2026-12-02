@@ -8,16 +8,18 @@ import (
 )
 
 // NewFromMode builds a terminal UI implementation from a user-facing mode.
-// Supported values: plain, cli, tui, hybrid, rich.
+// There are two: the hybrid TUI (default) and the classic CLI.
 func NewFromMode(cfg *config.Config) (UI, error) {
-	switch strings.ToLower(strings.TrimSpace(cfg.UI)) {
-	case "", "plain", "cli":
-		return NewPlain(cfg), nil
-	case "tui", "hybrid":
+	mode := ""
+	if cfg != nil {
+		mode = cfg.UI
+	}
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "tui", "hybrid":
 		return NewHybrid(cfg), nil
-	case "rich":
-		return NewRich(cfg), nil
+	case "plain", "cli":
+		return NewPlain(cfg), nil
 	default:
-		return nil, fmt.Errorf("invalid ui mode %q: expected plain, cli, tui, or rich", cfg.UI)
+		return nil, fmt.Errorf("invalid ui mode %q: expected cli or tui", mode)
 	}
 }

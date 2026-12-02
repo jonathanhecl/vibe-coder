@@ -78,7 +78,7 @@ func helpGroups() []helpGroup {
 			{"/setmodel [PROVIDER] <role> off", "unbind a role"},
 		}},
 		{"Mode", [][2]string{
-			{"/ui [tui|cli|plain|rich]", "show or switch UI mode in-place and save to settings"},
+			{"/ui [tui|cli]", "show or switch UI mode in-place and save to settings"},
 			{"/yes", "auto-approve subsequent permission prompts"},
 			{"/allow_all true|false", "toggle auto-approve (same as /yes and /no)"},
 			{"/no", "require manual approval (default)"},

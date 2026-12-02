@@ -15,7 +15,7 @@ import (
 )
 
 // UI is the shared contract between main/agent and concrete terminal
-// renderers (plain and rich).
+// renderers (plain and the hybrid TUI).
 type UI interface {
 	StartESCMonitor(interrupt func()) error
 	StopESCMonitor()
@@ -206,11 +206,14 @@ func NewPlain(cfg ...*config.Config) *PlainUI {
 }
 
 // enablePromptCapture installs the live writer and lets the run capture
-// keystrokes. Only the hybrid TUI calls it: the plain and rich modes have no
-// composer to review a queue in, and wrapping their writer would change how they
-// print the status line.
+// keystrokes. Only the hybrid TUI calls it: the plain mode has no
+// composer to review a queue in, and wrapping its writer would change how it
+// prints the status line.
 func (u *PlainUI) enablePromptCapture() {
-	if u == nil || u.in == nil || !term.IsTerminal(int(u.in.Fd())) {
+	// Both ends must be a terminal: the live footer paints escape sequences
+	// around the draft, and writing those into a pipe or a redirected file
+	// would corrupt the output of a one-shot run.
+	if u == nil || u.in == nil || !term.IsTerminal(int(u.in.Fd())) || !u.outIsTTY {
 		return
 	}
 	if u.capture.available() {

@@ -11,10 +11,8 @@ func uiModeLabel(mode string) string {
 	switch mode {
 	case "tui":
 		return "tui (hybrid TUI)"
-	case "rich":
-		return "rich"
 	default:
-		return "plain (classic CLI)"
+		return "cli (classic prompt)"
 	}
 }
 
@@ -28,13 +26,13 @@ func runUICommand(c *Ctx, args []string) error {
 	}
 	if len(args) == 0 {
 		fmt.Fprintf(c.Out, "UI mode: %s\n", uiModeLabel(current))
-		fmt.Fprintln(c.Out, "Usage: /ui <tui|cli|plain|rich>")
+		fmt.Fprintln(c.Out, "Usage: /ui <tui|cli>")
 		return nil
 	}
 
 	target, ok := config.NormalizeUIMode(args[0])
 	if !ok {
-		fmt.Fprintf(c.Out, "Invalid UI mode %q. Usage: /ui <tui|cli|plain|rich>\n", args[0])
+		fmt.Fprintf(c.Out, "Invalid UI mode %q. Usage: /ui <tui|cli>\n", args[0])
 		return nil
 	}
 

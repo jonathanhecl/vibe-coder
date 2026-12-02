@@ -350,7 +350,8 @@ func Usage(binName string) string {
 Flags:
   --version                 Print version and exit
   --help                    Show this help and exit
-  --ui string               UI mode (plain|cli|tui|rich)
+  --ui string               UI mode (cli|tui; default tui)
+  --cli                     Classic CLI instead of the TUI
   -p, --prompt string       One-shot prompt
   --goal                    Run -p prompt in autonomous goal mode (unattended, continues across step caps)
   -I, --interactive         Interactive mode (with -p, keep chatting)
@@ -445,7 +446,7 @@ func defaultConfig(cwd, configDir, stateDir string) *Config {
 		// window so they do not pin VRAM while the main model needs it.
 		KeepAliveMain:   defaultKeepAliveMain,
 		KeepAliveWorker: defaultKeepAliveWorker,
-		UI:              "plain",
+		UI:              "tui",
 		Cwd:             cwd,
 		ConfigDir:       configDir,
 		StateDir:        stateDir,

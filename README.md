@@ -161,7 +161,7 @@ stale work.
 
 ### TUI
 
-- **Three UI modes**: `plain` (default, line-based CLI), `tui` (hybrid Bubble Tea + Lipgloss inline composer, live status bar, slash autocomplete, and interactive permission/question cards while preserving native terminal scrollback and mouse copy-paste), and `rich` (pinned status bar + syntax-highlighted markdown). Select with `--ui tui` or switch in-place with `/ui tui` / `/ui cli` (persisted automatically to `vibe-coder.env`).
+- **Two UI modes, TUI by default**: `tui` (hybrid Bubble Tea + Lipgloss inline composer, live status bar, slash autocomplete, and interactive permission/question cards while preserving native terminal scrollback and mouse copy-paste) and `cli` (the classic line-based prompt). Start the classic prompt with `vibe -cli` (or `--ui cli`) or switch in-place with `/ui cli` / `/ui tui` (persisted automatically to `vibe-coder.env`). A run whose output is redirected stays plain: the live footer only paints when both stdin and stdout are a terminal.
 - **Color roles** — the user's message is a rounded card titled `● user` in brand lime (border and label), the `assistant` label is green, and tool cards (shell, read, write, edit, search, web) use a separate steel-blue accent for their name, icon, arrow and left rail, so your own messages stand out in a long transcript. Queued prompts keep their `[n]` index in lime and print the text in dark green, so the pending words are distinct from the gray `queued N` hint. Errors are red, background tasks amber, and plan mode turns the user box yellow.
 - **To-do panel** — `TodoWrite` renders a live Cursor-style task list with status glyphs.
 - **Inline diff renderer** — `Edit` tool shows colored unified-diff (red/green/cyan) with 50-line truncation.
@@ -361,7 +361,7 @@ You can override the config file path with:
 Model keys and overrides:
 
 - Config file key: `MODEL=<model-name>`
-- Config file key: `UI=plain|rich`
+- Config file key: `UI=tui|cli` (default `tui`)
 - Config file key: `SIDECAR_MODEL=<model-name>`
 - Config file key: `DECISION_MODEL=<model-name>`
 - Config file key: `DECISION_ENDPOINT=<url>`
@@ -372,7 +372,7 @@ Model keys and overrides:
 - Config file key: `ROLE_<ROLE>_PROVIDER=<name>`, `ROLE_<ROLE>_MODEL=<model-name>` with `<ROLE>` in `MAIN|SIDECAR|DECISION|EMBEDDING|VISION` — role bindings
 - Config file key: `KEEP_ALIVE_MAIN=<seconds>`, `KEEP_ALIVE_WORKER=<seconds>` — how long a role's model stays loaded after a request: `-1` pins it forever, `0` uses the provider default, `N>0` unloads it after `N` idle seconds (defaults: main `-1`, workers `300`)
 - Environment: `VIBE_CODER_MODEL=<model-name>`
-- Environment: `VIBE_CODER_UI=plain|rich`
+- Environment: `VIBE_CODER_UI=tui|cli`
 - Environment: `VIBE_CODER_SIDECAR_MODEL=<model-name>`
 - Environment: `VIBE_CODER_DECISION_MODEL=<model-name>`
 - Environment: `VIBE_CODER_DECISION_ENDPOINT=<url>`
@@ -385,7 +385,7 @@ Model keys and overrides:
 - Config file key / environment: `CHAT_TIMEOUT` / `VIBE_CODER_CHAT_TIMEOUT` (Go duration, e.g. `30m`; default `15m`) — deadline for a single `/api/chat` turn, useful for slow local models in long missions
 - Config file key / environment: `PERMISSION_TIMEOUT` / `VIBE_USER_TIMEOUT` (alias `VIBE_CODER_PERMISSION_TIMEOUT`; Go duration, e.g. `90s`; default `3m`, `off` waits forever) — how long any prompt that waits on the user runs before deciding for them: a permission prompt denies the action, an `AskUserQuestion` card takes its default
 - CLI: `--permission-timeout <duration|off>` — same bound from the command line
-- CLI: `--ui plain|rich`
+- CLI: `--ui tui|cli`, or `-cli` for the classic prompt
 - CLI: `--model <model-name>` (or `-m <model-name>`)
 - CLI: `--sidecar <model-name>`
 - CLI: `--decision-model <model-name>` — Ollama model with the `decision` capability
@@ -601,7 +601,8 @@ Legacy keys (`MODEL`, `MODEL_ENDPOINT`, `SIDECAR_MODEL`, `SIDECAR_ENDPOINT`, `OL
 
 - `--version` — print version and exit
 - `--help` — show usage and exit
-- `--ui <mode>` — UI mode (`plain`, `cli`, `tui`, or `rich`)
+- `--ui <mode>` — UI mode (`tui` or `cli`; `tui` is the default)
+- `--cli` — classic line-based prompt instead of the TUI
 - `-p, --prompt <text>` — one-shot prompt
 - `-I, --interactive` — interactive mode (combine with `-p` to send an initial prompt and keep chatting)
 - `-m, --model <name>` — model name
@@ -899,7 +900,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 
 ### Mode
 
-- `/ui [tui|cli|plain|rich]` — show or switch UI mode in-place (`tui` = hybrid Bubble Tea composer + status bar with native scrollback, `cli`/`plain` = classic line-based CLI, `rich` = pinned status bar) and save to `vibe-coder.env`
+- `/ui [tui|cli]` — show or switch UI mode in-place (`tui` = hybrid Bubble Tea composer + status bar with native scrollback, `cli` = classic line-based prompt) and save to `vibe-coder.env`
 - `/yes` — auto-approve subsequent permission prompts
 - `/yes assisted` — enable assisted execution mode (auto-approve safe commands via the decision model)
 - `/no` — require manual approval (default)
@@ -1157,7 +1158,7 @@ internal/
   slash/                 # Slash command dispatcher
   terminal/              # Interactive Bash session manager
   tools/                 # Built-in tool registry + implementations
-  tui/                   # Plain and rich UI implementations
+  tui/                   # Plain and hybrid TUI implementations
   version/               # Build-time version string
   watcher/               # File-change poller
 ```
@@ -1180,8 +1181,8 @@ packages:
    prompt. MCP tools are discovered at startup — each server independently,
    best effort — and injected dynamically.
 5. **TUI** (`internal/tui`) abstracts rendering behind a `UI` interface.
-   `PlainUI` is the default; `RichUI` (Bubble Tea + Lipgloss) is selected
-   with `--ui rich`.
+   `HybridUI` is the default (a Bubble Tea + Lipgloss composer over the plain
+   transcript); `PlainUI` alone is the classic prompt, selected with `--cli`.
 6. **Ollama client** (`internal/ollama`) handles streaming NDJSON chat,
    model tags, version, and pull progress.
 

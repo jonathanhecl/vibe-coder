@@ -62,6 +62,7 @@ type cliOptions struct {
 	noThink           bool
 	hideThink         bool
 	showThink         bool
+	cliMode           bool
 }
 
 func parseCLI(args []string) (cliOptions, error) {
@@ -77,7 +78,8 @@ func parseCLI(args []string) (cliOptions, error) {
 	fs.Var(&opts.interactive, "interactive", "interactive mode")
 	fs.Var(&opts.model, "m", "model")
 	fs.Var(&opts.model, "model", "model")
-	fs.Var(&opts.ui, "ui", "ui mode (plain|rich)")
+	fs.Var(&opts.ui, "ui", "ui mode (cli|tui)")
+	fs.BoolVar(&opts.cliMode, "cli", false, "classic CLI instead of the TUI")
 	fs.Var(&opts.sidecar, "sidecar", "sidecar model")
 	fs.BoolVar(&opts.noSidecar, "no-sidecar", false, "disable sidecar for this session only")
 	fs.Var(&opts.decisionModel, "decision-model", "decision model name (Ollama model with the \"decision\" capability)")
@@ -168,6 +170,11 @@ func applyCLI(cfg *Config, cli cliOptions) {
 	}
 	if cli.ui.set {
 		cfg.UI = cli.ui.value
+	}
+	if cli.cliMode {
+		// -cli is the explicit way back to the classic prompt. It wins over the
+		// configured mode, which is the TUI by default.
+		cfg.UI = "plain"
 	}
 	if cli.sidecar.set {
 		cfg.SidecarModel = cli.sidecar.value
@@ -320,15 +327,15 @@ func applyCLI(cfg *Config, cli cliOptions) {
 	}
 }
 
-// NormalizeUIMode maps UI mode aliases onto their canonical mode names.
+// NormalizeUIMode maps UI mode aliases onto their canonical mode names. There
+// are two modes: the hybrid TUI (the default) and the classic CLI, whose
+// canonical name is "plain" so older config files keep working.
 func NormalizeUIMode(mode string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "plain", "cli":
 		return "plain", true
 	case "tui", "hybrid":
 		return "tui", true
-	case "rich":
-		return "rich", true
 	default:
 		return "", false
 	}
@@ -339,7 +346,10 @@ func validateUIMode(mode string) error {
 		return errors.New("ui mode cannot be empty")
 	}
 	if _, ok := NormalizeUIMode(mode); !ok {
-		return fmt.Errorf("invalid ui mode %q: expected plain, cli, tui, or rich", mode)
+		if strings.EqualFold(strings.TrimSpace(mode), "rich") {
+			return fmt.Errorf("ui mode %q was removed: expected cli or tui", mode)
+		}
+		return fmt.Errorf("invalid ui mode %q: expected cli or tui", mode)
 	}
 	return nil
 }

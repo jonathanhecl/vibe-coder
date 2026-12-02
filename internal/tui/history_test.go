@@ -43,16 +43,3 @@ func TestPlainUISeedHistory(t *testing.T) {
 		t.Fatalf("SeedHistory did not populate input history: %v", got)
 	}
 }
-
-// TestRichUISeedHistory verifies the rich UI delegates seeding to the plain
-// renderer it wraps.
-func TestRichUISeedHistory(t *testing.T) {
-	t.Parallel()
-	r := NewRich(&config.Config{HistoryFile: ""})
-	defer r.Stop()
-	r.SeedHistory([]string{"rich prompt"})
-	got := r.plain.history.snapshot()
-	if len(got) != 1 || got[0] != "rich prompt" {
-		t.Fatalf("RichUI SeedHistory did not reach the plain history: %v", got)
-	}
-}
