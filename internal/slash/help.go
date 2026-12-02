@@ -99,7 +99,7 @@ func helpGroups() []helpGroup {
 		}},
 		{"Clipboard", [][2]string{
 			{"/paste <prompt>", "send clipboard content (text, image, or file) to the agent"},
-			{"/image <prompt>", "alias for /paste (same behavior)"},
+			{"/image <prompt>", "alias for /paste (same behavior); Ctrl+V attaches an image to the prompt"},
 		}},
 		{"Misc", [][2]string{
 			{"/mcp [tools]", "show MCP server status (add 'tools' for the wrapped tool names)"},

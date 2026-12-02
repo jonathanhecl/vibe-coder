@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/vision"
 	"golang.org/x/term"
 )
 
@@ -227,7 +228,7 @@ func (h *HybridUI) EchoInjectedPrompt(text string) {
 	h.plain.flushPendingToolLocked()
 	h.plain.endAssistantLineLocked()
 	h.plain.capture.withFooterHidden(func() {
-		fmt.Fprintln(h.plain.out, h.renderUserEcho("> ", text))
+		fmt.Fprintln(h.plain.out, h.renderUserEcho("> ", vision.Humanize(text)))
 	})
 }
 
@@ -256,7 +257,7 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 				h.plain.history.add(next)
 			}
 			h.plain.mu.Lock()
-			echo := h.renderUserEcho(prompt, next)
+			echo := h.renderUserEcho(prompt, vision.Humanize(next))
 			_, _ = fmt.Fprintln(h.plain.out, echo)
 			h.plain.mu.Unlock()
 			return next, nil
@@ -264,7 +265,7 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 	}
 	// What was typed while the last turn ran becomes the starting draft; any
 	// prompt that is still queued is listed under the composer.
-	runDraft := h.plain.takeRunDraft()
+	runDraft, runImages := h.plain.takeRunDraft()
 	queued := h.plain.PromptQueue()
 	var draftBuf []rune
 	draftCursor := 0
@@ -272,13 +273,16 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 		draftBuf = []rune(runDraft)
 		draftCursor = len(draftBuf)
 	}
+	attach := h.plain.imageAttacher()
 	for {
 		width, height := terminalDimensions(h.plain.rawWriter())
 		hasThinking := strings.TrimSpace(h.lastThinkingText()) != ""
 		model := newHybridInputModel(prompt, status, h.plain.history.snapshot(), cmds, width).
 			withThinkingAvailable(hasThinking).
 			withDraft(draftBuf, draftCursor).
-			withQueue(queued)
+			withQueue(queued).
+			withAttachments(runImages).
+			withAttach(attach)
 		p := tea.NewProgram(model, tea.WithInput(h.plain.in), tea.WithOutput(h.plain.out))
 		finalModel, err := p.Run()
 		if err != nil {
@@ -295,6 +299,7 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 		if res.inspectThinking {
 			draftBuf = append([]rune(nil), res.buf...)
 			draftCursor = res.cursor
+			runImages = append([]string(nil), res.attachments...)
 			if raw := h.lastThinkingText(); strings.TrimSpace(raw) != "" {
 				viewer := newHybridThinkingViewerModel(raw, width, height)
 				vp := tea.NewProgram(viewer, tea.WithInput(h.plain.in), tea.WithOutput(h.plain.out))
@@ -307,7 +312,7 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 		if res.eof {
 			return "", io.EOF
 		}
-		val := cleanBracketedPasteMarkers(res.value())
+		val := joinImageMarkers(cleanBracketedPasteMarkers(res.value()), res.attachments)
 		if strings.TrimSpace(val) == "" {
 			// A bare Enter asks to continue, and the REPL paints that card
 			// (EchoContinuation) once it knows a checkpoint can resume. Echoing
@@ -317,7 +322,7 @@ func (h *HybridUI) GetInput(prompt string) (string, error) {
 		h.plain.history.add(val)
 
 		h.plain.mu.Lock()
-		echo := h.renderUserEcho(prompt, val)
+		echo := h.renderUserEcho(prompt, vision.Humanize(val))
 		_, _ = fmt.Fprintln(h.plain.out, echo)
 		h.plain.mu.Unlock()
 		return val, nil

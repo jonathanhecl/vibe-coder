@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/vision"
 	"golang.org/x/term"
 )
 
@@ -124,6 +125,12 @@ type PlainUI struct {
 	// composer to hand the draft and the queue to.
 	capture promptCapture
 
+	// attachImage reads an image from the clipboard and returns the transcript
+	// marker for it. Nil when the runtime has no clipboard attachment wired
+	// (tests, one-shot runs). The terminal never carries image bytes on paste,
+	// so Ctrl+V reaches this callback instead.
+	attachImage func() (string, error)
+
 	// rawRestore tracks interactive raw mode during input reading so Stop()
 	// can restore the terminal cleanly on signal termination.
 	rawMu      sync.Mutex
@@ -227,9 +234,26 @@ func (u *PlainUI) rawWriter() io.Writer {
 	return u.out
 }
 
-// takeRunDraft hands the composer the unfinished draft and leaves queued prompts
-// where the run loop can dequeue them.
-func (u *PlainUI) takeRunDraft() string { return u.capture.takeDraft() }
+// takeRunDraft hands the composer the unfinished draft and its attachments, and
+// leaves queued prompts where the run loop can dequeue them.
+func (u *PlainUI) takeRunDraft() (string, []string) { return u.capture.takeDraft() }
+
+// SetImageAttacher wires the Ctrl+V clipboard image gesture. attach returns the
+// transcript marker for the image it stored, or an error explaining why the
+// clipboard had none.
+func (u *PlainUI) SetImageAttacher(attach func() (string, error)) {
+	u.mu.Lock()
+	u.attachImage = attach
+	u.mu.Unlock()
+	u.capture.setAttacher(attach)
+}
+
+// imageAttacher returns the wired callback, if any.
+func (u *PlainUI) imageAttacher() func() (string, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.attachImage
+}
 
 // DequeuePrompt pops the next queued prompt. The hybrid composer calls it before
 // opening so a prompt typed during the last turn runs without another Enter.
@@ -277,7 +301,7 @@ func (u *PlainUI) EchoInjectedPrompt(text string) {
 	u.flushPendingToolLocked()
 	u.endAssistantLineLocked()
 	u.capture.withFooterHidden(func() {
-		fmt.Fprintf(u.out, "%s %s\n", u.renderPromptString("> "), formatScrollbackEcho(text))
+		fmt.Fprintf(u.out, "%s %s\n", u.renderPromptString("> "), formatScrollbackEcho(vision.Humanize(text)))
 	})
 }
 

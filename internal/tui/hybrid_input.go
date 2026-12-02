@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
 const maxSlashSuggestions = 6
@@ -32,6 +33,13 @@ type hybridInputModel struct {
 	// here so they can be reviewed, edited or discarded before one is sent.
 	queue    []QueuedPrompt
 	queueIdx int
+	// attachments holds transcript markers for clipboard images added with
+	// Ctrl+V. They ride with the prompt on submit; keeping them out of the
+	// buffer means the box never has to render an absolute path.
+	attachments []string
+	// attach reads a clipboard image and returns its marker. Nil when the
+	// runtime has no clipboard attachment wired.
+	attach func() (string, error)
 }
 
 func newHybridInputModel(prompt string, status StatusInfo, history []string, cmds []SlashCommand, width int) hybridInputModel {
@@ -58,6 +66,82 @@ func (m hybridInputModel) withQueue(queue []QueuedPrompt) hybridInputModel {
 	m.queue = append([]QueuedPrompt(nil), queue...)
 	m.queueIdx = 0
 	return m
+}
+
+// withAttachments seeds the composer with the images captured during the last
+// turn, so an attachment typed but never sent is not lost.
+func (m hybridInputModel) withAttachments(markers []string) hybridInputModel {
+	if len(markers) == 0 {
+		return m
+	}
+	m.attachments = append(m.attachments, markers...)
+	return m
+}
+
+// withAttach wires the Ctrl+V clipboard image gesture.
+func (m hybridInputModel) withAttach(attach func() (string, error)) hybridInputModel {
+	m.attach = attach
+	return m
+}
+
+// attachImage tries the clipboard and remembers the marker. A clipboard without
+// an image is the common case, so it stays quiet unless the read itself failed
+// for a reason worth naming.
+func (m *hybridInputModel) attachImage() {
+	if m.attach == nil {
+		return
+	}
+	marker, err := m.attach()
+	if err != nil {
+		if msg := err.Error(); msg != "" {
+			m.notice = msg
+		}
+		return
+	}
+	if marker == "" {
+		return
+	}
+	for _, existing := range m.attachments {
+		if existing == marker {
+			return
+		}
+	}
+	m.attachments = append(m.attachments, marker)
+}
+
+// detachLast drops the newest attachment, so Backspace on an empty prompt can
+// undo a Ctrl+V without sending anything.
+func (m *hybridInputModel) detachLast() bool {
+	if len(m.attachments) == 0 {
+		return false
+	}
+	m.attachments = m.attachments[:len(m.attachments)-1]
+	return true
+}
+
+// loadPromptForEditing puts a queued prompt in the buffer and keeps its image
+// markers as attachments, so editing a prompt with an image does not put a path
+// in the box.
+func (m *hybridInputModel) loadPromptForEditing(text string) {
+	clean, markers := splitImageRefs(text)
+	m.buf = []rune(clean)
+	m.cursor = len(m.buf)
+	m.attachments = append(m.attachments, markers...)
+}
+
+// splitImageRefs removes image markers from text and returns them separately.
+func splitImageRefs(text string) (string, []string) {
+	refs := vision.ParseRefs(text)
+	if len(refs) == 0 {
+		return text, nil
+	}
+	markers := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		marker := ref.Marker()
+		markers = append(markers, marker)
+		text = strings.Replace(text, marker, "", 1)
+	}
+	return strings.TrimSpace(text), markers
 }
 
 func (m hybridInputModel) withDraft(buf []rune, cursor int) hybridInputModel {
@@ -91,10 +175,16 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = ""
 
 		// Bracketed paste inserts pasted text verbatim (including newlines)
-		// without triggering submit.
+		// without triggering submit. An empty paste is what a terminal sends
+		// when the clipboard holds an image instead of text, so that is the
+		// closest thing to a native Ctrl+V the gesture can get.
 		if msg.Paste {
 			pasted := strings.ReplaceAll(string(msg.Runes), "\r\n", "\n")
 			pasted = strings.ReplaceAll(pasted, "\r", "\n")
+			if strings.TrimSpace(pasted) == "" {
+				m.attachImage()
+				return m, nil
+			}
 			m.insertRunes([]rune(pasted))
 			m.clampSuggIdx()
 			return m, nil
@@ -109,10 +199,11 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		switch msg.Type {
 		case tea.KeyCtrlC:
-			if len(m.buf) > 0 {
+			if len(m.buf) > 0 || len(m.attachments) > 0 {
 				m.buf = nil
 				m.cursor = 0
 				m.suggIdx = 0
+				m.attachments = nil
 				return m, nil
 			}
 			m.notice = "(Press Ctrl+D or type /exit to quit)"
@@ -137,6 +228,10 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 			m.notice = "No thinking trace recorded yet."
+			return m, nil
+
+		case tea.KeyCtrlV:
+			m.attachImage()
 			return m, nil
 
 		case tea.KeyCtrlX:
@@ -244,7 +339,9 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.buf = append(m.buf[:m.cursor-1], m.buf[m.cursor:]...)
 				m.cursor--
 				m.clampSuggIdx()
+				return m, nil
 			}
+			m.detachLast()
 			return m, nil
 
 		case tea.KeyDelete:
@@ -438,8 +535,8 @@ func (m *hybridInputModel) takeQueued() {
 	if len(m.queue) == 0 {
 		return
 	}
-	m.buf = []rune(m.queue[m.queueIdx].Text)
-	m.cursor = len(m.buf)
+	m.attachments = nil
+	m.loadPromptForEditing(m.queue[m.queueIdx].Text)
 	m.queue = append(m.queue[:m.queueIdx], m.queue[m.queueIdx+1:]...)
 	if m.queueIdx >= len(m.queue) {
 		m.queueIdx = len(m.queue) - 1
@@ -554,6 +651,11 @@ func (m hybridInputModel) View() string {
 	out.WriteString("\n")
 	out.WriteString(m.renderEditorBox(boxWidth, innerWidth))
 
+	if len(m.attachments) > 0 {
+		out.WriteString("\n")
+		out.WriteString(m.renderAttachments(boxWidth))
+	}
+
 	if len(m.queue) > 0 {
 		out.WriteString("\n")
 		out.WriteString(m.renderQueue(boxWidth))
@@ -592,6 +694,18 @@ func (m hybridInputModel) View() string {
 		out.WriteString("  " + truncateANSIWidth(helpStyle.Render(helpText), footerMax))
 	}
 	return out.String()
+}
+
+// renderAttachments shows how many clipboard images ride with the prompt. The
+// markers stay out of the buffer, so this line is the only place they surface.
+func (m hybridInputModel) renderAttachments(maxWidth int) string {
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("242"))
+	label := fmt.Sprintf("📎 %d image(s) attached · Backspace on an empty prompt removes one", len(m.attachments))
+	if len(m.attachments) == 1 {
+		label = "📎 1 image attached · Backspace on an empty prompt removes it"
+	}
+	return "  " + accent.Render(truncateANSIWidth(label, maxWidth-2)) + dim.Render("")
 }
 
 // maxQueueVisible bounds how many queued prompts are listed at once: the queue
@@ -637,7 +751,7 @@ func (m hybridInputModel) renderQueue(maxWidth int) string {
 		textWidth = 8
 	}
 	for i := start; i < end; i++ {
-		label := truncateANSIWidth(strings.Join(strings.Fields(m.queue[i].Text), " "), textWidth)
+		label := truncateANSIWidth(strings.Join(strings.Fields(vision.Humanize(m.queue[i].Text)), " "), textWidth)
 		switch {
 		case i == m.queueIdx && m.queue[i].Priority:
 			lines = append(lines, "  "+priority.Render("› "+fmt.Sprintf("%d. %s", i+1, label)))

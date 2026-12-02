@@ -542,3 +542,46 @@ func TestNotifyAssistedOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// In CLI mode Ctrl+V inserts the image marker as an atomic chip: the buffer
+// carries what the agent resolves, the line shows a short label.
+func TestInteractiveInputCtrlVInsertsAnImageChip(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	input := "\x16\n"
+
+	got, err := readInteractiveInputSized(
+		strings.NewReader(input), &out, Style{}, nil, "> ", nil, 0,
+		func() (string, error) { return "[image mem=img9]", nil },
+	)
+	if err != nil {
+		t.Fatalf("readInteractiveInputSized: %v", err)
+	}
+	if got != "[image mem=img9]" {
+		t.Fatalf("returned %q, want the marker", got)
+	}
+	if !strings.Contains(out.String(), "🖼 imagen") {
+		t.Fatalf("the line did not render the chip: %q", out.String())
+	}
+	if strings.Contains(out.String(), "mem=img9") {
+		t.Fatalf("the line leaked the marker: %q", out.String())
+	}
+}
+
+// An empty bracket paste is what a terminal sends for an image clipboard.
+func TestInteractiveInputEmptyBracketedPasteAttachesAnImage(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	input := "\x1b[200~\x1b[201~\n"
+
+	got, err := readInteractiveInputSized(
+		strings.NewReader(input), &out, Style{}, nil, "> ", nil, 0,
+		func() (string, error) { return "[image mem=img10]", nil },
+	)
+	if err != nil {
+		t.Fatalf("readInteractiveInputSized: %v", err)
+	}
+	if got != "[image mem=img10]" {
+		t.Fatalf("returned %q, want the marker", got)
+	}
+}

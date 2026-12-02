@@ -1,7 +1,11 @@
 package slash
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -427,5 +431,78 @@ func TestBuildPasteMessage_FileWithManyPaths(t *testing.T) {
 		if !strings.Contains(msg, p) {
 			t.Errorf("buildPasteMessage missing path %s, got: %s", p, msg)
 		}
+	}
+}
+
+// An image pasted into a temporal or isolated session must leave nothing on
+// disk: the bytes are encoded and stored on the session, and the prompt carries
+// only the in-memory id.
+func TestAttachImageData_KeepsTheImageInMemory(t *testing.T) {
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			img.Set(x, y, color.RGBA{200, uint8(x * 30), uint8(y * 30), 255})
+		}
+	}
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	sess := session.New(&config.Config{Cwd: t.TempDir()})
+	ctx := &Ctx{Cfg: &config.Config{Temporal: true}, Session: sess}
+
+	marker, err := attachImageData(ctx, buf.Bytes())
+	if err != nil {
+		t.Fatalf("attachImageData: %v", err)
+	}
+
+	ids := vision.MemoryIDs(marker)
+	if len(ids) != 1 {
+		t.Fatalf("marker = %q, want one in-memory id", marker)
+	}
+	payload, ok := sess.ImagePayload(ids[0])
+	if !ok || payload == "" {
+		t.Fatalf("session has no payload for %q", ids[0])
+	}
+	if strings.Contains(marker, "/") {
+		t.Fatalf("marker = %q, want no path", marker)
+	}
+}
+
+func TestAttachImageData_NeedsASession(t *testing.T) {
+	if _, err := attachImageData(&Ctx{}, []byte("x")); err == nil {
+		t.Fatal("attachImageData without a session must fail")
+	}
+}
+
+func TestEphemeralSession_CoversTemporalAndIsolated(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  *config.Config
+		want bool
+	}{
+		{"temporal", &config.Config{Temporal: true}, true},
+		{"isolated", &config.Config{Isolated: true}, true},
+		{"persistent", &config.Config{}, false},
+		{"nil config", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ephemeralSession(&Ctx{Cfg: tc.cfg}); got != tc.want {
+				t.Fatalf("ephemeralSession(%v) = %t, want %t", tc.cfg, got, tc.want)
+			}
+		})
+	}
+	if ephemeralSession(nil) {
+		t.Fatal("a nil ctx must not look ephemeral")
+	}
+}
+
+func TestBuildMarkerMessage_KeepsTheUserPrompt(t *testing.T) {
+	if got := buildMarkerMessage("que ves?", "[image mem=img1]"); got != "que ves?\n\n[image mem=img1]" {
+		t.Fatalf("buildMarkerMessage = %q", got)
+	}
+	if got := buildMarkerMessage("", "[image mem=img1]"); got != "[image mem=img1]" {
+		t.Fatalf("buildMarkerMessage with no prompt = %q", got)
 	}
 }

@@ -29,7 +29,7 @@ func TestCaptureDraftBecomesQueuedPrompt(t *testing.T) {
 	if got := c.pendingQueue(); got != 1 {
 		t.Fatalf("queued=%d, want 1", got)
 	}
-	draft, queue := c.take()
+	draft, _, queue := c.take()
 	if draft != "" {
 		t.Fatalf("draft=%q, want empty after Enter", draft)
 	}
@@ -54,7 +54,7 @@ func TestCaptureKeepsUnfinishedDraft(t *testing.T) {
 	c := newTestCapture(&raw)
 
 	c.handle([]byte("a medio escribir"))
-	draft, queue := c.take()
+	draft, _, queue := c.take()
 
 	if draft != "a medio escribir" || len(queue) != 0 {
 		t.Fatalf("draft=%q queue=%#v", draft, queue)
@@ -70,14 +70,14 @@ func TestCaptureEditingKeys(t *testing.T) {
 
 	c.handle([]byte("abc"))
 	c.handle([]byte{0x7f})
-	draft, _ := c.take()
+	draft, _, _ := c.take()
 	if draft != "ab" {
 		t.Fatalf("draft=%q, want %q", draft, "ab")
 	}
 
 	c.handle([]byte("borrame"))
 	c.handle([]byte{0x15})
-	draft, _ = c.take()
+	draft, _, _ = c.take()
 	if draft != "" {
 		t.Fatalf("Ctrl+U left %q", draft)
 	}
@@ -91,7 +91,7 @@ func TestCaptureSplitsUTF8AcrossReads(t *testing.T) {
 
 	c.handle([]byte{0xc3})
 	c.handle([]byte{0xb1})
-	draft, _ := c.take()
+	draft, _, _ := c.take()
 	if draft != "ñ" {
 		t.Fatalf("draft=%q, want ñ", draft)
 	}
@@ -108,7 +108,7 @@ func TestCaptureBracketedPaste(t *testing.T) {
 	if got := c.pendingQueue(); got != 0 {
 		t.Fatalf("a paste must not submit, queued=%d", got)
 	}
-	draft, _ := c.take()
+	draft, _, _ := c.take()
 	if draft != "primera\nsegunda" {
 		t.Fatalf("draft=%q", draft)
 	}
@@ -371,7 +371,7 @@ func TestCaptureTakeDraftLeavesQueue(t *testing.T) {
 	c.handle([]byte("en cola\r"))
 	c.handle([]byte("a medio escribir"))
 
-	draft := c.takeDraft()
+	draft, _ := c.takeDraft()
 	if draft != "a medio escribir" {
 		t.Fatalf("draft=%q", draft)
 	}
@@ -515,7 +515,7 @@ func TestCaptureCancelCommandOnLiveLine(t *testing.T) {
 	if got := c.pendingQueue(); got != 1 {
 		t.Fatalf("queued=%d, want 1", got)
 	}
-	draft, queue := c.take()
+	draft, _, queue := c.take()
 	if draft != "" {
 		t.Fatalf("the command must not stay as a draft: %q", draft)
 	}
@@ -538,7 +538,7 @@ func TestCaptureCancelAllCommandOnLiveLine(t *testing.T) {
 	if got := c.pendingQueue(); got != 0 {
 		t.Fatalf("queued=%d, want 0 after /cancel all", got)
 	}
-	if draft, _ := c.take(); draft != "" {
+	if draft, _, _ := c.take(); draft != "" {
 		t.Fatalf("the command must not become a draft: %q", draft)
 	}
 }
@@ -553,7 +553,7 @@ func TestCaptureCancelCommandWithoutQueueIsNoOp(t *testing.T) {
 	if got := c.pendingQueue(); got != 0 {
 		t.Fatalf("queued=%d, want 0", got)
 	}
-	if draft, _ := c.take(); draft != "" {
+	if draft, _, _ := c.take(); draft != "" {
 		t.Fatalf("the command must not become a draft: %q", draft)
 	}
 }
@@ -569,7 +569,7 @@ func TestCaptureTopCommandOnLiveLine(t *testing.T) {
 	c.handle([]byte("tres\r"))
 	c.handle([]byte("/top 3\r"))
 
-	_, queue := c.take()
+	_, _, queue := c.take()
 	if len(queue) != 3 || queue[0].Text != "tres" || queue[1].Text != "uno" || queue[2].Text != "dos" {
 		t.Fatalf("queue=%#v", queue)
 	}
@@ -586,7 +586,7 @@ func TestCaptureEditCommandPullsIntoDraft(t *testing.T) {
 	c.handle([]byte("segundo\r"))
 	c.handle([]byte("/edit 1\r"))
 
-	draft, queue := c.take()
+	draft, _, queue := c.take()
 	if draft != "primero" {
 		t.Fatalf("draft=%q, want the edited prompt", draft)
 	}
@@ -645,7 +645,7 @@ func TestCaptureSwallowsOperatingSystemCommands(t *testing.T) {
 
 	c.handle([]byte("\x1b]11;rgb:0000/0000/0000\x1b\\hola"))
 	c.handle([]byte("\x1b]0;title\x07mundo"))
-	draft, _ := c.take()
+	draft, _, _ := c.take()
 	if draft != "holamundo" {
 		t.Fatalf("draft=%q, want the typed text only", draft)
 	}
@@ -678,7 +678,7 @@ func TestCaptureCursorEditing(t *testing.T) {
 	c.handle([]byte("ac"))
 	c.handle([]byte("\x1b[D")) // left
 	c.handle([]byte("b"))
-	if draft, _ := c.take(); draft != "abc" {
+	if draft, _, _ := c.take(); draft != "abc" {
 		t.Fatalf("insert at cursor: %q", draft)
 	}
 
@@ -687,21 +687,21 @@ func TestCaptureCursorEditing(t *testing.T) {
 	c.handle([]byte("X"))
 	c.handle([]byte("\x1b[F")) // end
 	c.handle([]byte("Y"))
-	if draft, _ := c.take(); draft != "XabcY" {
+	if draft, _, _ := c.take(); draft != "XabcY" {
 		t.Fatalf("home/end: %q", draft)
 	}
 
 	c.handle([]byte("abc"))
 	c.handle([]byte("\x1b[D\x1b[D")) // cursor between a and b
 	c.handle([]byte{0x7f})           // backspace deletes the rune to the left
-	if draft, _ := c.take(); draft != "bc" {
+	if draft, _, _ := c.take(); draft != "bc" {
 		t.Fatalf("backspace at cursor: %q", draft)
 	}
 
 	c.handle([]byte("abc"))
 	c.handle([]byte("\x1b[D\x1b[D"))
 	c.handle([]byte("\x1b[3~")) // delete removes the rune under the cursor
-	if draft, _ := c.take(); draft != "ac" {
+	if draft, _, _ := c.take(); draft != "ac" {
 		t.Fatalf("delete at cursor: %q", draft)
 	}
 
@@ -711,7 +711,7 @@ func TestCaptureCursorEditing(t *testing.T) {
 	c.handle([]byte("Z"))
 	c.handle([]byte("\x1bOF"))
 	c.handle([]byte("!"))
-	if draft, _ := c.take(); draft != "Zab!" {
+	if draft, _, _ := c.take(); draft != "Zab!" {
 		t.Fatalf("ss3 home/end: %q", draft)
 	}
 }
@@ -725,14 +725,14 @@ func TestCaptureClearAllAndKillToEnd(t *testing.T) {
 	c.handle([]byte("texto completo"))
 	c.handle([]byte{0x01}) // Ctrl+A
 	c.handle([]byte{0x15}) // Ctrl+U clears all
-	if draft, _ := c.take(); draft != "" {
+	if draft, _, _ := c.take(); draft != "" {
 		t.Fatalf("Ctrl+U left %q", draft)
 	}
 
 	c.handle([]byte("texto completo"))
 	c.handle([]byte("\x1b[D\x1b[D")) // before the last two runes
 	c.handle([]byte{0x0b})           // Ctrl+K kills to end
-	if draft, _ := c.take(); draft != "texto comple" {
+	if draft, _, _ := c.take(); draft != "texto comple" {
 		t.Fatalf("Ctrl+K left %q", draft)
 	}
 }
@@ -885,7 +885,7 @@ func TestCaptureKeepsCursorAcrossTurns(t *testing.T) {
 	c.setEnabled(true)
 
 	c.handle([]byte("X"))
-	draft, _ := c.take()
+	draft, _, _ := c.take()
 	if draft != "hola munXdo" {
 		t.Fatalf("inserted at the wrong place after a turn boundary: %q", draft)
 	}
@@ -911,5 +911,123 @@ func TestQueuedPromptTextIsDarkGreen(t *testing.T) {
 	c.handle([]byte("\r"))
 	if out := stripTestANSI(raw.String()); !strings.Contains(out, "[1] texto en cola") {
 		t.Fatalf("queued prompt text missing: %q", out)
+	}
+}
+
+// Ctrl+V during a run attaches a clipboard image to the prompt being typed. The
+// marker never enters the draft (a path in the box would wrap and break the
+// footer), and Enter carries it into the queued prompt.
+func TestCaptureCtrlVAttachesAnImageToTheQueuedPrompt(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	calls := 0
+	c.setAttacher(func() (string, error) {
+		calls++
+		return "[image mem=img1]", nil
+	})
+
+	c.handle([]byte("mira esto"))
+	c.handle([]byte{0x16})
+	c.handle([]byte("\r"))
+
+	_, _, queue := c.take()
+	if calls != 1 {
+		t.Fatalf("attacher called %d times, want 1", calls)
+	}
+	if len(queue) != 1 {
+		t.Fatalf("queue = %#v, want one prompt", queue)
+	}
+	if queue[0].Text != "mira esto\n\n[image mem=img1]" {
+		t.Fatalf("queued text = %q, want the prompt plus the marker", queue[0].Text)
+	}
+}
+
+// An image with no text is still a prompt: Enter must queue it instead of doing
+// nothing.
+func TestCaptureCtrlVWithoutTextQueuesTheImage(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setAttacher(func() (string, error) { return "[image mem=img2]", nil })
+
+	c.handle([]byte{0x16})
+	c.handle([]byte("\r"))
+
+	_, _, queue := c.take()
+	if len(queue) != 1 || queue[0].Text != "[image mem=img2]" {
+		t.Fatalf("queue = %#v, want the image marker alone", queue)
+	}
+}
+
+// The badge tells the user an image rides with the prompt, and the footer row
+// count includes it so the box is erased exactly.
+func TestCaptureAttachmentBadgeCountsItsRow(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setAttacher(func() (string, error) { return "[image mem=img3]", nil })
+
+	c.handle([]byte{0x16})
+
+	footer, rows := c.footerLocked()
+	if !strings.Contains(footer, "1 image attached") {
+		t.Fatalf("footer = %q, want the attachment badge", footer)
+	}
+	if want := strings.Count(footer, "\n") + 1; rows != want {
+		t.Fatalf("rows = %d, want %d (one per painted line)", rows, want)
+	}
+}
+
+// A failed read (no image in the clipboard) must leave the prompt untouched.
+func TestCaptureAttachIgnoresAnEmptyClipboard(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setAttacher(func() (string, error) { return "", nil })
+
+	c.handle([]byte{0x16})
+	c.handle([]byte("\r"))
+
+	_, _, queue := c.take()
+	if len(queue) != 0 {
+		t.Fatalf("queue = %#v, want nothing queued", queue)
+	}
+}
+
+// An unfinished draft hands its attachments to the composer instead of losing
+// them with the run.
+func TestCaptureTakeDraftCarriesAttachments(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setAttacher(func() (string, error) { return "[image mem=img4]", nil })
+
+	c.handle([]byte("sin enviar"))
+	c.handle([]byte{0x16})
+
+	draft, images := c.takeDraft()
+	if draft != "sin enviar" {
+		t.Fatalf("draft = %q", draft)
+	}
+	if len(images) != 1 || images[0] != "[image mem=img4]" {
+		t.Fatalf("images = %#v, want the attachment", images)
+	}
+}
+
+// A terminal that pastes with Ctrl+V sends an empty bracketed paste for an
+// image clipboard; the live prompt box must treat it as the same gesture.
+func TestCaptureEmptyBracketedPasteAttachesAnImage(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setAttacher(func() (string, error) { return "[image mem=img5]", nil })
+
+	c.handle([]byte("\x1b[200~\x1b[201~"))
+	c.handle([]byte("\r"))
+
+	_, _, queue := c.take()
+	if len(queue) != 1 || queue[0].Text != "[image mem=img5]" {
+		t.Fatalf("queue = %#v, want the image marker", queue)
 	}
 }

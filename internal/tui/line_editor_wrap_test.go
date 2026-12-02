@@ -168,7 +168,7 @@ func feed(t *testing.T, width int, prompt, input string) (string, *vtScreen) {
 	t.Helper()
 	screen := newVTScreen(width)
 	_, _ = screenWriter{screen}.Write([]byte(prompt))
-	got, err := readInteractiveInputSized(strings.NewReader(input), screenWriter{screen}, Style{}, nil, prompt, nil, width)
+	got, err := readInteractiveInputSized(strings.NewReader(input), screenWriter{screen}, Style{}, nil, prompt, nil, width, nil)
 	if err != nil {
 		t.Fatalf("interactive input failed: %v", err)
 	}

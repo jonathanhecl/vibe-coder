@@ -471,3 +471,98 @@ func TestFormatAskAnswerHidesCustomMarker(t *testing.T) {
 		t.Fatalf("custom answer leaked its marker: %q", got)
 	}
 }
+
+// Ctrl+V in the composer keeps the marker out of the buffer: the badge shows the
+// attachment and the submitted prompt carries the marker for the agent.
+func TestHybridInputModelCtrlVAttachesAnImage(t *testing.T) {
+	m := newHybridInputModel("> ", StatusInfo{}, nil, nil, 90).
+		withAttach(func() (string, error) { return "[image mem=img1]", nil })
+	var tm tea.Model = m
+
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("que se ve?")})
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+
+	cur := tm.(hybridInputModel)
+	if cur.value() != "que se ve?" {
+		t.Fatalf("buffer = %q, want the typed text without the marker", cur.value())
+	}
+	if len(cur.attachments) != 1 {
+		t.Fatalf("attachments = %#v, want one", cur.attachments)
+	}
+	view := cur.View()
+	if !strings.Contains(view, "1 image attached") {
+		t.Fatalf("view is missing the attachment badge:\n%s", view)
+	}
+	if strings.Contains(view, "mem=img1") {
+		t.Fatalf("view leaked the marker:\n%s", view)
+	}
+	if got := joinImageMarkers(cur.value(), cur.attachments); got != "que se ve?\n\n[image mem=img1]" {
+		t.Fatalf("submitted prompt = %q, want the marker appended", got)
+	}
+}
+
+// An empty bracketed paste is what a terminal sends for an image clipboard, so
+// it must reach the same gesture as Ctrl+V.
+func TestHybridInputModelEmptyPasteAttachesAnImage(t *testing.T) {
+	m := newHybridInputModel("> ", StatusInfo{}, nil, nil, 90).
+		withAttach(func() (string, error) { return "[image mem=img2]", nil })
+	var tm tea.Model = m
+
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: nil, Paste: true})
+
+	cur := tm.(hybridInputModel)
+	if len(cur.attachments) != 1 || cur.attachments[0] != "[image mem=img2]" {
+		t.Fatalf("attachments = %#v, want the image from the empty paste", cur.attachments)
+	}
+	if cur.value() != "" {
+		t.Fatalf("buffer = %q, want empty", cur.value())
+	}
+}
+
+// Backspace on an empty prompt undoes a Ctrl+V, and Ctrl+C clears attachments
+// together with the text.
+func TestHybridInputModelRemovesAttachments(t *testing.T) {
+	next := 0
+	m := newHybridInputModel("> ", StatusInfo{}, nil, nil, 90).
+		withAttach(func() (string, error) {
+			next++
+			return fmt.Sprintf("[image mem=img%d]", next), nil
+		})
+	var tm tea.Model = m
+
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyCtrlV})
+	if got := len(tm.(hybridInputModel).attachments); got != 2 {
+		t.Fatalf("attachments = %d, want 2", got)
+	}
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := len(tm.(hybridInputModel).attachments); got != 1 {
+		t.Fatalf("after Backspace attachments = %d, want 1", got)
+	}
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if got := tm.(hybridInputModel); len(got.attachments) != 0 || got.value() != "" {
+		t.Fatalf("Ctrl+C left attachments=%#v value=%q", got.attachments, got.value())
+	}
+}
+
+// Editing a queued prompt that carries an image must not put the marker in the
+// editor box: it becomes an attachment again.
+func TestHybridInputModelEditingQueuedPromptKeepsTheAttachment(t *testing.T) {
+	m := newHybridInputModel("> ", StatusInfo{}, nil, nil, 90).
+		withQueue([]QueuedPrompt{{Text: "revisa esto\n\n[image path=/tmp/shot.png]"}})
+	var tm tea.Model = m
+
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+
+	cur := tm.(hybridInputModel)
+	if cur.value() != "revisa esto" {
+		t.Fatalf("buffer = %q, want the text without the marker", cur.value())
+	}
+	if len(cur.attachments) != 1 || cur.attachments[0] != "[image path=/tmp/shot.png]" {
+		t.Fatalf("attachments = %#v, want the marker", cur.attachments)
+	}
+	if strings.Contains(cur.View(), "/tmp/shot.png") {
+		t.Fatalf("view leaked the path:\n%s", cur.View())
+	}
+}

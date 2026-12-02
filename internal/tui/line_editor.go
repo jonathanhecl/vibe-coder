@@ -240,21 +240,21 @@ func normalizePaste(s string) string {
 // empty line returns io.EOF. Ctrl-C clears the current line and returns an
 // empty string so the REPL shows a fresh prompt without exiting.
 func readInteractiveInputStreamWithStyle(reader io.Reader, out io.Writer, style Style, history *inputHistory, prompt string) (string, error) {
-	return readInteractiveInputStreamWithPromptFn(reader, out, style, history, prompt, nil)
+	return readInteractiveInputStreamWithPromptFn(reader, out, style, history, prompt, nil, nil)
 }
 
 // readInteractiveInputStreamWithPromptFn is readInteractiveInputStreamWithStyle
 // with an optional live prompt. When promptFn is set, a reader can ask for a
 // repaint by returning errAskTick; the loop repaints the prompt and the buffer
 // behind it and keeps reading, so a countdown never fights the cursor.
-func readInteractiveInputStreamWithPromptFn(reader io.Reader, out io.Writer, style Style, history *inputHistory, prompt string, promptFn func() string) (string, error) {
-	return readInteractiveInputSized(reader, out, style, history, prompt, promptFn, terminalColumns(out))
+func readInteractiveInputStreamWithPromptFn(reader io.Reader, out io.Writer, style Style, history *inputHistory, prompt string, promptFn func() string, attach func() (string, error)) (string, error) {
+	return readInteractiveInputSized(reader, out, style, history, prompt, promptFn, terminalColumns(out), attach)
 }
 
 // readInteractiveInputSized is the input loop with an explicit terminal width.
 // A width of 0 means unknown: the editor then treats the line as never wrapping
 // (the behavior tests and non-TTY writers rely on).
-func readInteractiveInputSized(reader io.Reader, out io.Writer, style Style, history *inputHistory, prompt string, promptFn func() string, width int) (string, error) {
+func readInteractiveInputSized(reader io.Reader, out io.Writer, style Style, history *inputHistory, prompt string, promptFn func() string, width int, attach func() (string, error)) (string, error) {
 	e := newLineEditor(out, style, history, prompt)
 	e.promptFn = promptFn
 	e.termWidth = width
@@ -293,6 +293,8 @@ func readInteractiveInputSized(reader io.Reader, out io.Writer, style Style, his
 			e.moveLeft()
 		case b == 0x06: // Ctrl-F
 			e.moveRight()
+		case b == 0x16: // Ctrl-V: attach a clipboard image
+			e.attachImage(attach)
 		case b == 0x0b: // Ctrl-K
 			e.killToEnd()
 		case b == 0x15: // Ctrl-U
@@ -309,6 +311,12 @@ func readInteractiveInputSized(reader io.Reader, out io.Writer, style Style, his
 				content, err := readPasteContent(reader)
 				if err != nil {
 					return "", err
+				}
+				// An empty paste is what a terminal sends when the clipboard
+				// holds an image, so it doubles as a clipboard image gesture.
+				if strings.TrimSpace(content) == "" {
+					e.attachImage(attach)
+					break
 				}
 				e.insertBlock(content)
 			case keyUp:
@@ -601,8 +609,33 @@ func (e *lineEditor) insertRune(r rune) {
 // insertBlock inserts a bracketed-paste payload as an atomic block. Appending
 // at the end echoes only the compact preview; mid-line inserts redraw.
 func (e *lineEditor) insertBlock(content string) {
+	e.insertAtomic(content, formatPastedBlock(content))
+}
+
+// insertAttachment inserts an image marker as an atomic block. The buffer keeps
+// the marker, which is what the agent resolves at send time, while the line
+// shows a short chip instead of an absolute path.
+func (e *lineEditor) insertAttachment(marker string) {
+	e.insertAtomic(marker, "🖼 imagen")
+}
+
+// attachImage runs the Ctrl+V clipboard gesture. A clipboard without an image is
+// the common case, so it stays silent.
+func (e *lineEditor) attachImage(attach func() (string, error)) {
+	if attach == nil {
+		return
+	}
+	marker, err := attach()
+	if err != nil || marker == "" {
+		return
+	}
+	e.insertAttachment(marker)
+}
+
+// insertAtomic splices content into the buffer as one atomic block with the
+// given display preview.
+func (e *lineEditor) insertAtomic(content, preview string) {
 	runes := []rune(content)
-	preview := formatPastedBlock(content)
 	at := e.cursor
 	appendedAtEnd := at == len(e.buf)
 	e.buf = spliceRunes(e.buf, at, runes)

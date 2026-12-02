@@ -52,6 +52,14 @@ type promptCapture struct {
 	draft  []rune
 	cursor int
 	queue  []QueuedPrompt
+	// images holds the markers of the clipboard images attached to the draft
+	// with Ctrl+V. They travel with the prompt when it is queued instead of
+	// being typed into the draft: a marker carries an absolute path, and a path
+	// painted inside the box would wrap and break the footer's row math.
+	images []string
+	// attach reads a clipboard image and returns its marker. Nil when the
+	// runtime has no clipboard attachment wired.
+	attach func() (string, error)
 	// commands holds slash commands typed while the turn runs. They are not
 	// prompts for the model: the agent loop runs them at the next safe point.
 	commands []string
@@ -110,6 +118,14 @@ func (c *promptCapture) setRaw(w io.Writer, st Style) {
 	defer c.mu.Unlock()
 	c.raw = w
 	c.style = st
+}
+
+// setAttacher installs the Ctrl+V clipboard image callback. It is set once at
+// startup and before any run, so the parser can call it without a lock lookup.
+func (c *promptCapture) setAttacher(attach func() (string, error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.attach = attach
 }
 
 func (c *promptCapture) available() bool {
@@ -484,6 +500,12 @@ func (c *promptCapture) feedLocked(b byte) bool {
 			c.state = captureNormal
 			text := strings.ReplaceAll(string(body), "\r\n", "\n")
 			text = strings.ReplaceAll(text, "\r", "\n")
+			// An empty paste is what a terminal sends when the clipboard holds
+			// an image instead of text, so it is the same gesture as Ctrl+V.
+			if strings.TrimSpace(text) == "" {
+				c.attachImageLocked()
+				return false
+			}
 			c.insertLocked(text)
 			return false
 		}
@@ -525,6 +547,8 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		c.cursor = 0
 	case b == 0x05: // Ctrl+E: end of the draft
 		c.cursor = len(c.draft)
+	case b == 0x16: // Ctrl+V: attach a clipboard image to this prompt
+		c.attachImageLocked()
 	case b == '\r' || b == '\n':
 		c.enqueueLocked()
 	case b >= 0x20 && b < 0x80:
@@ -618,12 +642,45 @@ func (c *promptCapture) backspaceLocked() {
 	c.cursor--
 }
 
+// joinImageMarkers appends image markers to a prompt so the agent resolves them
+// at send time. Markers are plain text, which is what lets a queued prompt carry
+// an attachment through the same path as a typed one.
+func joinImageMarkers(text string, markers []string) string {
+	if len(markers) == 0 {
+		return text
+	}
+	joined := strings.Join(markers, "\n")
+	if strings.TrimSpace(text) == "" {
+		return joined
+	}
+	return text + "\n\n" + joined
+}
+
+// attachImageLocked runs the Ctrl+V clipboard callback and remembers the marker
+// for the prompt being typed. A clipboard without an image is the common case
+// and not an error to report: the badge simply does not change.
+func (c *promptCapture) attachImageLocked() {
+	if c.attach == nil {
+		return
+	}
+	marker, err := c.attach()
+	if err != nil || marker == "" {
+		return
+	}
+	for _, existing := range c.images {
+		if existing == marker {
+			return
+		}
+	}
+	c.images = append(c.images, marker)
+}
+
 // enqueueLocked moves the finished draft into the queue. When the animated line
 // owns the cursor row the queue count is shown there instead of printing a
 // permanent line, which would desynchronize the spinner's row accounting.
 func (c *promptCapture) enqueueLocked() {
 	text := strings.TrimSpace(string(c.draft))
-	if text == "" {
+	if text == "" && len(c.images) == 0 {
 		return
 	}
 	// Queue commands typed into the live prompt line act on the pending list
@@ -659,28 +716,32 @@ func (c *promptCapture) enqueueLocked() {
 		c.commands = append(c.commands, text)
 		c.draft = c.draft[:0]
 		c.cursor = 0
+		c.images = nil
 		c.clearPaintedLocked()
 		return
 	}
-	c.queue = append(c.queue, QueuedPrompt{Text: text})
+	c.queue = append(c.queue, QueuedPrompt{Text: joinImageMarkers(text, c.images)})
 	c.draft = c.draft[:0]
 	c.cursor = 0
+	c.images = nil
 	c.clearPaintedLocked()
 	// The prompt now shows in the pending list above the box; printing it in the
 	// transcript would make it look like a message that was already sent.
 }
 
-// take drains the draft and the queue for the composer.
-func (c *promptCapture) take() (string, []QueuedPrompt) {
+// take drains the draft, its attachments and the queue for the composer.
+func (c *promptCapture) take() (string, []string, []QueuedPrompt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	draft := strings.TrimSpace(string(c.draft))
+	images := append([]string(nil), c.images...)
 	queue := append([]QueuedPrompt(nil), c.queue...)
 	c.draft = c.draft[:0]
 	c.cursor = 0
+	c.images = nil
 	c.queue = nil
 	c.clearPaintedLocked()
-	return draft, queue
+	return draft, images, queue
 }
 
 // parsePromptQueueCommand parses "/cancel N", "/cancel all", "/top N",
@@ -711,14 +772,16 @@ func parsePromptQueueCommand(text string) (cmd string, n int, ok bool) {
 }
 
 // takeDraft removes the unfinished draft and leaves the queue untouched.
-func (c *promptCapture) takeDraft() string {
+func (c *promptCapture) takeDraft() (string, []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	draft := strings.TrimSpace(string(c.draft))
+	images := append([]string(nil), c.images...)
 	c.draft = c.draft[:0]
 	c.cursor = 0
+	c.images = nil
 	c.clearPaintedLocked()
-	return draft
+	return draft, images
 }
 
 // moveQueuedToFront moves the n-th queued prompt (1-based) to the top of the
@@ -1030,6 +1093,15 @@ func (c *promptCapture) footerLocked() (string, int) {
 		extraRows += 1 + len(shown)
 	}
 
+	if len(c.images) > 0 {
+		label := fmt.Sprintf("📎 %d images attached · Enter queues them with the prompt", len(c.images))
+		if len(c.images) == 1 {
+			label = "📎 1 image attached · Enter queues it with the prompt"
+		}
+		fmt.Fprintf(&b, "%s\n", captureQueueTextStyle.Render(truncateANSIWidth(label, cols-2)))
+		extraRows++
+	}
+
 	b.WriteString(box)
 	return b.String(), boxRows + extraRows
 }
@@ -1092,7 +1164,11 @@ func (c *promptCapture) boxLocked() (string, int) {
 
 	var wrapped []string
 	if len(runes) == 0 {
-		wrapped = wrapAll([]string{prompt + cursor + dim.Render(" type to queue a prompt · Enter adds it to the queue")})
+		hint := " type to queue a prompt · Enter adds it to the queue"
+		if c.attach != nil {
+			hint = " type to queue a prompt · Enter adds it · Ctrl+V attaches an image"
+		}
+		wrapped = wrapAll([]string{prompt + cursor + dim.Render(hint)})
 	} else {
 		// Wrap what precedes the caret to learn its row, then the whole display
 		// with the caret placed between the two halves: the box must show the

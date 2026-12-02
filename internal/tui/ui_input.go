@@ -84,13 +84,15 @@ func (u *PlainUI) readInteractiveInput(renderedPrompt string) (string, error) {
 // callers can wrap the shared reader (deadlines, ESC handling) without giving
 // stdin a second owner.
 func (u *PlainUI) readInteractiveInputFrom(reader io.Reader, renderedPrompt string) (string, error) {
-	return u.readInteractiveInputFromFn(reader, renderedPrompt, nil)
+	return u.readInteractiveInputFromFn(reader, renderedPrompt, nil, u.imageAttacher())
 }
 
 // readInteractiveInputFromFn also accepts a live prompt: a reader that returns
 // errAskTick makes the line editor repaint the prompt and keep reading, which
-// is how a countdown stays on screen while the buffer is edited.
-func (u *PlainUI) readInteractiveInputFromFn(reader io.Reader, renderedPrompt string, promptFn func() string) (string, error) {
+// is how a countdown stays on screen while the buffer is edited. attach is the
+// Ctrl+V clipboard image gesture; callers that answer a question rather than
+// compose a prompt pass nil.
+func (u *PlainUI) readInteractiveInputFromFn(reader io.Reader, renderedPrompt string, promptFn func() string, attach func() (string, error)) (string, error) {
 	fd := int(u.in.Fd())
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
@@ -114,7 +116,7 @@ func (u *PlainUI) readInteractiveInputFromFn(reader io.Reader, renderedPrompt st
 	}
 	// Read through the buffered reader so bytes that AskPermission left in the
 	// bufio buffer are not lost when we re-enter raw mode.
-	return readInteractiveInputStreamWithPromptFn(reader, u.out, u.style, u.history, renderedPrompt, promptFn)
+	return readInteractiveInputStreamWithPromptFn(reader, u.out, u.style, u.history, renderedPrompt, promptFn, attach)
 }
 
 func readInteractiveInputStream(reader io.Reader, out io.Writer) (string, error) {

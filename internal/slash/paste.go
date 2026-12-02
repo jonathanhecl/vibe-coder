@@ -1,6 +1,7 @@
 package slash
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,11 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
+
+// ErrClipboardHasNoImage reports a Ctrl+V with no image in the clipboard. It is
+// the common case (text is pasted by the terminal itself), so callers stay quiet
+// about it.
+var ErrClipboardHasNoImage = errors.New("the clipboard has no image")
 
 // PasteTaskFromSlash reads the clipboard and constructs a user message
 // that includes the clipboard content. It returns the message and true
@@ -42,11 +48,18 @@ func PasteTaskFromSlash(c *Ctx, line string) (string, bool) {
 		return "", false
 	}
 
-	content, err := clipboard.Paste(clipboardMediaDir(c))
+	content, err := readClipboard(c)
 	if err != nil {
 		return fmt.Sprintf("[System Note] Failed to read clipboard: %v", err), true
 	}
 	noteUserProvidedPaths(c, content)
+	if content.Type == clipboard.ContentImage && len(content.Data) > 0 {
+		marker, err := attachImageData(c, content.Data)
+		if err != nil {
+			return fmt.Sprintf("[System Note] Failed to attach the clipboard image: %v", err), true
+		}
+		return buildMarkerMessage(userPrompt, marker), true
+	}
 
 	// The image file is intentionally NOT deleted here. The marker built
 	// below is a plain-text path that the agent resolves to real bytes only
@@ -55,6 +68,62 @@ func PasteTaskFromSlash(c *Ctx, line string) (string, bool) {
 	// never existed. The image lives in the session media dir instead and
 	// goes away together with the session.
 	return buildPasteMessage(userPrompt, content), true
+}
+
+// AttachClipboardImage reads an image from the clipboard and returns the
+// transcript marker for it (the Ctrl+V gesture). Nothing is returned when the
+// clipboard holds text or files instead: those are pasted by the terminal.
+func AttachClipboardImage(c *Ctx) (string, error) {
+	content, err := readClipboard(c)
+	if err != nil {
+		return "", err
+	}
+	if content.Type != clipboard.ContentImage {
+		return "", ErrClipboardHasNoImage
+	}
+	if len(content.Data) > 0 {
+		return attachImageData(c, content.Data)
+	}
+	if content.ImagePath == "" {
+		return "", ErrClipboardHasNoImage
+	}
+	noteUserProvidedPaths(c, content)
+	return vision.MarkerFor(content.ImagePath), nil
+}
+
+// readClipboard reads the clipboard for this session. A temporal or isolated
+// session must leave no file behind, so its image comes back as bytes and is
+// attached through the session's in-memory store. A persistent session keeps
+// the image in its media directory, which is what lets a resumed transcript
+// still show it.
+func readClipboard(c *Ctx) (*clipboard.Content, error) {
+	if ephemeralSession(c) {
+		return clipboard.PasteMemory()
+	}
+	return clipboard.Paste(clipboardMediaDir(c))
+}
+
+// ephemeralSession reports whether the session must keep attachments in memory.
+func ephemeralSession(c *Ctx) bool {
+	return c != nil && c.Cfg != nil && (c.Cfg.Temporal || c.Cfg.Isolated)
+}
+
+// attachImageData encodes an in-memory image and returns its marker. The bytes
+// never touch the disk: the payload lives in the session store until the
+// process ends.
+func attachImageData(c *Ctx, data []byte) (string, error) {
+	if c == nil || c.Session == nil {
+		return "", fmt.Errorf("no session to hold the image")
+	}
+	payload, err := vision.EncodeBytes(data, vision.MaxDimension)
+	if err != nil {
+		return "", err
+	}
+	id := c.Session.PutImagePayload(payload)
+	if id == "" {
+		return "", fmt.Errorf("could not store the image in the session")
+	}
+	return vision.MarkerForMemory(id), nil
 }
 
 // noteUserProvidedPaths tells the permission layer which files the user handed
@@ -102,6 +171,15 @@ func clipboardMediaDir(c *Ctx) string {
 	return dir
 }
 
+// buildMarkerMessage joins the user's prompt and an image marker. Markers
+// resolve to pixels at send time; the position inside the text does not matter.
+func buildMarkerMessage(userPrompt, marker string) string {
+	if userPrompt != "" {
+		return fmt.Sprintf("%s\n\n%s", userPrompt, marker)
+	}
+	return marker
+}
+
 // buildPasteMessage constructs the user message from clipboard content.
 // It is a pure function (no I/O) so it can be tested without a real
 // clipboard. Any image file referenced by the message is owned by the
@@ -120,11 +198,7 @@ func buildPasteMessage(userPrompt string, content *clipboard.Content) string {
 		// Deliberately no filename and no "look at file X" instruction: the
 		// user's own prompt is the question, and naming a path only made the
 		// model go Read/DescribeImage a file it did not need.
-		marker := vision.MarkerFor(content.ImagePath)
-		if userPrompt != "" {
-			return fmt.Sprintf("%s\n\n%s", userPrompt, marker)
-		}
-		return marker
+		return buildMarkerMessage(userPrompt, vision.MarkerFor(content.ImagePath))
 
 	case clipboard.ContentText:
 		if userPrompt != "" {

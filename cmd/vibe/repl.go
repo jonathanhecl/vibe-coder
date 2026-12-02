@@ -76,6 +76,7 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client olla
 		LSP:           lspMgr,
 	}
 	slashCtx.OnUIChange = makeUISwitcher(cfg, ag, sess, reg, uiBox, slashCtx)
+	wireImageAttacher(uiBox.Get(), slashCtx)
 	// Slash commands typed while the agent works are executed by the runtime
 	// at the next safe point in the loop, never sent to the model as prompts.
 	ag.SetCommandRunner(func(line string) error {

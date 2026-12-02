@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -45,6 +47,33 @@ func (h *uiHolder) Stop() {
 	if ui := h.Get(); ui != nil {
 		ui.Stop()
 	}
+}
+
+// wireImageAttacher gives a UI the Ctrl+V clipboard image gesture. The storage
+// rule lives in the slash layer: a persistent session keeps the image in its
+// media dir, while a temporal or isolated one keeps it in memory and writes no
+// file at all.
+func wireImageAttacher(ui tui.UI, slashCtx *slash.Ctx) {
+	if ui == nil || slashCtx == nil {
+		return
+	}
+	setter, ok := ui.(interface{ SetImageAttacher(func() (string, error)) })
+	if !ok {
+		return
+	}
+	setter.SetImageAttacher(func() (string, error) {
+		marker, err := slash.AttachClipboardImage(slashCtx)
+		switch {
+		case err == nil:
+			return marker, nil
+		case errors.Is(err, slash.ErrClipboardHasNoImage):
+			// Text and files are pasted by the terminal itself; only an image
+			// needs this gesture, so a text clipboard is not a failure.
+			return "", nil
+		default:
+			return "", fmt.Errorf("clipboard image: %w", err)
+		}
+	})
 }
 
 func wireHybridSlashCommands(ui tui.UI) {
@@ -112,6 +141,7 @@ func makeUISwitcher(cfg *config.Config, ag *agent.Agent, sess *session.Session, 
 			return err
 		}
 		wireHybridSlashCommands(next)
+		wireImageAttacher(next, slashCtx)
 		if reg != nil {
 			wireAsker(reg, next)
 		}

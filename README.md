@@ -921,11 +921,12 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 ### Clipboard
 
 - `/paste <prompt>` — read the system clipboard and send its content to the agent along with your prompt. Automatically detects content type:
-  - **Image** (screenshot, copied picture): saved to a temp file and attached so vision-capable models can see it.
+  - **Image** (screenshot, copied picture): attached so vision-capable models can see it. A persistent session keeps it in the session media dir; a temporal or isolated session keeps it in memory only and writes no file.
   - **Text** (code, errors, URLs): injected inline between `--- clipboard ---` delimiters.
   - **Files** (copied from Finder/Explorer): paths are listed so the agent can `Read` or `Bash` them.
   - **Empty**: a system note explains the clipboard is empty.
 - `/image <prompt>` — alias for `/paste` with identical behavior.
+- **Ctrl+V** — attach the clipboard image to the prompt you are typing, without a slash command. It works in the composer, in the live prompt box while a run is active (the image travels with the queued prompt, shown as `📎 1 image attached`) and in `/ui cli` (shown as a `🖼 imagen` chip). A terminal only pastes text, so this gesture reads the clipboard directly; if the terminal keeps Ctrl+V for its own paste, `/image` remains the way in.
 
 Requires platform clipboard tools: `pngpaste` on macOS (`brew install pngpaste`), `wl-paste`/`xclip` on Linux, or PowerShell on Windows (built-in).
 

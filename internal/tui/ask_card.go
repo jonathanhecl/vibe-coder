@@ -105,7 +105,7 @@ func (u *PlainUI) AskOptions(card AskCard) (string, error) {
 	}
 
 	input := &askInput{br: u.reader, fd: int(u.in.Fd()), deadline: deadline}
-	line, err := u.readInteractiveInputFromFn(input, renderedPrompt, promptFn)
+	line, err := u.readInteractiveInputFromFn(input, renderedPrompt, promptFn, nil)
 	switch {
 	case errors.Is(err, errAskTimeout):
 		u.reportAskTimeout(card)
