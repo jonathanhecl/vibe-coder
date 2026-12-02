@@ -248,3 +248,74 @@ func TestImagePath_UniqueInATightLoop(t *testing.T) {
 		seen[path] = struct{}{}
 	}
 }
+
+// A memory read is what lets a temporal or isolated session attach a screenshot
+// without leaving anything behind: the bytes travel in Content.Data and the
+// destination directory stays empty.
+func TestImageContent_MemoryKeepsTheImageOutOfTheFilesystem(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("\x89PNG\r\n\x1a\nfake")
+
+	content, ok := imageContent(data, dir, true)
+
+	if !ok {
+		t.Fatal("imageContent(memory) returned ok=false")
+	}
+	if content.Type != ContentImage {
+		t.Errorf("Type = %v, want ContentImage", content.Type)
+	}
+	if string(content.Data) != string(data) {
+		t.Errorf("Data = %q, want the clipboard bytes", content.Data)
+	}
+	if content.ImagePath != "" {
+		t.Errorf("ImagePath = %q, want empty in memory mode", content.ImagePath)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("memory mode left %d file(s) in %s: %v", len(entries), dir, entries)
+	}
+}
+
+func TestImageContent_FileModeWritesAPrivateFile(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("\x89PNG\r\n\x1a\nfake")
+
+	content, ok := imageContent(data, dir, false)
+
+	if !ok {
+		t.Fatal("imageContent(file) returned ok=false")
+	}
+	if len(content.Data) != 0 {
+		t.Errorf("Data = %q, want empty in file mode", content.Data)
+	}
+	if filepath.Dir(content.ImagePath) != dir {
+		t.Errorf("ImagePath = %q, want it inside %q", content.ImagePath, dir)
+	}
+	got, err := os.ReadFile(content.ImagePath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(got) != string(data) {
+		t.Errorf("file bytes = %q, want the clipboard bytes", got)
+	}
+	info, err := os.Stat(content.ImagePath)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("file mode = %o, want 600", perm)
+	}
+}
+
+// An unwritable destination must not silently produce an empty image: the
+// caller falls back to text instead of reporting a broken attachment.
+func TestImageContent_UnwritableDirFallsBack(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+
+	if _, ok := imageContent([]byte("x"), dir, false); ok {
+		t.Fatal("imageContent reported success for a missing directory")
+	}
+}

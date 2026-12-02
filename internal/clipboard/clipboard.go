@@ -3,6 +3,7 @@
 package clipboard
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -53,6 +54,11 @@ type Content struct {
 	// it, because the transcript keeps referencing this path long after
 	// the turn that produced it.
 	ImagePath string
+	// Data carries the raw image bytes for ContentImage when the clipboard was
+	// read with PasteMemory. Exactly one of Data and ImagePath is set: a
+	// memory read never writes the image to disk, so an ephemeral session can
+	// attach a screenshot without leaving a file behind.
+	Data      []byte
 	FilePaths []string // populated for ContentFile
 	MIME      string
 }
@@ -66,13 +72,25 @@ type Content struct {
 // callers that keep the image in a session must pass a real directory
 // because the temp dir may be reclaimed before the agent reads the path.
 func Paste(destDir string) (*Content, error) {
+	return paste(destDir, false)
+}
+
+// PasteMemory reads the clipboard like Paste, but an image is returned as raw
+// bytes in Content.Data instead of being written to a file. Callers use it when
+// the image must not touch the disk (temporal and isolated sessions), so the
+// interaction leaves no trace in the filesystem or in the OS temp directory.
+func PasteMemory() (*Content, error) {
+	return paste("", true)
+}
+
+func paste(destDir string, memory bool) (*Content, error) {
 	switch runtime.GOOS {
 	case "darwin":
-		return pasteDarwin(destDir)
+		return pasteDarwin(destDir, memory)
 	case "linux":
-		return pasteLinux(destDir)
+		return pasteLinux(destDir, memory)
 	case "windows":
-		return pasteWindows(destDir)
+		return pasteWindows(destDir, memory)
 	default:
 		return nil, fmt.Errorf("clipboard access is not supported on %s", runtime.GOOS)
 	}
@@ -93,17 +111,40 @@ func imagePath(dir string) string {
 	return filepath.Join(dir, base)
 }
 
+// writeClipboardImage stores raw image bytes as a 0600 file inside dir (the OS
+// temp dir when dir is empty) and returns its path.
+func writeClipboardImage(dir string, data []byte) (string, error) {
+	path := imagePath(dir)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// imageContent turns raw image bytes into a Content: bytes only when memory is
+// set, a file inside destDir otherwise. ok is false when the file could not be
+// written, in which case the caller falls back to text.
+func imageContent(data []byte, destDir string, memory bool) (content *Content, ok bool) {
+	if memory {
+		return &Content{Type: ContentImage, Data: data, MIME: "image/png"}, true
+	}
+	path, err := writeClipboardImage(destDir, data)
+	if err != nil {
+		return nil, false
+	}
+	return &Content{Type: ContentImage, ImagePath: path, MIME: "image/png"}, true
+}
+
 // pasteDarwin reads the clipboard on macOS.
 // It first tries pngpaste for images, then falls back to pbpaste for text
-// and file URLs.
-func pasteDarwin(destDir string) (*Content, error) {
+// and file URLs. In memory mode the image is returned as bytes and no file is
+// created.
+func pasteDarwin(destDir string, memory bool) (*Content, error) {
 	// 1. Try image via pngpaste
-	if imgPath, err := darwinPasteImage(destDir); err == nil && imgPath != "" {
-		return &Content{
-			Type:      ContentImage,
-			ImagePath: imgPath,
-			MIME:      "image/png",
-		}, nil
+	if data, ok := darwinImageBytes(); ok {
+		if content, ok := imageContent(data, destDir, memory); ok {
+			return content, nil
+		}
 	}
 
 	// 2. Read raw clipboard text
@@ -134,68 +175,64 @@ func pasteDarwin(destDir string) (*Content, error) {
 	}, nil
 }
 
-// darwinPasteImage attempts to extract a PNG image from the clipboard using
-// pngpaste. Returns empty string if no image is present or pngpaste is missing.
-// The file is written into destDir and left there for the caller to clean up.
-func darwinPasteImage(destDir string) (string, error) {
-	tmp := imagePath(destDir)
-	cmd := exec.Command("pngpaste", tmp)
-	if err := cmd.Run(); err != nil {
-		// pngpaste not installed or no image in clipboard — not an error,
-		// just a signal to try text instead.
-		return "", nil
+// darwinImageBytes extracts a PNG image from the clipboard using pngpaste.
+// "pngpaste -" writes the bytes to stdout; older builds need a file, so that
+// path writes to an anonymous temp file and removes it before returning, which
+// keeps the image out of the filesystem for more than a few milliseconds.
+func darwinImageBytes() ([]byte, bool) {
+	if out, err := exec.Command("pngpaste", "-").Output(); err == nil && len(out) > 0 {
+		return out, true
 	}
-	// Verify the file was actually written
-	if info, err := os.Stat(tmp); err != nil || info.Size() == 0 {
-		_ = os.Remove(tmp)
-		return "", nil
+	f, err := os.CreateTemp("", "vibe_clipboard_*.png")
+	if err != nil {
+		return nil, false
 	}
-	return tmp, nil
+	name := f.Name()
+	_ = f.Close()
+	defer func() { _ = os.Remove(name) }()
+	if err := exec.Command("pngpaste", name).Run(); err != nil {
+		return nil, false
+	}
+	data, err := os.ReadFile(name)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
 }
 
 // pasteLinux reads the clipboard on Linux, trying Wayland (wl-paste) first,
-// then X11 (xclip).
-func pasteLinux(destDir string) (*Content, error) {
-	// 1. Try Wayland image
-	if imgPath, ok := linuxPasteImage(destDir, "wl-paste", "--type", "image/png"); ok {
-		return &Content{
-			Type:      ContentImage,
-			ImagePath: imgPath,
-			MIME:      "image/png",
-		}, nil
+// then X11 (xclip). In memory mode the image is returned as bytes and no file
+// is written.
+func pasteLinux(destDir string, memory bool) (*Content, error) {
+	// 1. Try an image, Wayland then X11.
+	if data, ok := linuxImageBytes(); ok {
+		if content, ok := imageContent(data, destDir, memory); ok {
+			return content, nil
+		}
 	}
 
-	// 2. Try X11 image
-	if imgPath, ok := linuxPasteImage(destDir, "xclip", "-selection", "clipboard", "-t", "image/png", "-o"); ok {
-		return &Content{
-			Type:      ContentImage,
-			ImagePath: imgPath,
-			MIME:      "image/png",
-		}, nil
-	}
-
-	// 3. Try Wayland text
+	// 2. Try Wayland text
 	if raw, err := exec.Command("wl-paste", "--type", "text/plain").Output(); err == nil {
 		if content := classifyClipboardText(string(raw)); content != nil {
 			return content, nil
 		}
 	}
 
-	// 4. Try X11 text
+	// 3. Try X11 text
 	if raw, err := exec.Command("xclip", "-selection", "clipboard", "-t", "text/plain", "-o").Output(); err == nil {
 		if content := classifyClipboardText(string(raw)); content != nil {
 			return content, nil
 		}
 	}
 
-	// 5. Try file list (Wayland)
+	// 4. Try file list (Wayland)
 	if raw, err := exec.Command("wl-paste", "--type", "text/uri-list").Output(); err == nil {
 		if content := parseURIList(string(raw)); content != nil {
 			return content, nil
 		}
 	}
 
-	// 6. Try file list (X11)
+	// 5. Try file list (X11)
 	if raw, err := exec.Command("xclip", "-selection", "clipboard", "-t", "text/uri-list", "-o").Output(); err == nil {
 		if content := parseURIList(string(raw)); content != nil {
 			return content, nil
@@ -205,45 +242,34 @@ func pasteLinux(destDir string) (*Content, error) {
 	return &Content{Type: ContentEmpty}, nil
 }
 
-// linuxPasteImage tries to extract an image using the given command.
-// The command must write image bytes to stdout (wl-paste, xclip).
-// The image is written into destDir and left there for the caller to clean
-// up. Returns the file path and true on success.
-func linuxPasteImage(destDir string, name string, args ...string) (string, bool) {
-	tmp := imagePath(destDir)
-	cmd := exec.Command(name, args...)
-	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
-		return "", false
+// linuxImageBytes returns the image currently in the clipboard as raw bytes.
+// Only stdout is used, so nothing is written to disk: that is what lets an
+// ephemeral session attach a screenshot without a temp file.
+func linuxImageBytes() ([]byte, bool) {
+	attempts := [][]string{
+		{"wl-paste", "--type", "image/png"},
+		{"xclip", "-selection", "clipboard", "-t", "image/png", "-o"},
 	}
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
-		return "", false
+	for _, args := range attempts {
+		out, err := exec.Command(args[0], args[1:]...).Output()
+		if err == nil && len(out) > 0 {
+			return out, true
+		}
 	}
-	return tmp, true
+	return nil, false
 }
 
-// pasteWindows reads the clipboard on Windows using PowerShell.
-func pasteWindows(destDir string) (*Content, error) {
-	// 1. Try image via PowerShell. Prefer destDir so the caller owns the
-	// file lifetime, but fall back to %TEMP% when it is empty.
-	dir := strings.TrimSpace(destDir)
-	if dir == "" {
-		dir = os.Getenv("TEMP")
-	}
-	if trimmed := strings.TrimSpace(dir); trimmed != "" {
-		psImg := fmt.Sprintf(`$img = Get-Clipboard -Format Image; if ($img) { $path = Join-Path '%s' ('vibe_clipboard_' + [DateTime]::Now.Ticks + '.png'); $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); Write-Output $path }`, strings.ReplaceAll(trimmed, "'", "''"))
-		if out, err := exec.Command("powershell", "-NoProfile", "-Command", psImg).Output(); err == nil {
-			trimmedOut := strings.TrimSpace(string(out))
-			if trimmedOut != "" && !strings.Contains(trimmedOut, "Get-Clipboard") {
-				// Validate the path exists
-				if info, statErr := os.Stat(trimmedOut); statErr == nil && info.Size() > 0 {
-					return &Content{
-						Type:      ContentImage,
-						ImagePath: trimmedOut,
-						MIME:      "image/png",
-					}, nil
-				}
-			}
+// pasteWindows reads the clipboard on Windows using PowerShell. In memory mode
+// the image is returned as bytes and no file is written.
+func pasteWindows(destDir string, memory bool) (*Content, error) {
+	// 1. Try an image first: PowerShell hands it over as base64 PNG on stdout.
+	if data, ok := windowsImageBytes(); ok {
+		dir := strings.TrimSpace(destDir)
+		if dir == "" {
+			dir = os.Getenv("TEMP")
+		}
+		if content, ok := imageContent(data, dir, memory); ok {
+			return content, nil
 		}
 	}
 
@@ -275,6 +301,32 @@ func pasteWindows(destDir string) (*Content, error) {
 	}
 
 	return &Content{Type: ContentEmpty}, nil
+}
+
+// windowsImageBytes returns the clipboard image as raw PNG bytes. System.Drawing
+// needs an STA thread, so the script runs with -Sta and exits quietly when the
+// clipboard holds no bitmap.
+const windowsImageScript = `Add-Type -AssemblyName System.Windows.Forms; ` +
+	`Add-Type -AssemblyName System.Drawing; ` +
+	`$img = [System.Windows.Forms.Clipboard]::GetImage(); ` +
+	`if ($img) { $ms = New-Object System.IO.MemoryStream; ` +
+	`$img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); ` +
+	`[Convert]::ToBase64String($ms.ToArray()) }`
+
+func windowsImageBytes() ([]byte, bool) {
+	out, err := exec.Command("powershell", "-NoProfile", "-Sta", "-Command", windowsImageScript).Output()
+	if err != nil {
+		return nil, false
+	}
+	encoded := strings.TrimSpace(string(out))
+	if encoded == "" {
+		return nil, false
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
 }
 
 // classifyClipboardText inspects raw clipboard text and returns a Content
