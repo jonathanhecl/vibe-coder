@@ -70,7 +70,30 @@ func SupportedFormats() string {
 
 // markerRe matches markers produced by MarkerFor. The path runs to the
 // closing bracket; absolute paths never contain "]" in practice.
-var markerRe = regexp.MustCompile(`\[image path=([^\]]+)\]`)
+var markerRe = regexp.MustCompile(`\[image path=([^\]\n]+)\]`)
+
+// memoryMarkerRe matches markers produced by MarkerForMemory: an image kept in
+// memory, referenced by a short id instead of a path.
+var memoryMarkerRe = regexp.MustCompile(`\[image mem=([A-Za-z0-9_-]+)\]`)
+
+// refRe matches both marker kinds in document order, so a message that mixes a
+// Read image with a pasted one resolves them the way the user wrote them.
+var refRe = regexp.MustCompile(`\[image (?:path=([^\]\n]+)|mem=([A-Za-z0-9_-]+))\]`)
+
+// memoryRefPlaceholder is what the user sees instead of a marker.
+const memoryRefPlaceholder = "(image attached)"
+
+// MemoryIDs returns the in-memory image ids referenced by markers in content.
+func MemoryIDs(content string) []string {
+	matches := memoryMarkerRe.FindAllStringSubmatch(content, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if id := strings.TrimSpace(m[1]); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 // MarkerFor builds the transcript marker for an absolute image path. The
 // marker is plain text: it survives session persistence and compaction,
@@ -79,8 +102,47 @@ func MarkerFor(absPath string) string {
 	return fmt.Sprintf("[image path=%s]", absPath)
 }
 
+// MarkerForMemory builds the transcript marker for an image held in memory
+// under id. The bytes never reach the disk; only the id travels in the
+// transcript, so an ephemeral session can keep the image without a temp file.
+func MarkerForMemory(id string) string {
+	return fmt.Sprintf("[image mem=%s]", id)
+}
+
+// Ref identifies one image attachment: a path on disk, or an id in the
+// session's in-memory store.
+type Ref struct {
+	Path string
+	ID   string
+}
+
+// Marker rebuilds the marker this ref came from.
+func (r Ref) Marker() string {
+	if r.Path != "" {
+		return MarkerFor(r.Path)
+	}
+	return MarkerForMemory(r.ID)
+}
+
+// ParseRefs returns the image references in content, in order of appearance.
+func ParseRefs(content string) []Ref {
+	matches := refRe.FindAllStringSubmatch(content, -1)
+	out := make([]Ref, 0, len(matches))
+	for _, m := range matches {
+		if p := strings.TrimSpace(m[1]); p != "" {
+			out = append(out, Ref{Path: p})
+			continue
+		}
+		if id := strings.TrimSpace(m[2]); id != "" {
+			out = append(out, Ref{ID: id})
+		}
+	}
+	return out
+}
+
 // ParseMarkers returns the image paths referenced by markers in content,
-// in order of appearance.
+// in order of appearance. In-memory refs are skipped: callers that need them
+// too use ParseRefs.
 func ParseMarkers(content string) []string {
 	matches := markerRe.FindAllStringSubmatch(content, -1)
 	out := make([]string, 0, len(matches))
@@ -92,9 +154,16 @@ func ParseMarkers(content string) []string {
 	return out
 }
 
-// CountMarkers returns the number of image markers in content.
+// CountMarkers returns the number of image markers in content, of either kind.
 func CountMarkers(content string) int {
-	return len(markerRe.FindAllString(content, -1))
+	return len(refRe.FindAllStringIndex(content, -1))
+}
+
+// Humanize replaces every image marker with a short pathless note, for the
+// places that show a message back to the user (the echoed prompt card, the
+// queue list) where an absolute temp path or an internal id is noise.
+func Humanize(content string) string {
+	return refRe.ReplaceAllLiteralString(content, memoryRefPlaceholder)
 }
 
 // Cache memoizes encoded images per session so each file is downscaled and

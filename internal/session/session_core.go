@@ -12,6 +12,7 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
 type Message struct {
@@ -80,6 +81,12 @@ type Session struct {
 	// calibrator corrects the coarse token estimate with the ratio learned
 	// from the provider's real prompt token counts.
 	calibrator *TokenCalibrator
+	// images holds image attachments for sessions that must leave no file
+	// behind (temporal and isolated). It is memory-only and never persisted:
+	// the transcript keeps the marker, and a resumed session reports the
+	// attachment as unavailable instead of pointing at a path that never
+	// existed.
+	images *vision.MemoryStore
 }
 
 func New(cfg *config.Config) *Session {
@@ -94,6 +101,40 @@ func New(cfg *config.Config) *Session {
 		messages:    make([]Message, 0, 32),
 		calibrator:  &TokenCalibrator{},
 	}
+}
+
+// PutImagePayload stores an already-encoded image payload for this session and
+// returns the id a transcript marker uses (MarkerForMemory). Nothing is written
+// to disk: ephemeral sessions keep the attachment in memory only.
+func (s *Session) PutImagePayload(payload string) string {
+	if s == nil {
+		return ""
+	}
+	return s.imageStore().Put(payload)
+}
+
+// ImagePayload returns the encoded payload behind an in-memory image id.
+func (s *Session) ImagePayload(id string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	s.mu.RLock()
+	store := s.images
+	s.mu.RUnlock()
+	if store == nil {
+		return "", false
+	}
+	return store.Get(id)
+}
+
+// imageStore lazily creates the in-memory attachment store.
+func (s *Session) imageStore() *vision.MemoryStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.images == nil {
+		s.images = vision.NewMemoryStore()
+	}
+	return s.images
 }
 
 func (s *Session) ID() string {

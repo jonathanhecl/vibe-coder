@@ -165,3 +165,32 @@ func TestDeleteAllSessions_RemovesMediaRoot(t *testing.T) {
 		t.Errorf("media root survived DeleteAllSessions, stat err = %v", err)
 	}
 }
+
+// In-memory attachments are what let an isolated or temporal session show the
+// model an image without writing it anywhere. The payload must survive the
+// lookup and stay out of persistence.
+func TestSession_ImagePayloadRoundTrip(t *testing.T) {
+	s := New(&config.Config{Cwd: t.TempDir()})
+
+	id := s.PutImagePayload("BASE64PAYLOAD")
+	if id == "" {
+		t.Fatal("PutImagePayload returned an empty id")
+	}
+	got, ok := s.ImagePayload(id)
+	if !ok || got != "BASE64PAYLOAD" {
+		t.Fatalf("ImagePayload(%q) = (%q, %v), want the stored payload", id, got, ok)
+	}
+	if _, ok := s.ImagePayload("nope"); ok {
+		t.Error("ImagePayload reported a hit for an unknown id")
+	}
+}
+
+func TestSession_ImagePayloadNilSessionIsSafe(t *testing.T) {
+	var s *Session
+	if id := s.PutImagePayload("x"); id != "" {
+		t.Errorf("nil PutImagePayload = %q, want empty", id)
+	}
+	if _, ok := s.ImagePayload("img1"); ok {
+		t.Error("nil ImagePayload reported a hit")
+	}
+}
