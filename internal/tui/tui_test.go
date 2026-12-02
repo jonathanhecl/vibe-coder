@@ -618,7 +618,10 @@ func TestPlainUIShowEditSummary(t *testing.T) {
 	u.ShowEditSummary()
 
 	got := out.String()
-	for _, want := range []string{"2 files edited", "+121", "-12", "a.go · b.go"} {
+	for _, want := range []string{
+		"2 files edited", "+121", "-12",
+		"a.go (+100 -5)", "b.go (+21 -7)",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("summary = %q, want it to contain %q", got, want)
 		}
@@ -642,5 +645,29 @@ func TestPlainUIShowEditSummarySilentWhenNothingChanged(t *testing.T) {
 
 	if out.Len() != 0 {
 		t.Fatalf("summary = %q, want nothing", out.String())
+	}
+}
+
+// Each file carries its own counts, and a new file still shows both sides so
+// the summary reads as a stable column.
+func TestPlainUIShowEditSummaryPerFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var out bytes.Buffer
+	u := &PlainUI{out: &out, style: NewStyleForTest(false), cfg: &config.Config{Cwd: dir}}
+
+	u.NoteFileEdit(filepath.Join(dir, "new.md"), 40, 0)
+	u.NoteFileEdit(filepath.Join(dir, "sub", "old.go"), 12, 3)
+	u.ShowEditSummary()
+
+	got := out.String()
+	for _, want := range []string{
+		"2 files edited · +52 -3",
+		"new.md (+40 -0)",
+		filepath.Join("sub", "old.go") + " (+12 -3)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("summary = %q, want it to contain %q", got, want)
+		}
 	}
 }

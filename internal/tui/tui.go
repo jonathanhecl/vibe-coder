@@ -324,8 +324,9 @@ func (u *PlainUI) NoteFileEdit(path string, added, removed int) {
 	u.capture.noteFileEdit(path, added, removed)
 }
 
-// ShowEditSummary prints what the turn changed: how many files, how many lines
-// each way, and the file names. Nothing is printed when no file changed.
+// ShowEditSummary prints what the turn changed: one line per file with that
+// file's own added and removed lines, under a header with the totals. Nothing is
+// printed when no file changed.
 func (u *PlainUI) ShowEditSummary() {
 	files, added, removed := u.capture.takeEditStats()
 	if len(files) == 0 {
@@ -336,60 +337,71 @@ func (u *PlainUI) ShowEditSummary() {
 	if len(files) != 1 {
 		label = fmt.Sprintf("%d files", len(files))
 	}
-	var counts []string
-	if added > 0 {
-		counts = append(counts, st.Green(fmt.Sprintf("+%d", added)))
-	}
-	if removed > 0 {
-		counts = append(counts, st.Red(fmt.Sprintf("-%d", removed)))
-	}
-	line := "✎ " + st.Dim(label+" edited")
-	if len(counts) > 0 {
-		line += " · " + strings.Join(counts, " ")
-	}
+	header := "✎ " + st.Dim(label+" edited") + " · " +
+		st.Green(fmt.Sprintf("+%d", added)) + " " + st.Red(fmt.Sprintf("-%d", removed))
 
-	names := editFileNames(u.cfgCwd(), files)
+	var width int
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.flushPendingToolLocked()
 	u.endAssistantLineLocked()
-	if width := terminalColumns(u.out); width > 2 {
-		line = truncateANSIWidth(line, width-2)
-		if names != "" {
-			names = truncateANSIWidth(names, width-2)
-		}
+	width = terminalColumns(u.out)
+	if width > 2 {
+		header = truncateANSIWidth(header, width-2)
 	}
-	fmt.Fprintln(u.out, line)
-	if names != "" {
-		fmt.Fprintln(u.out, "  "+st.Dim(names))
+	fmt.Fprintln(u.out, header)
+	for _, line := range editSummaryLines(st, u.cfgCwd(), files, width) {
+		fmt.Fprintln(u.out, line)
 	}
 }
 
-// editFileNames renders the edited files relative to the workspace, with a
-// compact tail when the list is long.
-func editFileNames(cwd string, files []string) string {
-	const maxNames = 6
+// editSummaryMaxFiles bounds the per-file list: a summary is a reading aid, not
+// a second transcript.
+const editSummaryMaxFiles = 12
+
+// editSummaryLines renders "path (+x -y)" for each edited file, in the order
+// the files were first touched.
+func editSummaryLines(st Style, cwd string, files []editFileStat, width int) []string {
 	shown := files
 	extra := 0
-	if len(shown) > maxNames {
-		shown = shown[:maxNames]
-		extra = len(files) - maxNames
+	if len(shown) > editSummaryMaxFiles {
+		shown = shown[:editSummaryMaxFiles]
+		extra = len(files) - editSummaryMaxFiles
 	}
-	names := make([]string, 0, len(shown))
-	for _, path := range shown {
-		name := path
-		if cwd != "" {
-			if rel, err := filepath.Rel(cwd, path); err == nil && !strings.HasPrefix(rel, "..") {
-				name = rel
+	lines := make([]string, 0, len(shown)+1)
+	for _, file := range shown {
+		name := editDisplayPath(cwd, file.Path)
+		suffix := " " + editCountsRendered(st, file.Added, file.Removed)
+		// Keep the counts visible: a long path shrinks before the numbers do.
+		if width > 2 {
+			if room := width - 2 - displayWidth(suffix); room > 0 && displayWidth(name) > room {
+				name = truncateANSIWidth(name, room)
 			}
 		}
-		names = append(names, name)
+		lines = append(lines, "  "+st.Dim(name)+suffix)
 	}
-	out := strings.Join(names, " · ")
 	if extra > 0 {
-		out += fmt.Sprintf(" · +%d more", extra)
+		lines = append(lines, "  "+st.Dim(fmt.Sprintf("+%d more", extra)))
 	}
-	return out
+	return lines
+}
+
+// editCountsRendered formats "(+added -removed)" with a color per side. Both
+// sides always print, so the shape is the same for a new file (+40 -0) as for
+// a rewrite (+12 -3).
+func editCountsRendered(st Style, added, removed int) string {
+	return "(" + st.Green(fmt.Sprintf("+%d", added)) + " " + st.Red(fmt.Sprintf("-%d", removed)) + ")"
+}
+
+// editDisplayPath shows a file relative to the workspace when it lives inside it.
+func editDisplayPath(cwd, path string) string {
+	if cwd == "" {
+		return path
+	}
+	if rel, err := filepath.Rel(cwd, path); err == nil && !strings.HasPrefix(rel, "..") {
+		return rel
+	}
+	return path
 }
 
 // cfgCwd is the workspace the counter renders paths against.

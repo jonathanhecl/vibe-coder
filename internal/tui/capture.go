@@ -139,6 +139,14 @@ type editLineStat struct {
 	removed int
 }
 
+// editFileStat is one file's line counts, as the end-of-turn summary reports
+// them.
+type editFileStat struct {
+	Path    string
+	Added   int
+	Removed int
+}
+
 // startUserPrompt restarts the total clock and the edit counter: the user just
 // sent a prompt. A continuation of the same prompt must not call this.
 func (c *promptCapture) startUserPrompt() {
@@ -180,13 +188,19 @@ func (c *promptCapture) editTotalsLocked() (files, added, removed int) {
 	return len(c.editOrder), added, removed
 }
 
-// takeEditStats returns the files edited so far (in first-seen order) and their
-// totals, then clears them: the end-of-turn summary consumes the counter.
-func (c *promptCapture) takeEditStats() (files []string, added, removed int) {
+// takeEditStats returns every edited file with its own line counts (in
+// first-seen order) plus the totals, then clears them: the end-of-turn summary
+// consumes the counter.
+func (c *promptCapture) takeEditStats() (files []editFileStat, added, removed int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	files = append([]string(nil), c.editOrder...)
-	_, added, removed = c.editTotalsLocked()
+	files = make([]editFileStat, 0, len(c.editOrder))
+	for _, path := range c.editOrder {
+		stat := c.editLines[path]
+		files = append(files, editFileStat{Path: path, Added: stat.added, Removed: stat.removed})
+		added += stat.added
+		removed += stat.removed
+	}
 	c.editOrder = nil
 	c.editLines = nil
 	return files, added, removed
