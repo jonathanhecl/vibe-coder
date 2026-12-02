@@ -604,7 +604,10 @@ func TestHybridUIForwardsOptionalHooks(t *testing.T) {
 	}
 
 	h.StartUserPrompt()
-	h.plain.capture.beginTurn()
+	h.StartTurn()
+	if !h.plain.capture.turnActive {
+		t.Fatal("StartTurn did not open a span on the capture clock")
+	}
 	h.plain.capture.turnStarted = time.Now().Add(-5 * time.Second)
 	h.EndTurn()
 	if h.plain.capture.totalElapsed <= 0 {
