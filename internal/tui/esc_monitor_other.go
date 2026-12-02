@@ -26,7 +26,7 @@ func (u *PlainUI) StartESCMonitor(interrupt func()) error {
 		logger.Errorf("prompt capture off: stdin cannot enter non-canonical mode")
 		return nil
 	}
-	capturing := u.capture.available()
+	capturing := u.capture.available() && u.liveCaptureAllowed()
 	u.capture.setEnabled(capturing)
 	if capturing {
 		logger.Infof("prompt capture on for this run (draft line active)")

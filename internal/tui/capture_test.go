@@ -1031,3 +1031,27 @@ func TestCaptureEmptyBracketedPasteAttachesAnImage(t *testing.T) {
 		t.Fatalf("queue = %#v, want the image marker", queue)
 	}
 }
+
+// A one-shot run has no composer, so the live prompt box must be denied while
+// ESC cancellation keeps working (the monitor still parses the input).
+func TestLiveCaptureCanBeDenied(t *testing.T) {
+	t.Parallel()
+	u := &PlainUI{}
+
+	if !u.liveCaptureAllowed() {
+		t.Fatal("the box must be allowed by default")
+	}
+	u.SetLiveCapture(false)
+	if u.liveCaptureAllowed() {
+		t.Fatal("SetLiveCapture(false) must deny the box")
+	}
+	u.SetLiveCapture(true)
+	if !u.liveCaptureAllowed() {
+		t.Fatal("SetLiveCapture(true) must allow the box again")
+	}
+	var nilUI *PlainUI
+	if nilUI.liveCaptureAllowed() {
+		t.Fatal("a nil UI must not report an allowed box")
+	}
+	nilUI.SetLiveCapture(false) // must not panic
+}

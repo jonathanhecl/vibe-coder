@@ -131,6 +131,10 @@ type PlainUI struct {
 	// so Ctrl+V reaches this callback instead.
 	attachImage func() (string, error)
 
+	// captureDenied hides the run-time prompt box for runs with no composer to
+	// receive the queue (a one-shot -p). Zero value means allowed.
+	captureDenied bool
+
 	// rawRestore tracks interactive raw mode during input reading so Stop()
 	// can restore the terminal cleanly on signal termination.
 	rawMu      sync.Mutex
@@ -240,6 +244,32 @@ func (u *PlainUI) rawWriter() io.Writer {
 // takeRunDraft hands the composer the unfinished draft and its attachments, and
 // leaves queued prompts where the run loop can dequeue them.
 func (u *PlainUI) takeRunDraft() (string, []string) { return u.capture.takeDraft() }
+
+// SetLiveCapture turns the run-time prompt box on or off. A one-shot -p run has
+// no composer to hand the queue to, so the runtime turns it off there. ESC
+// cancellation keeps working: the monitor still parses the input, it just does
+// not paint.
+func (u *PlainUI) SetLiveCapture(on bool) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	u.captureDenied = !on
+	u.mu.Unlock()
+	if !on {
+		u.capture.setEnabled(false)
+	}
+}
+
+// liveCaptureAllowed reports whether the run-time prompt box may paint.
+func (u *PlainUI) liveCaptureAllowed() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return !u.captureDenied
+}
 
 // SetImageAttacher wires the Ctrl+V clipboard image gesture. attach returns the
 // transcript marker for the image it stored, or an error explaining why the

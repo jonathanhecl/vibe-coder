@@ -331,6 +331,15 @@ func main() {
 	sess.SetPinnedContexts(ctxStore.Paths())
 	offlineModels := startupOfflineModels(rootCtx, cfg, client, sideClient, modelChecks, decisionCheckErr)
 
+	// A one-shot run never reaches the composer, so the live prompt box would
+	// collect keystrokes nobody reads. Keep it for runs that will enter the
+	// REPL, and leave the ESC monitor (cancellation) untouched.
+	if cfg.Prompt != "" && !shouldContinueInteractiveAfterPrompt(cfg, stdinIsTTY(), stdoutIsTTY()) {
+		if setter, ok := ui.(interface{ SetLiveCapture(bool) }); ok {
+			setter.SetLiveCapture(false)
+		}
+	}
+
 	bannerPrinted := false
 	if cfg.Prompt != "" {
 		logger.Infof("Running one-shot prompt flow: %q", cfg.Prompt)
