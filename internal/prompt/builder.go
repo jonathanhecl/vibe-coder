@@ -98,7 +98,7 @@ func visionPromptLine(cfg *config.Config) string {
 	visionYes := visionName != ""
 	switch {
 	case mainYes:
-		line := fmt.Sprintf("- Vision: AVAILABLE (%s sees images). Images the user sends you — pasted with Ctrl+V, dropped or attached, for example with /image — arrive as visual content in their message: answer about them directly, and do NOT call Read or DescribeImage on them, there is no file path to use. To look at an image file the user names or that you find on disk, use Read to attach it. Supported formats: %s.",
+		line := fmt.Sprintf("- Vision: AVAILABLE (%s sees images). Images the user sends you — pasted with Ctrl+G (or Ctrl+V), dropped or attached, for example with /image — arrive as visual content in their message: answer about them directly, and do NOT call Read or DescribeImage on them, there is no file path to use. To look at an image file the user names or that you find on disk, use Read to attach it. Supported formats: %s.",
 			model, "JPEG, PNG, GIF, BMP")
 		switch {
 		case visionYes:

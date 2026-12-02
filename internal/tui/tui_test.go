@@ -585,3 +585,20 @@ func TestInteractiveInputEmptyBracketedPasteAttachesAnImage(t *testing.T) {
 		t.Fatalf("returned %q, want the marker", got)
 	}
 }
+
+// Ctrl+G attaches an image in the CLI editor too, for terminals that own Ctrl+V.
+func TestInteractiveInputCtrlGInsertsAnImageChip(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+
+	got, err := readInteractiveInputSized(
+		strings.NewReader("\x07\n"), &out, Style{}, nil, "> ", nil, 0,
+		func() (string, error) { return "[image mem=img11]", nil },
+	)
+	if err != nil {
+		t.Fatalf("readInteractiveInputSized: %v", err)
+	}
+	if got != "[image mem=img11]" {
+		t.Fatalf("returned %q, want the marker", got)
+	}
+}

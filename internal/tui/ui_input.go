@@ -90,7 +90,7 @@ func (u *PlainUI) readInteractiveInputFrom(reader io.Reader, renderedPrompt stri
 // readInteractiveInputFromFn also accepts a live prompt: a reader that returns
 // errAskTick makes the line editor repaint the prompt and keep reading, which
 // is how a countdown stays on screen while the buffer is edited. attach is the
-// Ctrl+V clipboard image gesture; callers that answer a question rather than
+// Ctrl+G clipboard image gesture; callers that answer a question rather than
 // compose a prompt pass nil.
 func (u *PlainUI) readInteractiveInputFromFn(reader io.Reader, renderedPrompt string, promptFn func() string, attach func() (string, error)) (string, error) {
 	fd := int(u.in.Fd())

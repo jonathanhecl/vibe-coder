@@ -566,3 +566,18 @@ func TestHybridInputModelEditingQueuedPromptKeepsTheAttachment(t *testing.T) {
 		t.Fatalf("view leaked the path:\n%s", cur.View())
 	}
 }
+
+// Ctrl+G is the attach gesture for terminals that keep Ctrl+V for their own
+// paste (Konsole binds Ctrl+V to Paste).
+func TestHybridInputModelCtrlGAttachesAnImage(t *testing.T) {
+	m := newHybridInputModel("> ", StatusInfo{}, nil, nil, 90).
+		withAttach(func() (string, error) { return "[image mem=img7]", nil })
+	var tm tea.Model = m
+
+	tm, _ = tm.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
+
+	cur := tm.(hybridInputModel)
+	if len(cur.attachments) != 1 || cur.attachments[0] != "[image mem=img7]" {
+		t.Fatalf("attachments = %#v, want the image", cur.attachments)
+	}
+}

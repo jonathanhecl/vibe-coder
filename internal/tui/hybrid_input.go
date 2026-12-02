@@ -230,7 +230,11 @@ func (m hybridInputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = "No thinking trace recorded yet."
 			return m, nil
 
-		case tea.KeyCtrlV:
+		case tea.KeyCtrlV, tea.KeyCtrlG:
+			// Ctrl+V is the natural gesture, but a terminal may own it for its
+			// own text paste (Konsole binds Ctrl+V to Paste and swallows it,
+			// even when the clipboard holds an image and there is nothing to
+			// paste). Ctrl+G always reaches the app.
 			m.attachImage()
 			return m, nil
 

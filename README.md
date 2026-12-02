@@ -927,7 +927,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
   - **Files** (copied from Finder/Explorer): paths are listed so the agent can `Read` or `Bash` them.
   - **Empty**: a system note explains the clipboard is empty.
 - `/image <prompt>` — alias for `/paste` with identical behavior.
-- **Ctrl+V** — attach the clipboard image to the prompt you are typing, without a slash command. It works in the composer, in the live prompt box while a run is active (the image travels with the queued prompt, shown as `📎 1 image attached`) and in `/ui cli` (shown as a `🖼 imagen` chip). A terminal only pastes text, so this gesture reads the clipboard directly; if the terminal keeps Ctrl+V for its own paste, `/image` remains the way in.
+- **Ctrl+G** — attach the clipboard image to the prompt you are typing, without a slash command. It works in the composer, in the live prompt box while a run is active (the image travels with the queued prompt, shown as `📎 1 image attached`) and in `/ui cli` (shown as a `🖼 imagen` chip). A terminal only pastes text, so this gesture reads the system clipboard directly. `Ctrl+V` does the same wherever the terminal forwards it, but many terminals do not: Konsole binds `Ctrl+V` to its own Paste and swallows the key even when the clipboard holds an image, which is why `Ctrl+G` is the documented gesture. `/image` always works too.
 
 Requires platform clipboard tools: `pngpaste` on macOS (`brew install pngpaste`), `wl-paste`/`xclip` on Linux, or PowerShell on Windows (built-in).
 

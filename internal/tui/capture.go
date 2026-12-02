@@ -549,6 +549,8 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		c.cursor = len(c.draft)
 	case b == 0x16: // Ctrl+V: attach a clipboard image to this prompt
 		c.attachImageLocked()
+	case b == 0x07: // Ctrl+G: same gesture for terminals that own Ctrl+V
+		c.attachImageLocked()
 	case b == '\r' || b == '\n':
 		c.enqueueLocked()
 	case b >= 0x20 && b < 0x80:
@@ -1166,7 +1168,7 @@ func (c *promptCapture) boxLocked() (string, int) {
 	if len(runes) == 0 {
 		hint := " type to queue a prompt · Enter adds it to the queue"
 		if c.attach != nil {
-			hint = " type to queue a prompt · Enter adds it · Ctrl+V attaches an image"
+			hint = " type to queue a prompt · Enter adds it · Ctrl+G attaches an image"
 		}
 		wrapped = wrapAll([]string{prompt + cursor + dim.Render(hint)})
 	} else {

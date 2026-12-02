@@ -1055,3 +1055,21 @@ func TestLiveCaptureCanBeDenied(t *testing.T) {
 	}
 	nilUI.SetLiveCapture(false) // must not panic
 }
+
+// Konsole binds Ctrl+V to its own Paste and swallows the key, so the run-time
+// box must offer a gesture the terminal always forwards.
+func TestCaptureCtrlGAttachesAnImage(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+	c.setAttacher(func() (string, error) { return "[image mem=img6]", nil })
+
+	c.handle([]byte("mira"))
+	c.handle([]byte{0x07})
+	c.handle([]byte("\r"))
+
+	_, _, queue := c.take()
+	if len(queue) != 1 || queue[0].Text != "mira\n\n[image mem=img6]" {
+		t.Fatalf("queue = %#v, want the prompt plus the marker", queue)
+	}
+}

@@ -128,7 +128,8 @@ type PlainUI struct {
 	// attachImage reads an image from the clipboard and returns the transcript
 	// marker for it. Nil when the runtime has no clipboard attachment wired
 	// (tests, one-shot runs). The terminal never carries image bytes on paste,
-	// so Ctrl+V reaches this callback instead.
+	// so Ctrl+G (and Ctrl+V where the terminal forwards it) reaches this
+	// callback instead.
 	attachImage func() (string, error)
 
 	// captureDenied hides the run-time prompt box for runs with no composer to

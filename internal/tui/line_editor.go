@@ -295,6 +295,8 @@ func readInteractiveInputSized(reader io.Reader, out io.Writer, style Style, his
 			e.moveRight()
 		case b == 0x16: // Ctrl-V: attach a clipboard image
 			e.attachImage(attach)
+		case b == 0x07: // Ctrl-G: same gesture for terminals that own Ctrl+V
+			e.attachImage(attach)
 		case b == 0x0b: // Ctrl-K
 			e.killToEnd()
 		case b == 0x15: // Ctrl-U
