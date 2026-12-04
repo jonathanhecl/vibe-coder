@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -448,5 +449,99 @@ func TestStartupBannerIsolated(t *testing.T) {
 	bannerPlain := startupBanner(cfg, "session-123", false, tui.Style{}, nil)
 	if !strings.Contains(bannerPlain, "(isolated)") {
 		t.Fatalf("expected plain banner to contain '(isolated)', got:\n%s", bannerPlain)
+	}
+}
+
+func TestHandleLegacyJevstyle(t *testing.T) {
+	tests := []struct {
+		name           string
+		initial        string
+		args           []string
+		env            map[string]string
+		wantOutSubstr  []string
+		wantFileSubstr []string
+		wantFileOmit   []string
+		wantSecondRun  string
+	}{
+		{
+			name:           "normal run auto-migrates once and stays silent on second load",
+			initial:        "JEVSTYLE_V3_ENDPOINT=http://legacy:8765\nJEVSTYLE_MODEL=old-model\n",
+			wantOutSubstr:  []string{"notice: migrated JEVSTYLE_V3_ENDPOINT to DECISION_ENDPOINT", "removed unsupported legacy keys (JEVSTYLE_MODEL)"},
+			wantFileSubstr: []string{"DECISION_ENDPOINT=http://legacy:8765"},
+			wantFileOmit:   []string{"JEVSTYLE_V3_ENDPOINT", "JEVSTYLE_MODEL"},
+			wantSecondRun:  "",
+		},
+		{
+			name:           "temporal run warns without modifying file",
+			initial:        "JEVSTYLE_V3_ENDPOINT=http://legacy:8765\n",
+			args:           []string{"--temporal"},
+			wantOutSubstr:  []string{"warning: legacy JEVSTYLE_* keys (JEVSTYLE_V3_ENDPOINT)", "skipped in temporal mode"},
+			wantFileSubstr: []string{"JEVSTYLE_V3_ENDPOINT=http://legacy:8765"},
+			wantFileOmit:   []string{"DECISION_ENDPOINT"},
+		},
+		{
+			name:          "legacy env var reports exact var name",
+			initial:       "MODEL=qwen3:8b\n",
+			env:           map[string]string{"JEVSTYLE_MODEL": "old-env"},
+			wantOutSubstr: []string{"warning: legacy env var(s) JEVSTYLE_MODEL are no longer supported"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("HOME", tmp)
+			t.Setenv("LOCALAPPDATA", tmp)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+
+			cfgPath := filepath.Join(tmp, "vibe-coder.env")
+			if err := os.WriteFile(cfgPath, []byte(tt.initial), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("VIBE_CODER_CONFIG", cfgPath)
+
+			cfg, err := config.Load(tt.args)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			var buf bytes.Buffer
+			handleLegacyJevstyle(cfg, &buf)
+			got := buf.String()
+			for _, sub := range tt.wantOutSubstr {
+				if !strings.Contains(got, sub) {
+					t.Fatalf("expected output to contain %q, got:\n%s", sub, got)
+				}
+			}
+
+			raw, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := string(raw)
+			for _, sub := range tt.wantFileSubstr {
+				if !strings.Contains(content, sub) {
+					t.Fatalf("expected config file to contain %q, got:\n%s", sub, content)
+				}
+			}
+			for _, omit := range tt.wantFileOmit {
+				if strings.Contains(content, omit) {
+					t.Fatalf("unexpected %q in config file:\n%s", omit, content)
+				}
+			}
+
+			if len(tt.env) == 0 && len(tt.args) == 0 {
+				cfg2, err := config.Load(tt.args)
+				if err != nil {
+					t.Fatalf("second Load: %v", err)
+				}
+				var buf2 bytes.Buffer
+				handleLegacyJevstyle(cfg2, &buf2)
+				if buf2.String() != tt.wantSecondRun {
+					t.Fatalf("expected second run output %q, got %q", tt.wantSecondRun, buf2.String())
+				}
+			}
+		})
 	}
 }

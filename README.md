@@ -547,7 +547,7 @@ DECISION_LIVE_OLLAMA=http://localhost:11434 DECISION_LIVE_MODEL=tev1:0.8b go tes
 DECISION_LIVE_ENDPOINT=http://localhost:8765 go test -tags live -v -run Live ./internal/decision/
 ```
 
-**Migration note**: the old `JEVSTYLE_*` settings were removed. `JEVSTYLE_V3_ENDPOINT` becomes `DECISION_ENDPOINT`; `JEVSTYLE_MODEL` is gone — configure an Ollama model that advertises the `decision` capability via `DECISION_MODEL` instead. Legacy `JEVSTYLE_*` keys still present in `vibe-coder.env` or the environment produce a startup warning and are otherwise ignored.
+**Migration note**: the old `JEVSTYLE_*` settings were removed. `JEVSTYLE_V3_ENDPOINT` becomes `DECISION_ENDPOINT`; `JEVSTYLE_MODEL` is gone — configure an Ollama model that advertises the `decision` capability via `DECISION_MODEL` instead. Outside `--temporal` and `--isolated` runs, `vibe` automatically migrates leftover `JEVSTYLE_V3_ENDPOINT` / `JEV_STYLE_V3_ENDPOINT` keys in `vibe-coder.env` to `DECISION_ENDPOINT` (unless a decision target is already configured) and removes unsupported `JEVSTYLE_*` keys once on startup (and on `/save`). Legacy `JEVSTYLE_*` variables still set in your shell environment produce a startup warning naming the exact variable(s) and are ignored.
 
 ### Remote Ollama for vibe only
 

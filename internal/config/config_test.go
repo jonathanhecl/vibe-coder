@@ -591,6 +591,8 @@ func TestDecisionEffectiveEndpointFallsBackToOllama(t *testing.T) {
 
 func TestLegacyJevstyleWarning(t *testing.T) {
 	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("LOCALAPPDATA", tmp)
 	configFile := filepath.Join(tmp, "vibe-coder.env")
 	if err := os.WriteFile(configFile, []byte("JEVSTYLE_V3_ENDPOINT=http://legacy:8765\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -604,6 +606,9 @@ func TestLegacyJevstyleWarning(t *testing.T) {
 	if !cfg.LegacyJevstyle {
 		t.Fatal("expected LegacyJevstyle flag for legacy file key")
 	}
+	if len(cfg.LegacyJevstyleFileKeys) != 1 || cfg.LegacyJevstyleFileKeys[0] != "JEVSTYLE_V3_ENDPOINT" {
+		t.Fatalf("expected LegacyJevstyleFileKeys [JEVSTYLE_V3_ENDPOINT], got %v", cfg.LegacyJevstyleFileKeys)
+	}
 	if cfg.DecisionEndpoint != "" {
 		t.Fatalf("legacy key must not be mapped, got %q", cfg.DecisionEndpoint)
 	}
@@ -615,6 +620,9 @@ func TestLegacyJevstyleWarning(t *testing.T) {
 	}
 	if !cfg.LegacyJevstyle {
 		t.Fatal("expected LegacyJevstyle flag for legacy env var")
+	}
+	if len(cfg.LegacyJevstyleEnvVars) != 1 || cfg.LegacyJevstyleEnvVars[0] != "JEVSTYLE_MODEL" {
+		t.Fatalf("expected LegacyJevstyleEnvVars [JEVSTYLE_MODEL], got %v", cfg.LegacyJevstyleEnvVars)
 	}
 	if cfg.DecisionModel != "" {
 		t.Fatalf("legacy env must not be mapped, got %q", cfg.DecisionModel)

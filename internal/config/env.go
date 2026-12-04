@@ -148,6 +148,7 @@ func applyEnv(cfg *Config) {
 	} {
 		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 			cfg.LegacyJevstyle = true
+			cfg.LegacyJevstyleEnvVars = appendUnique(cfg.LegacyJevstyleEnvVars, key)
 		}
 	}
 	if v := strings.TrimSpace(envFirstNonEmpty("VIBE_CODER_DECISION_MODEL", "DECISION_MODEL")); v != "" {

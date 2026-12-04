@@ -79,6 +79,7 @@ func applyConfigFile(cfg *Config, path string) error {
 			cfg.SidecarModel = value
 		case "JEVSTYLE_MODEL", "JEV_STYLE_MODEL", "JEVSTYLE_V3_ENDPOINT", "JEV_STYLE_V3_ENDPOINT":
 			cfg.LegacyJevstyle = true
+			cfg.LegacyJevstyleFileKeys = appendUnique(cfg.LegacyJevstyleFileKeys, key)
 		case "DECISION_MODEL":
 			cfg.DecisionModel = value
 		case "DECISION_ENDPOINT":
@@ -289,6 +290,157 @@ func applyRoleKey(cfg *Config, key, value string) bool {
 	return true
 }
 
+// isLegacyJevstyleKey reports whether a key belongs to the removed JEVSTYLE_*
+// configuration namespace.
+func isLegacyJevstyleKey(key string) bool {
+	switch key {
+	case "JEVSTYLE_MODEL", "JEV_STYLE_MODEL", "JEVSTYLE_V3_ENDPOINT", "JEV_STYLE_V3_ENDPOINT":
+		return true
+	}
+	return false
+}
+
+// isLegacyJevstyleEndpointKey reports whether a key is a removed JEVSTYLE_*
+// endpoint setting that can be migrated to DECISION_ENDPOINT.
+func isLegacyJevstyleEndpointKey(key string) bool {
+	return key == "JEVSTYLE_V3_ENDPOINT" || key == "JEV_STYLE_V3_ENDPOINT"
+}
+
+func appendUnique(items []string, value string) []string {
+	for _, item := range items {
+		if item == value {
+			return items
+		}
+	}
+	return append(items, value)
+}
+
+// LegacyJevstyleMigration summarizes a one-time rewrite of removed JEVSTYLE_*
+// keys in the config file.
+type LegacyJevstyleMigration struct {
+	Changed          bool
+	MigratedFromKey  string
+	MigratedEndpoint string
+	RemovedKeys      []string
+}
+
+// MigrateLegacyJevstyleConfig rewrites removed JEVSTYLE_* keys in cfg.ConfigFile:
+// JEVSTYLE_V3_ENDPOINT / JEV_STYLE_V3_ENDPOINT is migrated to DECISION_ENDPOINT
+// when no decision target is already present in the file, and all legacy
+// JEVSTYLE_* keys (including JEVSTYLE_MODEL) are removed.
+func MigrateLegacyJevstyleConfig(cfg *Config) (LegacyJevstyleMigration, error) {
+	if cfg == nil || cfg.Sandboxed() || len(cfg.LegacyJevstyleFileKeys) == 0 {
+		return LegacyJevstyleMigration{}, nil
+	}
+	path := strings.TrimSpace(cfg.ConfigFile)
+	if path == "" {
+		return LegacyJevstyleMigration{}, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return LegacyJevstyleMigration{}, nil
+		}
+		return LegacyJevstyleMigration{}, fmt.Errorf("read config file metadata: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return LegacyJevstyleMigration{}, fmt.Errorf("refusing symlink config file: %s", path)
+	}
+	if info.Size() > maxConfigFileSize {
+		return LegacyJevstyleMigration{}, fmt.Errorf("config file too large: %s", path)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return LegacyJevstyleMigration{}, fmt.Errorf("read config file: %w", err)
+	}
+
+	raw := strings.ReplaceAll(string(data), "\r\n", "\n")
+	lines := strings.Split(raw, "\n")
+
+	hasDecisionTarget := false
+	lastEndpointIdx := -1
+	lastEndpointVal := ""
+
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.Trim(strings.TrimSpace(val), `"`)
+
+		switch key {
+		case "DECISION_ENDPOINT", "ROLE_DECISION_PROVIDER", "ROLE_DECISION_MODEL":
+			if val != "" {
+				hasDecisionTarget = true
+			}
+		}
+		if isLegacyJevstyleEndpointKey(key) && val != "" {
+			lastEndpointIdx = i
+			lastEndpointVal = val
+		}
+	}
+
+	var res LegacyJevstyleMigration
+	out := make([]string, 0, len(lines))
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			out = append(out, line)
+			continue
+		}
+		key, _, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			out = append(out, line)
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if !isLegacyJevstyleKey(key) {
+			out = append(out, line)
+			continue
+		}
+
+		if !hasDecisionTarget && i == lastEndpointIdx && lastEndpointVal != "" {
+			out = append(out, "DECISION_ENDPOINT="+lastEndpointVal)
+			res.MigratedFromKey = key
+			res.MigratedEndpoint = lastEndpointVal
+			res.Changed = true
+			continue
+		}
+
+		res.RemovedKeys = appendUnique(res.RemovedKeys, key)
+		res.Changed = true
+	}
+
+	if res.Changed {
+		content := strings.TrimRight(strings.Join(out, "\n"), "\n")
+		if content != "" {
+			content += "\n"
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			return LegacyJevstyleMigration{}, fmt.Errorf("write config file: %w", err)
+		}
+	}
+
+	if res.MigratedEndpoint != "" &&
+		strings.TrimSpace(cfg.DecisionEndpoint) == "" &&
+		strings.TrimSpace(cfg.DecisionModel) == "" &&
+		!cfg.roleOverridden[RoleDecision] {
+		cfg.DecisionEndpoint = res.MigratedEndpoint
+		cfg.reconcileRegistry()
+	}
+
+	cfg.LegacyJevstyleFileKeys = nil
+	cfg.LegacyJevstyle = len(cfg.LegacyJevstyleEnvVars) > 0
+
+	return res, nil
+}
+
 // isMigratedKey reports whether a legacy key is now represented by
 // PROVIDER_*/ROLE_* keys and should be dropped on save.
 func isMigratedKey(key string) bool {
@@ -430,7 +582,7 @@ func saveModelSettings(cfg *Config, forceGlobal bool) error {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		if key == "SIDECAR_DISABLED" || isMigratedKey(key) {
+		if key == "SIDECAR_DISABLED" || isMigratedKey(key) || isLegacyJevstyleKey(key) {
 			continue
 		}
 		value, shouldUpdate := updates[key]

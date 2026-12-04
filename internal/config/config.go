@@ -53,7 +53,11 @@ type Config struct {
 	DecisionAPIKey string
 	// LegacyJevstyle reports that removed JEVSTYLE_* config keys or env vars
 	// were found during load; the caller surfaces a one-time warning.
-	LegacyJevstyle   bool
+	LegacyJevstyle bool
+	// LegacyJevstyleFileKeys records distinct legacy JEVSTYLE_* keys found in ConfigFile.
+	LegacyJevstyleFileKeys []string
+	// LegacyJevstyleEnvVars records distinct legacy JEVSTYLE_* env vars found in the environment.
+	LegacyJevstyleEnvVars []string
 	ConfigFileExists bool
 	// SidecarDisabled, when true, turns off the sidecar until changed in config (SIDECAR_DISABLED / SIDECAR_ENABLED).
 	SidecarDisabled bool

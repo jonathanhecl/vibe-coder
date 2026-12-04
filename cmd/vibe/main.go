@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,9 @@ func main() {
 	if strings.TrimSpace(cfg.DecisionEndpoint) != "" {
 		logger.Infof("DecisionEndpoint: %s", cfg.DecisionEndpoint)
 	}
+	if !cfg.ShowHelp && !cfg.ShowVer {
+		handleLegacyJevstyle(cfg, os.Stderr)
+	}
 	if persistModelSettings {
 		cfg.PersistSidecarOffFromSave(true)
 		if err := config.SaveModelSettings(cfg); err != nil {
@@ -115,12 +119,6 @@ func main() {
 	if cfg.ShowVer {
 		fmt.Fprintf(os.Stdout, "vibe %s\n", version.Value)
 		return
-	}
-
-	if cfg.LegacyJevstyle {
-		const msg = "JEVSTYLE_* settings are no longer supported; use DECISION_MODEL / DECISION_ENDPOINT (see README)"
-		logger.Infof("warning: %s", msg)
-		fmt.Fprintf(os.Stderr, "warning: %s\n", msg)
 	}
 
 	if shouldRunFirstRunOnboarding(cfg, persistModelSettings) {
@@ -823,5 +821,76 @@ func restoreSessionContexts(sess *session.Session, store *contextfiles.Store) {
 		if _, _, err := store.Add(p); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: pinned context %q could not be reloaded: %v\n", p, err)
 		}
+	}
+}
+
+// handleLegacyJevstyle auto-migrates removed JEVSTYLE_* keys in the config
+// file (outside sandboxed runs) and warns on any leftover legacy env vars.
+func handleLegacyJevstyle(cfg *config.Config, stderr io.Writer) {
+	if cfg == nil {
+		return
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+
+	if len(cfg.LegacyJevstyleFileKeys) > 0 {
+		if cfg.Sandboxed() {
+			msg := fmt.Sprintf(
+				"legacy JEVSTYLE_* keys (%s) in %s are no longer supported; update to DECISION_MODEL / DECISION_ENDPOINT (skipped in %s mode)",
+				strings.Join(cfg.LegacyJevstyleFileKeys, ", "),
+				cfg.ConfigFile,
+				cfg.Mode(),
+			)
+			logger.Infof("warning: %s", msg)
+			fmt.Fprintf(stderr, "warning: %s\n", msg)
+		} else {
+			res, err := config.MigrateLegacyJevstyleConfig(cfg)
+			if err != nil {
+				msg := fmt.Sprintf(
+					"failed to auto-migrate legacy JEVSTYLE_* keys in %s (%v); update to DECISION_MODEL / DECISION_ENDPOINT (see README)",
+					cfg.ConfigFile,
+					err,
+				)
+				logger.Infof("warning: %s", msg)
+				fmt.Fprintf(stderr, "warning: %s\n", msg)
+			} else if res.Changed {
+				var msg string
+				switch {
+				case res.MigratedFromKey != "" && len(res.RemovedKeys) > 0:
+					msg = fmt.Sprintf(
+						"migrated %s to DECISION_ENDPOINT and removed unsupported legacy keys (%s) in %s; configure a decision model via /decision or DECISION_MODEL if needed",
+						res.MigratedFromKey,
+						strings.Join(res.RemovedKeys, ", "),
+						cfg.ConfigFile,
+					)
+				case res.MigratedFromKey != "":
+					msg = fmt.Sprintf(
+						"migrated %s to DECISION_ENDPOINT in %s",
+						res.MigratedFromKey,
+						cfg.ConfigFile,
+					)
+				case len(res.RemovedKeys) > 0:
+					msg = fmt.Sprintf(
+						"removed unsupported legacy keys (%s) from %s; configure a decision model via /decision or DECISION_MODEL if needed",
+						strings.Join(res.RemovedKeys, ", "),
+						cfg.ConfigFile,
+					)
+				}
+				if msg != "" {
+					logger.Infof("notice: %s", msg)
+					fmt.Fprintf(stderr, "notice: %s\n", msg)
+				}
+			}
+		}
+	}
+
+	if len(cfg.LegacyJevstyleEnvVars) > 0 {
+		msg := fmt.Sprintf(
+			"legacy env var(s) %s are no longer supported; remove them from your shell environment and use DECISION_MODEL / DECISION_ENDPOINT (see README)",
+			strings.Join(cfg.LegacyJevstyleEnvVars, ", "),
+		)
+		logger.Infof("warning: %s", msg)
+		fmt.Fprintf(stderr, "warning: %s\n", msg)
 	}
 }
