@@ -87,3 +87,49 @@ func TestEmbedPropagatesHTTPError(t *testing.T) {
 		t.Fatal("expected an error on a non-200 response")
 	}
 }
+
+func TestEmbedDecodesLargeBatchResponse(t *testing.T) {
+	const (
+		batchSize = 32
+		dims      = 768
+	)
+	expected := make([][]float64, batchSize)
+	inputs := make([]string, batchSize)
+	for i := 0; i < batchSize; i++ {
+		inputs[i] = "chunk"
+		vec := make([]float64, dims)
+		for d := 0; d < dims; d++ {
+			vec[d] = float64(i+1)*0.001 + float64(d)*0.00001
+		}
+		expected[i] = vec
+	}
+	payload, err := json.Marshal(embedResponse{Embeddings: expected})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	if len(payload) <= 32*1024 {
+		t.Fatalf("expected payload > 32 KiB, got %d bytes", len(payload))
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	client := NewHTTP(srv.URL).(*HTTPClient)
+	vectors, err := client.Embed(context.Background(), "nomic-embed-text", inputs)
+	if err != nil {
+		t.Fatalf("embed large batch: %v", err)
+	}
+	if len(vectors) != batchSize {
+		t.Fatalf("expected %d vectors, got %d", batchSize, len(vectors))
+	}
+	if len(vectors[0]) != dims || len(vectors[batchSize-1]) != dims {
+		t.Fatalf("expected %d dims, got first=%d last=%d", dims, len(vectors[0]), len(vectors[batchSize-1]))
+	}
+	if vectors[0][0] != expected[0][0] || vectors[batchSize-1][dims-1] != expected[batchSize-1][dims-1] {
+		t.Fatalf("decoded sentinel values do not match expected: got first=%v last=%v, want first=%v last=%v",
+			vectors[0][0], vectors[batchSize-1][dims-1], expected[0][0], expected[batchSize-1][dims-1])
+	}
+}

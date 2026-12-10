@@ -5,9 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
+
+// maxEmbedResponseBytes bounds a decoded /api/embed payload (64 MiB covers
+// large multi-hundred-input batches of high-dimensional vectors while still
+// protecting against runaway responses).
+const maxEmbedResponseBytes = 64 << 20
 
 // Embedder is implemented by clients that can turn text into embeddings.
 //
@@ -55,12 +61,11 @@ func (c *HTTPClient) Embed(ctx context.Context, model string, inputs []string) (
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body := readLimitedBody(resp.Body, 32*1024)
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ollama embed failed: %s (%s)", resp.Status, strings.TrimSpace(body))
+		return nil, fmt.Errorf("ollama embed failed: %s (%s)", resp.Status, readLimitedBody(resp.Body, 16*1024))
 	}
 	var decoded embedResponse
-	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEmbedResponseBytes)).Decode(&decoded); err != nil {
 		return nil, fmt.Errorf("decode embed response: %w", err)
 	}
 	if len(decoded.Embeddings) != len(inputs) {
