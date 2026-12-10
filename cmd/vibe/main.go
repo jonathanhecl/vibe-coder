@@ -252,9 +252,11 @@ func main() {
 	wireAsker(reg, ui)
 
 	ag := agent.New(cfg, client, reg, perm, sess, ui)
+	defer ag.Close()
 	ag.SetContextStore(ctxStore)
 	ag.SetSidecar(sidePool)
 	ag.SetVisionRole(visionRole)
+	ag.SetEmbeddingClient(embeddingClientFor(cfg, client, sideClient))
 	if lspMgr.Available() && cfg.LSP.Requested() && cfg.LSP.AfterEdit {
 		// The same manager behind the tool: an edit is checked automatically
 		// when there is a server that can answer for the file.
@@ -309,6 +311,11 @@ func main() {
 		exitWithError(err)
 	}
 	applyIsolatedPermissions(cfg, sess, perm)
+	if err := ag.SyncPagedContext(rootCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to initialize paged context engine: %v\n", err)
+	} else if mode := ag.PagedMemoryMode(); mode != "classic" {
+		fmt.Fprintf(os.Stdout, "Experimental paged context engine enabled (mode=%s, db=%s).\n", mode, sess.VMemDBPath())
+	}
 	if resumed {
 		restoreSessionContexts(sess, ctxStore)
 		// Restore durable TODO/mission/notes state, but pause leftover work on

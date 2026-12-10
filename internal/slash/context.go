@@ -41,6 +41,7 @@ func restorePinnedContexts(c *Ctx) {
 		return
 	}
 	restoreWorkState(c)
+	syncPagedContext(c)
 	paths := c.Session.PinnedContexts()
 	if len(paths) == 0 {
 		return

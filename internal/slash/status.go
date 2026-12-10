@@ -111,6 +111,18 @@ func statusRows(c *Ctx) []tui.Row {
 	})
 
 	rows = append(rows, tui.Row{Label: "Context", Plain: fmt.Sprintf("%d%%", contextUsagePct(c))})
+	if pm, ok := c.Agent.(pagedMemoryAgent); ok && pm != nil {
+		if mode := pm.PagedMemoryMode(); mode != "" && mode != "classic" {
+			val := fmt.Sprintf("paged (%s)", mode)
+			rows = append(rows, tui.Row{
+				Label: "Context engine",
+				Plain: val,
+				Render: func(st tui.Style) string {
+					return st.Green(val)
+				},
+			})
+		}
+	}
 	messages := 0
 	if c.Session != nil {
 		messages = c.Session.MessageCount()

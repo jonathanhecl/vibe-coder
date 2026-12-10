@@ -39,6 +39,7 @@ func helpGroups() []helpGroup {
 			{"/stats", "show session metrics (requests, tokens, timings)"},
 			{"/context <file>", "pin a .md/.txt guide as persistent session instruction"},
 			{"/context list", "show pinned context files"},
+			{"/memory [status|on|off|map|search|inspect|consolidate]", "manage experimental per-session paged context memory"},
 			{"/skills", "list discovered skills (name, source, description)"},
 			{"/skills set", "choose extra skill folders (SKILLS_DIRS) interactively"},
 			{"/tasks, /bg", "list background tasks (/tasks kill <id> to stop)"},

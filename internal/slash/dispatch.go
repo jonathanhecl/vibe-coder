@@ -139,20 +139,22 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, runRedoCommand(c)
 	case "/new":
 		if c.Cfg != nil && c.Cfg.Temporal {
+			resetWorkState(c)
 			if c.Session != nil {
 				c.Session.Clear()
 			}
-			resetWorkState(c)
+			syncPagedContext(c)
 			fmt.Fprintf(c.Out, "Started a new temporal session (%s)\n", c.Session.ID())
 			return true, false, nil
 		}
 		if c.Cfg != nil && c.Cfg.Isolated {
+			resetWorkState(c)
 			if c.Session != nil {
 				if err := c.Session.ClearIsolated(); err != nil {
 					return true, false, err
 				}
 			}
-			resetWorkState(c)
+			syncPagedContext(c)
 			fmt.Fprintf(c.Out, "Started a new isolated session (%s)\n", c.Session.ID())
 			return true, false, nil
 		}
@@ -160,14 +162,16 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 			if err := c.Session.Save(); err != nil {
 				return true, false, err
 			}
-			c.Session.Clear()
 			resetWorkState(c)
+			c.Session.Clear()
+			syncPagedContext(c)
 			fmt.Fprintf(c.Out, "Session saved. Started a new session (%s)\n", c.Session.ID())
 		} else {
+			resetWorkState(c)
 			if c.Session != nil {
 				c.Session.Clear()
 			}
-			resetWorkState(c)
+			syncPagedContext(c)
 			fmt.Fprintf(c.Out, "Started a new session (%s)\n", c.Session.ID())
 		}
 		return true, false, nil
@@ -315,6 +319,8 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return runReviewCommand(c, fields[1:])
 	case "/context":
 		return true, false, runContextCommand(c, trimmed)
+	case "/memory":
+		return true, false, runMemoryCommand(c, fields[1:])
 	case "/tasks", "/bg":
 		return true, false, runTasksCommand(c, fields[1:])
 	case "/paste", "/image":

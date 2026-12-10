@@ -47,6 +47,8 @@ func printClearOptions(c *Ctx) {
 // starts a fresh session. A previously persisted file for the current id is
 // removed as well so nothing is kept; a never-saved session simply resets.
 func runClearSession(c *Ctx) error {
+	// Close any active paged-memory DB handle before removing on-disk files.
+	resetWorkState(c)
 	// An isolated run keeps its only transcript in the working directory, so it
 	// is reset there: looking it up in the user-level sessions directory would
 	// leave the folder file behind while the run claims to have dropped it.
@@ -54,7 +56,7 @@ func runClearSession(c *Ctx) error {
 		if err := c.Session.ClearIsolated(); err != nil {
 			return fmt.Errorf("discard isolated session: %w", err)
 		}
-		resetWorkState(c)
+		syncPagedContext(c)
 		fmt.Fprintf(c.Out, "Discarded current session without saving. Started a new session (%s)\n", c.Session.ID())
 		return nil
 	}
@@ -63,12 +65,12 @@ func runClearSession(c *Ctx) error {
 		return fmt.Errorf("discard current session: %w", err)
 	}
 	c.Session.Clear()
-	resetWorkState(c)
 	// Clear() keeps pinned context paths by design (they are dropped only
 	// via /clear context). Persist the fresh id so the sidecar stays in sync.
 	if err := c.Session.Save(); err != nil {
 		return fmt.Errorf("save fresh session: %w", err)
 	}
+	syncPagedContext(c)
 	fmt.Fprintf(c.Out, "Discarded current session without saving. Started a new session (%s)\n", c.Session.ID())
 	return nil
 }

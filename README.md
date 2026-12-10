@@ -643,6 +643,7 @@ Legacy keys (`MODEL`, `MODEL_ENDPOINT`, `SIDECAR_MODEL`, `SIDECAR_ENDPOINT`, `OL
 - `--keep-tool-results <n>` — recent tool results kept unmasked in the transcript window (default `6`)
 - `--tool-output-max-tokens <n>` — cap on a single tool result's token size (`0` = auto)
 - `--compact-at-percent <n>` — context-window fill percentage that triggers compaction (default `85`, clamped `50..95`)
+- `--context-engine <mode>` — experimental per-session context strategy (`classic|paged|paged-pull|paged-hybrid`; also `VIBE_CONTEXT_ENGINE`; never written to `vibe-coder.env`)
 - `--no-think` — disable model thinking (faster replies)
 - `--think <level>` — thinking effort: `off|low|medium|high|max` (default: model default; persisted with `--save` as `THINK`). On an OpenAI-compatible provider `off` is sent as `chat_template_kwargs: {"enable_thinking": false}` and a level as `reasoning_effort` (`max` as `high`); a server that rejects those fields gets one retry without them, remembered per model.
 - `--hide-think` — hide Ollama thinking blocks in CLI output
@@ -691,6 +692,8 @@ Compaction fires when the *masked* transcript exceeds `COMPACT_AT_PERCENT` of th
 
 Experimental session-history mode (`--rag-mode context`, plus the `context`/`chat`/`hybrid`/`session` `RAG_MODE` env/config values) is optional and compacts earlier (50% trigger / 120-message guard) so older turns move into the in-memory store, while recall brings back only the relevant ones. It needs an embedding-capable client; otherwise it stays inert and compaction behaves as usual. The store is rebuilt on resume because it is intentionally in-memory.
 
+Experimental paged context graph (`--context-engine paged`, `paged-pull`, or `paged-hybrid`, or `/memory on [pull|hybrid]` inside a session) stores a per-session SQLite graph (`<session-id>.vmem.db` in `SessionsDir`, `.vibe-isolated-vmem.db` under `--isolated`, or `:memory:` under `--temporal`) with FTS5 lexical search, optional `float32` embedding vectors, typed edges (`FOLLOWS`, `CAUSED_BY`, `TOUCHES_ENTITY`, `SUPERSEDES`, `SUMMARIZES`), and disk `sha256` staleness checks so `Edit`/`Write` invalidates stale `Read` snapshots automatically. In `pull` mode the model sees a compact page map (`TOC`) and calls `ContextSearch` / `ContextExpand`; in `hybrid` mode it also receives bounded per-turn recall. Manage or inspect the graph with `/memory status`, `/memory map`, `/memory search [--all] <query>`, `/memory inspect <id>`, `/memory consolidate`, and `/memory off`.
+
 Measuring a harness change:
 
 ```bash
@@ -699,7 +702,7 @@ vibe-metrics "$HOME/.local/state/vibe-coder/metrics/<session>.jsonl"
 vibe-metrics ~/.local/state/vibe-coder/metrics/   # whole directory
 ```
 
-Each row reports requests, errors, total/average prompt and completion tokens, average system and transcript estimates, masked results, compactions, and wall-time p50/p95, plus a `TOTAL` row.
+Each row reports requests, errors, total/average prompt and completion tokens, average system and transcript estimates, masked results, compactions, and wall-time p50/p95, plus a `TOTAL` row. `--diff` also compares `prompt eval ms`, `recall calls`, `recall hits`, `stale filtered`, and `redundant reads` when evaluating context-engine experiments.
 
 Comparing two runs takes two files or two directories — the first is the baseline, the second the candidate:
 
