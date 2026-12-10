@@ -116,32 +116,42 @@ func loadGroup(arg string) (derived, int, error) {
 // derived is a Summary reduced to the numbers the reports print: totals,
 // per-request averages and the wall-time percentiles.
 type derived struct {
-	requests      int64
-	errors        int64
-	promptTotal   int64
-	promptAvg     int64
-	completionTot int64
-	completionAvg int64
-	systemAvg     int64
-	transcriptAvg int64
-	masked        int64
-	dropped       int64
-	compactions   int64
-	wallP50       int64
-	wallP95       int64
+	requests       int64
+	errors         int64
+	promptTotal    int64
+	promptAvg      int64
+	completionTot  int64
+	completionAvg  int64
+	systemAvg      int64
+	transcriptAvg  int64
+	masked         int64
+	dropped        int64
+	compactions    int64
+	promptEvalMS   int64
+	recallCalls    int64
+	recallHits     int64
+	staleFiltered  int64
+	redundantReads int64
+	wallP50        int64
+	wallP95        int64
 }
 
 func derive(s metrics.Summary) derived {
 	d := derived{
-		requests:      int64(s.Requests),
-		errors:        int64(s.Errors),
-		promptTotal:   int64(s.PromptTokens),
-		completionTot: int64(s.CompletionTokens),
-		masked:        int64(s.ToolResultsMasked),
-		dropped:       int64(s.MaxMessagesDropped),
-		compactions:   int64(s.Compactions),
-		wallP50:       s.WallP50MS,
-		wallP95:       s.WallP95MS,
+		requests:       int64(s.Requests),
+		errors:         int64(s.Errors),
+		promptTotal:    int64(s.PromptTokens),
+		completionTot:  int64(s.CompletionTokens),
+		masked:         int64(s.ToolResultsMasked),
+		dropped:        int64(s.MaxMessagesDropped),
+		compactions:    int64(s.Compactions),
+		promptEvalMS:   s.PromptEvalMS,
+		recallCalls:    int64(s.RecallCalls),
+		recallHits:     int64(s.RecallHits),
+		staleFiltered:  int64(s.StaleFiltered),
+		redundantReads: int64(s.RedundantReads),
+		wallP50:        s.WallP50MS,
+		wallP95:        s.WallP95MS,
 	}
 	if s.Requests > 0 {
 		d.promptAvg = int64(s.PromptTokens) / int64(s.Requests)
@@ -169,6 +179,11 @@ var diffRows = []struct {
 	{"tool results masked", func(d derived) int64 { return d.masked }},
 	{"max messages dropped", func(d derived) int64 { return d.dropped }},
 	{"compactions", func(d derived) int64 { return d.compactions }},
+	{"prompt eval ms", func(d derived) int64 { return d.promptEvalMS }},
+	{"recall calls", func(d derived) int64 { return d.recallCalls }},
+	{"recall hits", func(d derived) int64 { return d.recallHits }},
+	{"stale filtered", func(d derived) int64 { return d.staleFiltered }},
+	{"redundant reads", func(d derived) int64 { return d.redundantReads }},
 	{"wall p50 ms", func(d derived) int64 { return d.wallP50 }},
 	{"wall p95 ms", func(d derived) int64 { return d.wallP95 }},
 }

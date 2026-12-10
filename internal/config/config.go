@@ -130,6 +130,10 @@ type Config struct {
 	RAGTopK     int
 	RAGIndex    string
 	RAGMode     string
+	// ContextEngine selects the experimental per-session context strategy
+	// ("classic" default, "paged", "paged-pull", or "paged-hybrid"). It is
+	// scoped to the session and never persisted into vibe-coder.env.
+	ContextEngine string
 	ShowHelp    bool
 	ShowVer     bool
 	ConfigDir   string
@@ -387,6 +391,7 @@ Flags:
   --keep-tool-results int   Recent tool results kept unmasked in the transcript window (default 6)
   --tool-output-max-tokens int  Cap on a single tool result's token size (0 = auto)
   --compact-at-percent int  Context-window fill percentage that triggers compaction (default 85, clamped 50..95)
+  --context-engine string   Context strategy for this session (classic|paged|paged-pull|paged-hybrid; experimental)
   --context string          Pin a .md/.txt guide file as persistent session instruction (repeatable)
   --skills-dirs string      Extra directories scanned for skills (path-list separated)
   --rag                     Enable RAG mode
@@ -579,6 +584,23 @@ func (c *Config) SessionHistoryRAGEnabled() bool {
 		return true
 	}
 	return false
+}
+
+// PagedContextMode resolves the experimental per-session paged context graph
+// engine setting. It returns (enabled, retrieval) where retrieval is "hybrid"
+// or "pull" when enabled, and "" otherwise.
+func (c *Config) PagedContextMode() (bool, string) {
+	if c == nil {
+		return false, ""
+	}
+	switch strings.ToLower(strings.TrimSpace(c.ContextEngine)) {
+	case "paged", "paged-hybrid", "hybrid", "on":
+		return true, "hybrid"
+	case "paged-pull", "pull":
+		return true, "pull"
+	default:
+		return false, ""
+	}
 }
 
 // IsOpenAIEndpoint reports whether an endpoint URL matches OpenAI-compatible (/v1) conventions.

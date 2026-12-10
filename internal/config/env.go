@@ -277,6 +277,9 @@ func applyEnv(cfg *Config) {
 	if v := strings.TrimSpace(envFirstNonEmpty("VIBE_CODER_RAG_MODE", "RAG_MODE")); v != "" {
 		cfg.RAGMode = v
 	}
+	if v := strings.TrimSpace(envFirstNonEmpty("VIBE_CONTEXT_ENGINE", "VIBE_CODER_CONTEXT_ENGINE")); v != "" {
+		cfg.ContextEngine = v
+	}
 }
 
 // splitPathList splits an env/config path list on the OS path-list

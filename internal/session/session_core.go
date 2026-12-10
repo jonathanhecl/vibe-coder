@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -69,6 +70,10 @@ type Session struct {
 	// saved ones. It lives in the isolated session file's metadata, not in a
 	// sidecar, so the folder holds the whole state of the run.
 	permState []byte
+	// contextEngine records the per-session experimental context engine mode
+	// ("classic", "pull", "hybrid") so --resume restores it without leaking
+	// into global settings or unrelated sessions.
+	contextEngine string
 	// projectPath stores the filesystem path where the session was initialized
 	// or saved, allowing session listings to display the project origin.
 	projectPath string
@@ -678,6 +683,7 @@ func isSyntheticContextEnvelope(content string) bool {
 		strings.HasPrefix(c, RuntimeReminderPrefix) ||
 		strings.HasPrefix(c, "[RAG Context]") ||
 		strings.HasPrefix(c, "[Session memory]") ||
+		strings.HasPrefix(c, "[Paged memory recall]") ||
 		strings.HasPrefix(c, "[System Note]") ||
 		strings.HasPrefix(c, ConfirmedChoicesAnchorPrefix)
 }
@@ -728,4 +734,54 @@ func (s *Session) PermissionState() []byte {
 		return nil
 	}
 	return append([]byte(nil), s.permState...)
+}
+
+// ContextEngine returns the persisted experimental context engine mode for
+// this session ("", "classic", "pull", or "hybrid").
+func (s *Session) ContextEngine() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.contextEngine
+}
+
+// SetContextEngine updates the session-scoped context engine mode and marks the
+// session dirty for persistence when the value changes.
+func (s *Session) SetContextEngine(mode string) {
+	if s == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(mode)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.contextEngine == trimmed {
+		return
+	}
+	s.contextEngine = trimmed
+	s.revision++
+}
+
+// VMemDBPath returns the SQLite database path for this session's paged context
+// graph (":memory:" for temporal sessions, cwd-local for isolated sessions, or
+// SessionsDir/<id>.vmem.db for normal sessions).
+func (s *Session) VMemDBPath() string {
+	if s == nil || s.cfg == nil {
+		return ""
+	}
+	if s.cfg.Temporal {
+		return ":memory:"
+	}
+	if s.cfg.Isolated && strings.TrimSpace(s.cfg.Cwd) != "" {
+		return filepath.Join(s.cfg.Cwd, ".vibe-isolated-vmem.db")
+	}
+	s.mu.RLock()
+	id := s.id
+	s.mu.RUnlock()
+	sanitized := sanitizeSessionID(id)
+	if sanitized == "" || strings.TrimSpace(s.cfg.SessionsDir) == "" {
+		return ""
+	}
+	return filepath.Join(s.cfg.SessionsDir, sanitized+".vmem.db")
 }

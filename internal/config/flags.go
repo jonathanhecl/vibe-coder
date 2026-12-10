@@ -49,6 +49,7 @@ type cliOptions struct {
 	ragPath           optionalString
 	ragTopK           optionalInt
 	ragIndex          optionalString
+	contextEngine     optionalString
 	contextFiles      stringSlice
 	skillsDirs        optionalString
 	lsp               bool
@@ -124,6 +125,7 @@ func parseCLI(args []string) (cliOptions, error) {
 	fs.Var(&opts.ragPath, "rag-path", "rag path")
 	fs.Var(&opts.ragTopK, "rag-topk", "rag top-k")
 	fs.Var(&opts.ragIndex, "rag-index", "rag index path")
+	fs.Var(&opts.contextEngine, "context-engine", "experimental per-session context engine (classic|paged|paged-pull|paged-hybrid)")
 	fs.Var(&opts.contextFiles, "context", "pin a .md/.txt guide file as persistent session instruction (repeatable)")
 	fs.Var(&opts.skillsDirs, "skills-dirs", "extra directories scanned for skills (path-list separated)")
 	fs.BoolVar(&opts.lsp, "lsp", false, "enable language-server diagnostics for this run")
@@ -282,6 +284,9 @@ func applyCLI(cfg *Config, cli cliOptions) {
 	}
 	if cli.ragIndex.set {
 		cfg.RAGIndex = cli.ragIndex.value
+	}
+	if cli.contextEngine.set {
+		cfg.ContextEngine = cli.contextEngine.value
 	}
 	if len(cli.contextFiles.values) > 0 {
 		cfg.ContextFiles = append(cfg.ContextFiles, cli.contextFiles.values...)

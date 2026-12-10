@@ -77,6 +77,11 @@ func TestDiffComparesPerRequestAverages(t *testing.T) {
 	if !strings.Contains(got, "candidate: "+cand+" (1 files, 1 requests)") {
 		t.Fatalf("missing candidate composition in:\n%s", got)
 	}
+	for _, label := range []string{"prompt eval ms", "recall calls", "recall hits", "stale filtered", "redundant reads"} {
+		if !strings.Contains(got, label) {
+			t.Fatalf("expected diff row %q in:\n%s", label, got)
+		}
+	}
 }
 
 func TestDiffNeedsTwoInputs(t *testing.T) {

@@ -72,6 +72,12 @@ func DeleteSession(cfg *config.Config, id string) error {
 			return fmt.Errorf("remove memory sidecar: %w", err)
 		}
 	}
+	for _, suffix := range []string{".vmem.db", ".vmem.db-wal", ".vmem.db-shm"} {
+		vmemPath := filepath.Join(dir, sanitized+suffix)
+		if err := os.Remove(vmemPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove vmem db: %w", err)
+		}
+	}
 	// Pasted images live in the session media dir and are referenced by
 	// absolute path from the transcript, so they go away with the session.
 	if err := RemoveMediaDir(dir, sanitized); err != nil {
@@ -118,7 +124,8 @@ func DeleteAllSessions(cfg *config.Config) (int, error) {
 			continue
 		}
 		name := entry.Name()
-		if strings.HasSuffix(name, ".ctx.json") || strings.HasSuffix(name, ".work.json") || strings.HasSuffix(name, ".mem.json") {
+		if strings.HasSuffix(name, ".ctx.json") || strings.HasSuffix(name, ".work.json") || strings.HasSuffix(name, ".mem.json") ||
+			strings.HasSuffix(name, ".vmem.db") || strings.HasSuffix(name, ".vmem.db-wal") || strings.HasSuffix(name, ".vmem.db-shm") {
 			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 				return removed, fmt.Errorf("remove %s: %w", name, err)
 			}

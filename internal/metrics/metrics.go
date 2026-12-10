@@ -40,6 +40,11 @@ type Entry struct {
 	WallMS              int64     `json:"wall_ms"`
 	ToolCalls           int       `json:"tool_calls"`
 	Compacted           bool      `json:"compacted,omitempty"`
+	ContextEngine       string    `json:"context_engine,omitempty"`
+	RecallCalls         int       `json:"recall_calls,omitempty"`
+	RecallHits          int       `json:"recall_hits,omitempty"`
+	StaleFiltered       int       `json:"stale_filtered,omitempty"`
+	RedundantReads      int       `json:"redundant_reads,omitempty"`
 	Error               string    `json:"error,omitempty"`
 }
 
@@ -57,6 +62,10 @@ type Summary struct {
 	MaxMessagesDropped int
 	ToolResultsMasked  int
 	Compactions        int
+	RecallCalls        int
+	RecallHits         int
+	StaleFiltered      int
+	RedundantReads     int
 	Errors             int
 	PromptEvalMS       int64
 	EvalMS             int64
@@ -79,6 +88,10 @@ func (s *Summary) Add(e Entry) {
 		s.MaxMessagesDropped = e.MessagesDropped
 	}
 	s.ToolResultsMasked += e.ToolResultsMasked
+	s.RecallCalls += e.RecallCalls
+	s.RecallHits += e.RecallHits
+	s.StaleFiltered += e.StaleFiltered
+	s.RedundantReads += e.RedundantReads
 	s.PromptEvalMS += e.PromptEvalMS
 	s.EvalMS += e.EvalMS
 	s.WallMS += e.WallMS

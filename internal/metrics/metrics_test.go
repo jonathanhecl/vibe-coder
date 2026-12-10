@@ -26,6 +26,18 @@ func TestSummaryAdd(t *testing.T) {
 	if s.WallMS != 600 || s.ToolResultsMasked != 2 {
 		t.Fatalf("wall=%d masked=%d, want 600 and 2", s.WallMS, s.ToolResultsMasked)
 	}
+
+	s.Add(Entry{
+		ContextEngine:  "hybrid",
+		RecallCalls:    2,
+		RecallHits:     5,
+		StaleFiltered:  1,
+		RedundantReads: 3,
+		PromptEvalMS:   45,
+	})
+	if s.RecallCalls != 2 || s.RecallHits != 5 || s.StaleFiltered != 1 || s.RedundantReads != 3 || s.PromptEvalMS != 45 {
+		t.Fatalf("unexpected recall/latency totals: %+v", s)
+	}
 }
 
 // TestSummaryMaxMessagesDroppedTracksDeepestCut: the summary reports how many

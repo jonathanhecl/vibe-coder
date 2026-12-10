@@ -58,6 +58,7 @@ func (s *Session) Clear() {
 	s.tokenEstimate = 0
 	s.mem = newSessionMemory(s.cfg, s.client)
 	s.permState = nil
+	s.contextEngine = ""
 	s.revision++
 	s.generation++
 	if s.cfg != nil && s.cfg.Cwd != "" {
@@ -73,6 +74,7 @@ func (s *Session) Save() error {
 	messages := cloneMessages(s.messages)
 	pinned := append([]string(nil), s.pinnedContexts...)
 	workState := append([]byte(nil), s.workState...)
+	contextEngine := s.contextEngine
 	mem := s.mem
 	rev := s.revision
 	savedRev := s.lastSavedRevision
@@ -123,12 +125,18 @@ func (s *Session) Save() error {
 		// The durable work state (TODOs, tasks, session notes) lives inside the
 		// session file itself so it shares the transcript's atomic rewrite.
 		// The legacy .work.json sidecar is still written for compatibility.
-		if len(workState) > 0 {
+		if len(workState) > 0 || contextEngine != "" {
+			metaFields := map[string]any{
+				"session_id": id,
+			}
+			if len(workState) > 0 {
+				metaFields["work_state"] = json.RawMessage(workState)
+			}
+			if contextEngine != "" {
+				metaFields["context_engine"] = contextEngine
+			}
 			meta := map[string]any{
-				"_meta": map[string]any{
-					"session_id": id,
-					"work_state": json.RawMessage(workState),
-				},
+				"_meta": metaFields,
 			}
 			if err := enc.Encode(meta); err != nil {
 				return fmt.Errorf("encode session metadata: %w", err)
@@ -199,6 +207,7 @@ func (s *Session) Load(id string) error {
 	loaded := make([]Message, 0, 64)
 	archived := make([]Message, 0, 64)
 	var embeddedWorkState []byte
+	var loadedContextEngine string
 	scanner := bufio.NewScanner(file)
 	// A single message (e.g. a verbatim tool observation) is stored as one
 	// JSON line and can exceed the 64KB default token size. Match the
@@ -212,11 +221,17 @@ func (s *Session) Load(id string) error {
 		if strings.HasPrefix(line, `{"_meta":`) {
 			var wrapper struct {
 				Meta struct {
-					WorkState json.RawMessage `json:"work_state"`
+					WorkState     json.RawMessage `json:"work_state"`
+					ContextEngine string          `json:"context_engine"`
 				} `json:"_meta"`
 			}
-			if err := json.Unmarshal([]byte(line), &wrapper); err == nil && len(wrapper.Meta.WorkState) > 0 {
-				embeddedWorkState = append([]byte(nil), wrapper.Meta.WorkState...)
+			if err := json.Unmarshal([]byte(line), &wrapper); err == nil {
+				if len(wrapper.Meta.WorkState) > 0 {
+					embeddedWorkState = append([]byte(nil), wrapper.Meta.WorkState...)
+				}
+				if strings.TrimSpace(wrapper.Meta.ContextEngine) != "" {
+					loadedContextEngine = strings.TrimSpace(wrapper.Meta.ContextEngine)
+				}
 			}
 			continue
 		}
@@ -257,6 +272,7 @@ func (s *Session) Load(id string) error {
 	s.messages = loaded
 	s.pinnedContexts = pinned
 	s.workState = workState
+	s.contextEngine = loadedContextEngine
 	if s.mem == nil {
 		s.mem = newSessionMemory(s.cfg, s.client)
 	}
@@ -350,6 +366,7 @@ func (s *Session) LoadIsolated() (bool, error) {
 	var loadedMemory []string
 	var loadedPermState json.RawMessage
 	var loadedSoul *string
+	var loadedContextEngine string
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxSessionLineBytes)
 	for scanner.Scan() {
@@ -360,12 +377,13 @@ func (s *Session) LoadIsolated() (bool, error) {
 		if strings.HasPrefix(line, `{"_meta":`) {
 			var wrapper struct {
 				Meta struct {
-					SessionID   string          `json:"session_id"`
-					Pinned      []string        `json:"pinned_contexts"`
-					WorkState   json.RawMessage `json:"work_state"`
-					MemoryTexts []string        `json:"memory_texts"`
-					Permissions json.RawMessage `json:"permissions"`
-					Soul        *string         `json:"soul"`
+					SessionID     string          `json:"session_id"`
+					Pinned        []string        `json:"pinned_contexts"`
+					WorkState     json.RawMessage `json:"work_state"`
+					MemoryTexts   []string        `json:"memory_texts"`
+					Permissions   json.RawMessage `json:"permissions"`
+					Soul          *string         `json:"soul"`
+					ContextEngine string          `json:"context_engine"`
 				} `json:"_meta"`
 			}
 			if err := json.Unmarshal([]byte(line), &wrapper); err == nil {
@@ -381,6 +399,9 @@ func (s *Session) LoadIsolated() (bool, error) {
 					loadedPermState = append(json.RawMessage(nil), wrapper.Meta.Permissions...)
 				}
 				loadedSoul = wrapper.Meta.Soul
+				if strings.TrimSpace(wrapper.Meta.ContextEngine) != "" {
+					loadedContextEngine = strings.TrimSpace(wrapper.Meta.ContextEngine)
+				}
 			}
 			continue
 		}
@@ -417,6 +438,7 @@ func (s *Session) LoadIsolated() (bool, error) {
 	s.pinnedContexts = pinned
 	s.workState = loadedWorkState
 	s.permState = append([]byte(nil), loadedPermState...)
+	s.contextEngine = loadedContextEngine
 	if s.mem == nil {
 		s.mem = newSessionMemory(s.cfg, s.client)
 	}
@@ -451,6 +473,9 @@ func (s *Session) ClearIsolated() error {
 			return err
 		}
 		_ = os.Remove(filepath.Join(cwd, ".vibe-isolated-runs.jsonl"))
+		_ = os.Remove(filepath.Join(cwd, ".vibe-isolated-vmem.db"))
+		_ = os.Remove(filepath.Join(cwd, ".vibe-isolated-vmem.db-wal"))
+		_ = os.Remove(filepath.Join(cwd, ".vibe-isolated-vmem.db-shm"))
 		_ = os.RemoveAll(filepath.Join(cwd, ".vibe-isolated-media"))
 	}
 	s.mu.Lock()
@@ -490,6 +515,7 @@ func (s *Session) saveIsolated() error {
 	pinned := append([]string(nil), s.pinnedContexts...)
 	workState := append([]byte(nil), s.workState...)
 	permState := append([]byte(nil), s.permState...)
+	contextEngine := s.contextEngine
 	mem := s.mem
 	rev := s.revision
 	savedRev := s.lastSavedRevision
@@ -540,6 +566,9 @@ func (s *Session) saveIsolated() error {
 		}
 		if len(permState) > 0 {
 			metaMap["permissions"] = json.RawMessage(permState)
+		}
+		if contextEngine != "" {
+			metaMap["context_engine"] = contextEngine
 		}
 		meta := map[string]any{
 			"_meta": metaMap,
