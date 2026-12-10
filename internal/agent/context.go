@@ -27,6 +27,7 @@ func (a *Agent) prepareRunContext(ctx context.Context, userInput, goal string, s
 	a.mu.Unlock()
 	if storeUser {
 		a.sess.AddUser(userInput)
+		a.vmemIngestUserTurn(ctx, userInput)
 	}
 	// Compact before computing the wire window or recalling memory when the
 	// incoming transcript already exceeds the compaction threshold (e.g. a
@@ -67,12 +68,15 @@ func (a *Agent) prepareRunContext(ctx context.Context, userInput, goal string, s
 		}
 	}
 
-	// Tiered memory: when a compaction demoted history since the last turn, or
-	// the live transcript is already heavy, recall the demoted fragments most
-	// related to the current goal instead of leaving them lost. Gated and
-	// batched (one embedding call), so it is never a mandatory per-turn cost;
-	// without an embedding role Recall returns nothing.
-	if a.recallMemoryWanted() {
+	// Paged context graph (experimental per-session mode): in hybrid mode,
+	// auto-recall relevant active episodes/decisions into ephemeral wire context;
+	// in pull mode, only the compact TOC is shown in runtimeStateNote().
+	// Legacy flat session recall is skipped while paged mode is active.
+	if a.pagedContextActive() {
+		if block := a.vmemAutoRecall(ctx, goal); strings.TrimSpace(block) != "" {
+			ephemeral = append(ephemeral, strings.TrimSpace(block))
+		}
+	} else if a.recallMemoryWanted() {
 		k := a.cfg.RAGTopK
 		if k <= 0 {
 			k = 3
@@ -199,6 +203,9 @@ func (a *Agent) compactBestEffort(ctx context.Context) {
 	if a.calibratedTranscriptCost(masked) <= a.transcriptFullAt(budget.Transcript) && len(hist) <= histLimit {
 		return
 	}
+	if a.pagedContextActive() {
+		_, _ = a.vmemConsolidateSync(ctx, true)
+	}
 	keepTailTokens := budget.Transcript * 40 / 100
 	if err := a.sess.CompactTo(ctx, keepTailTokens); err != nil {
 		logger.Errorf("context compaction failed: %v", err)
@@ -287,6 +294,9 @@ func (a *Agent) CompactNow(ctx context.Context) error {
 	}
 	gen := a.sess.Generation()
 	budget := a.computeBudget(a.buildSystemPrompt())
+	if a.pagedContextActive() {
+		_, _ = a.vmemConsolidateSync(ctx, true)
+	}
 	keepTailTokens := budget.Transcript * 40 / 100
 	if err := a.sess.CompactTo(ctx, keepTailTokens); err != nil {
 		a.noteCompaction(err)

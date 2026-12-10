@@ -116,6 +116,7 @@ func (a *Agent) ResetWorkState() {
 		a.notes.Restore(nil)
 	}
 	a.reads.reset()
+	a.closeVMem()
 	a.mu.Lock()
 	a.resume = nil
 	a.currentGoal = ""

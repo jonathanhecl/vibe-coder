@@ -18,7 +18,7 @@ const (
 var (
 	safeTools = map[string]struct{}{
 		"read": {}, "readmany": {}, "glob": {}, "grep": {}, "subagent": {}, "askuserquestion": {},
-		"todowrite": {}, "sessionnotes": {},
+		"todowrite": {}, "sessionnotes": {}, "contextsearch": {}, "contextexpand": {},
 		"describeimage": {}, "screenshot": {}, "skill": {}, "gitstatus": {}, "gitdiff": {},
 		"backgroundstatus": {}, "backgroundlist": {}, "backgroundkill": {},
 		"terminatesession": {},

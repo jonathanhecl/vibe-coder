@@ -23,7 +23,7 @@ const (
 func EffectOf(tool Tool) Effect {
 	switch tool.(type) {
 	case *ReadTool, *ReadManyTool, *GlobTool, *GrepTool, *WebFetchTool, *WebSearchTool, *DescribeImageTool, *ScreenshotTool, *SkillTool, *GitStatusTool, *GitDiffTool,
-		*DiagnosticsTool, *BackgroundStatusTool, *BackgroundListTool:
+		*DiagnosticsTool, *BackgroundStatusTool, *BackgroundListTool, *ContextSearchTool, *ContextExpandTool:
 		return EffectRead
 	case *TodoWriteTool, *AskUserQuestionTool, *SessionNotesTool:
 		return EffectState

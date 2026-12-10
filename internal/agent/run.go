@@ -92,6 +92,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	defer func() {
 		a.finishRunCheckpoint(err)
 		a.PersistWorkState()
+		a.vmemTriggerConsolidation()
 	}()
 	// Notes belong to one session id: drop them when the session changed
 	// since they were captured or restored.
@@ -243,6 +244,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 			// next turn replays Ollama's native history shape instead of
 			// a text-only approximation that loses arguments.
 			a.sess.AddAssistantToolCalls(reply, toolCallsToWire(nativeCalls))
+			a.vmemIngestAssistantTurn(ctx, reply, nativeCalls)
 			var auxNotes []func()
 			var batchErr error
 			batchHalted := false
@@ -340,6 +342,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 				// model already said what it had to say, so keep the turn
 				// ending on the reply instead of a partial execution.
 				a.sess.AddAssistant(reply)
+				a.vmemIngestAssistantTurn(ctx, reply, nil)
 				a.compactBestEffort(ctx)
 				return nil
 			}
@@ -347,6 +350,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 				a.ui.CollapseAssistantOutput()
 			}
 			a.sess.AddAssistant(reply)
+			a.vmemIngestAssistantTurn(ctx, reply, calls)
 			var auxNotes []func()
 			var unknownNames []string
 			seenUnknown := map[string]bool{}
@@ -425,6 +429,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 		thinkingOnlyRetries = 0
 		if a.hasActivePendingTodos() {
 			a.sess.AddAssistant(reply)
+			a.vmemIngestAssistantTurn(ctx, reply, nil)
 			// A checklist that does not move while the answer repeats is a
 			// stall no other guard can see: there is no tool call to compare
 			// and the reply is not empty. Name the repetition, point at the
@@ -445,6 +450,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 			continue
 		}
 		a.sess.AddAssistant(reply)
+		a.vmemIngestAssistantTurn(ctx, reply, nil)
 		a.compactBestEffort(ctx)
 		return nil
 	}

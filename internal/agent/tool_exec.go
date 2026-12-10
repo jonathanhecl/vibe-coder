@@ -146,6 +146,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	cacheHit := false
 	if !mode.skipSessionRecord && toolName == "Read" {
 		if msg, hit := a.checkRedundantRead(toolParams); hit {
+			a.noteRedundantRead()
 			result = tools.Result{Output: msg}
 			cacheHit = true
 		}
@@ -213,6 +214,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	}
 	if !mode.skipSessionRecord {
 		a.recordToolObservation(ctx, toolName, result.Output, result.HintsForModel, mode.structured)
+		a.vmemIngestToolResult(ctx, toolName, toolParams, result.Output, result.IsError)
 		if toolName == "Read" && !result.IsError && !cacheHit {
 			a.rememberReadResult(toolParams, result.Output, a.sess.MessageCount()-1)
 		}
@@ -651,7 +653,7 @@ func (a *Agent) recordToolObservation(ctx context.Context, toolName, output, hin
 	// by line number, ReadMany gathers specific files the model asked for,
 	// SessionNotes are already concise memory, and AskUserQuestion carries the
 	// user's confirmed choices — condensing them loses exact evidence or decisions.
-	if side != nil && side.Enabled() && toolName != "Read" && toolName != "ReadMany" && toolName != "SessionNotes" && toolName != "AskUserQuestion" {
+	if side != nil && side.Enabled() && toolName != "Read" && toolName != "ReadMany" && toolName != "SessionNotes" && toolName != "AskUserQuestion" && toolName != "ContextSearch" && toolName != "ContextExpand" {
 		if limit, ok := a.condenseLimitTokens(); ok {
 			tokens := a.calibrateTokens(session.EstimateTokens(obs))
 			shouldCondense = tokens > limit

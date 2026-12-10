@@ -333,6 +333,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				a.ui.StartWaiting(fmt.Sprintf("waiting for %s…", shortModelName(a.cfg.Model)))
 			}
 			chatStart := time.Now()
+			a.pauseVMemWorker()
 			stream, err := a.client.Chat(ctx, ollama.ChatRequest{
 				Model:     a.cfg.Model,
 				Messages:  messages,
@@ -347,6 +348,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				},
 			})
 			if err != nil {
+				a.resumeVMemWorker()
 				a.ui.StopWaiting()
 				cancel()
 				a.recordChatAttempt(systemPrompt, wstats, chatStart, 0, err)
@@ -368,6 +370,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				}
 				lastErr = err
 			} else if reply, toolCalls, err := a.streamAssistantResponse(rootCtx, cancel, stream); err != nil {
+				a.resumeVMemWorker()
 				a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), err)
 				a.observeOverflowCalibration(err, systemPrompt, wstats)
 				if errors.Is(err, ErrThinkingLoopDetected) {
@@ -394,6 +397,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				}
 				lastErr = err
 			} else {
+				a.resumeVMemWorker()
 				a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), nil)
 				if reply != "" || len(toolCalls) > 0 {
 					// A native-only turn (tool calls with blank visible text)
@@ -476,6 +480,7 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 	a.lastUsage = nil
 	a.ui.StartWaiting(fmt.Sprintf("%s unreachable; using sidecar %s…", shortModelName(a.cfg.Model), shortModelName(a.cfg.SidecarModel)))
 	chatStart := time.Now()
+	a.pauseVMemWorker()
 	stream, err := sideClient.Chat(ctx, ollama.ChatRequest{
 		Model:     a.cfg.SidecarModel,
 		Messages:  messages,
@@ -490,12 +495,14 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 		},
 	})
 	if err != nil {
+		a.resumeVMemWorker()
 		a.ui.StopWaiting()
 		cancel()
 		a.recordChatAttempt(systemPrompt, wstats, chatStart, 0, err)
 		return "", nil, err
 	}
 	reply, toolCalls, err := a.streamAssistantResponse(rootCtx, cancel, stream)
+	a.resumeVMemWorker()
 	a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), err)
 	return reply, toolCalls, err
 }

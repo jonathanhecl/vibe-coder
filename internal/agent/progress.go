@@ -123,6 +123,12 @@ func (a *Agent) runtimeStateNote() string {
 		}
 		b.WriteString(block)
 	}
+	if block := a.pagedMemoryTOCBlock(); block != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(block)
+	}
 	if m := a.MissionSnapshot(); m.Status == tools.MissionStatusActive && m.Turns > 0 {
 		if b.Len() > 0 {
 			b.WriteString("\n")

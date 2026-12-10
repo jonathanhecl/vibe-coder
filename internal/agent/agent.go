@@ -170,6 +170,8 @@ type Agent struct {
 
 	// sysPrompt caches the stable system prompt until disk/registry inputs change.
 	sysPrompt promptCache
+	// vmem holds the optional per-session experimental paged context graph.
+	vmem vmemRuntime
 }
 
 // promptCache holds memoized system prompt fragments between turns.

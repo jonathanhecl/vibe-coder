@@ -51,7 +51,7 @@ func isToolResult(m session.Message) bool {
 
 func isBookkeepingToolName(name string) bool {
 	switch name {
-	case "TodoWrite", "SessionNotes", "AskUserQuestion":
+	case "TodoWrite", "SessionNotes", "AskUserQuestion", "ContextSearch", "ContextExpand":
 		return true
 	default:
 		return false

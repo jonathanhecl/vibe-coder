@@ -24,6 +24,21 @@ func (r *Registry) Register(t Tool) {
 	r.schemas = nil
 }
 
+// Unregister removes a tool by name (used when disabling per-session
+// experimental tools without altering shared defaults).
+func (r *Registry) Unregister(name string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.tools[name]; !ok {
+		return
+	}
+	delete(r.tools, name)
+	r.schemas = nil
+}
+
 // SetOutputLimit applies a shared model-facing output cap (bytes) to every
 // registered tool that supports one. Tools registered afterwards keep their
 // own defaults, so callers should set the limit once the registry is fully

@@ -99,5 +99,6 @@ func (a *Agent) recordChatAttempt(systemPrompt string, wstats windowStats, start
 	if a.compactedPending.Swap(false) {
 		e.Compacted = true
 	}
+	e.ContextEngine, e.RecallCalls, e.RecallHits, e.StaleFiltered, e.RedundantReads = a.drainVMemMetrics()
 	a.metrics.Record(e)
 }
