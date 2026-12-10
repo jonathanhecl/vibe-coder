@@ -699,6 +699,22 @@ func (s *Store) RenderTOC(ctx context.Context, maxEpisodes, maxDecisions int) (s
 	return strings.TrimSpace(b.String()), entries, nil
 }
 
+// HasConsolidated reports whether the store holds at least one active
+// consolidated node (level >= 1).
+func (s *Store) HasConsolidated(ctx context.Context) bool {
+	if s == nil || s.db == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var one int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM nodes WHERE level >= 1 AND status = ? LIMIT 1`,
+		string(StatusActive),
+	).Scan(&one)
+	return err == nil
+}
+
 // Stats returns node, edge, embedding, and DB size counts.
 func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	s.mu.Lock()

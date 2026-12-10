@@ -122,6 +122,9 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 		if !ok {
 			continue
 		}
+		if opts.MinLevel > 0 && n.Level < opts.MinLevel {
+			continue
+		}
 		if !opts.IncludeStale && n.Status != StatusActive {
 			staleFiltered++
 			continue

@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
+	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/vmem"
 )
 
@@ -163,4 +165,51 @@ func TestAgentSyncPagedContextFromConfigAndResetWorkState(t *testing.T) {
 	if a.pagedContextActive() {
 		t.Fatal("ResetWorkState must close active vmem runtime")
 	}
+}
+
+func TestAgentHybridSkipsSelfEchoBeforeConsolidationAndPicksUpLateSidecar(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	a, _ := newTestAgent(t, "", fakeClient{})
+	defer a.Close()
+
+	// Enable hybrid paged memory BEFORE any sidecar or L1 episode exists.
+	if err := a.EnablePagedContext(ctx, vmem.ModeHybrid); err != nil {
+		t.Fatalf("EnablePagedContext: %v", err)
+	}
+
+	// Early turn with only L0 nodes: must NOT self-echo current input into
+	// [Paged memory recall] or count a false recall call.
+	a.prepareRunContext(ctx, "Investigate oauth_refresh.go token bug", "Investigate oauth_refresh.go token bug", true, nil)
+	if strings.Contains(a.runContextNote(), "[Paged memory recall]") {
+		t.Fatalf("must not self-echo L0 user turn before consolidation, got:\n%s", a.runContextNote())
+	}
+	a.recordChatAttempt("sys", windowStats{}, time.Now(), 0, nil)
+	if sum := a.MetricsSummary(); sum.RecallCalls != 0 {
+		t.Fatalf("expected 0 recall calls before any L1 episode exists, got %d", sum.RecallCalls)
+	}
+
+	// Now enable sidecar dynamically after EnablePagedContext already started the worker.
+	a.cfg.SidecarModel = "sidecar:latest"
+	a.SetSidecar(sidecar.New(a.cfg, &scriptedSyncClient{
+		reply: `{"title":"OAuth token investigation","summary":"Reviewed oauth_refresh.go","decisions":["Keep refresh token rotation"],"tags":["oauth"]}`,
+	}))
+	a.vmemIngestAssistantTurn(ctx, "Checked oauth_refresh.go", nil)
+
+	out, err := a.PagedMemoryConsolidateText(ctx)
+	if err != nil {
+		t.Fatalf("PagedMemoryConsolidateText: %v", err)
+	}
+	if !strings.Contains(out, "sidecar=true") || !strings.Contains(out, "episodes=1") {
+		t.Fatalf("expected dynamic worker to pick up late sidecar, got %q", out)
+	}
+}
+
+type scriptedSyncClient struct {
+	fakeClient
+	reply string
+}
+
+func (s *scriptedSyncClient) ChatSync(_ context.Context, _ ollama.ChatRequest) (ollama.ChatResponse, error) {
+	return ollama.ChatResponse{Content: s.reply}, nil
 }

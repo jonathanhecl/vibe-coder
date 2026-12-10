@@ -338,10 +338,8 @@ func deterministicEpisodeSummary(group []Node) EpisodeSummary {
 // serialized background goroutine, pausing whenever the main model is actively
 // streaming so local single-GPU inference does not contend.
 type Worker struct {
-	store      *Store
-	summarizer Summarizer
-	embedder   Embedder
-	embedModel string
+	store   *Store
+	resolve func() (Summarizer, Embedder, string)
 
 	triggerCh chan struct{}
 	stopCh    chan struct{}
@@ -353,20 +351,36 @@ type Worker struct {
 	closed bool
 }
 
-// NewWorker starts a background consolidation worker bound to store.
+// NewWorker starts a background consolidation worker bound to store with fixed
+// summarizer and embedder settings.
 func NewWorker(store *Store, summarizer Summarizer, embedder Embedder, embedModel string) *Worker {
+	fixedModel := strings.TrimSpace(embedModel)
+	return NewDynamicWorker(store, func() (Summarizer, Embedder, string) {
+		return summarizer, embedder, fixedModel
+	})
+}
+
+// NewDynamicWorker starts a background consolidation worker that resolves the
+// live summarizer, embedder, and embedding model on each consolidation pass.
+func NewDynamicWorker(store *Store, resolve func() (Summarizer, Embedder, string)) *Worker {
 	w := &Worker{
-		store:      store,
-		summarizer: summarizer,
-		embedder:   embedder,
-		embedModel: strings.TrimSpace(embedModel),
-		triggerCh:  make(chan struct{}, 1),
-		stopCh:     make(chan struct{}),
-		doneCh:     make(chan struct{}),
+		store:     store,
+		resolve:   resolve,
+		triggerCh: make(chan struct{}, 1),
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
 	}
 	w.cond = sync.NewCond(&w.mu)
 	go w.loop()
 	return w
+}
+
+func (w *Worker) currentDeps() (Summarizer, Embedder, string) {
+	if w == nil || w.resolve == nil {
+		return nil, nil, ""
+	}
+	sum, emb, model := w.resolve()
+	return sum, emb, strings.TrimSpace(model)
 }
 
 // Pause increments the pause counter so the background worker waits before
@@ -417,7 +431,8 @@ func (w *Worker) RunNow(ctx context.Context, force bool) (ConsolidationReport, e
 	if w == nil || w.store == nil {
 		return ConsolidationReport{}, nil
 	}
-	return w.store.Consolidate(ctx, w.summarizer, w.embedder, w.embedModel, force)
+	sum, emb, model := w.currentDeps()
+	return w.store.Consolidate(ctx, sum, emb, model, force)
 }
 
 // Close stops the worker goroutine and waits for it to exit.
@@ -465,7 +480,8 @@ func (w *Worker) loop() {
 				case <-ctx.Done():
 				}
 			}()
-			_, _ = w.store.Consolidate(ctx, w.summarizer, w.embedder, w.embedModel, false)
+			sum, emb, model := w.currentDeps()
+			_, _ = w.store.Consolidate(ctx, sum, emb, model, false)
 			cancel()
 		}
 	}

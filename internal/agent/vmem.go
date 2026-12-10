@@ -188,15 +188,7 @@ func (a *Agent) EnablePagedContext(ctx context.Context, mode vmem.Mode) error {
 			_ = store.Close()
 			return err
 		}
-		emb, embModel := a.resolvedEmbedder()
-		var sum vmem.Summarizer
-		a.mu.RLock()
-		side := a.side
-		a.mu.RUnlock()
-		if side != nil && side.Enabled() {
-			sum = sidecarEpisodeSummarizer{pool: side}
-		}
-		worker := vmem.NewWorker(store, sum, emb, embModel)
+		worker := vmem.NewDynamicWorker(store, a.resolveVMemWorkers)
 
 		a.vmem.mu.Lock()
 		a.vmem.store = store
@@ -386,12 +378,30 @@ func (a *Agent) pagedMemoryTOCBlock() string {
 	return toc
 }
 
+func (a *Agent) resolveVMemWorkers() (vmem.Summarizer, vmem.Embedder, string) {
+	if a == nil {
+		return nil, nil, ""
+	}
+	var sum vmem.Summarizer
+	a.mu.RLock()
+	side := a.side
+	a.mu.RUnlock()
+	if side != nil && side.Enabled() {
+		sum = sidecarEpisodeSummarizer{pool: side}
+	}
+	emb, embModel := a.resolvedEmbedder()
+	return sum, emb, embModel
+}
+
 func (a *Agent) vmemAutoRecall(ctx context.Context, query string) string {
 	mode, store, _ := a.activeVMem()
 	if mode != vmem.ModeHybrid || store == nil || strings.TrimSpace(query) == "" {
 		return ""
 	}
-	res, err := a.searchVMem(ctx, store, query, "", 3, false, false)
+	if !store.HasConsolidated(ctx) {
+		return ""
+	}
+	res, err := a.searchVMem(ctx, store, query, "", 3, 1, false, false)
 	if err != nil {
 		return ""
 	}
@@ -413,7 +423,7 @@ func (a *Agent) vmemAutoRecall(ctx context.Context, query string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (a *Agent) searchVMem(ctx context.Context, store *vmem.Store, query, entity string, limit int, includeRaw, includeStale bool) (vmem.SearchResult, error) {
+func (a *Agent) searchVMem(ctx context.Context, store *vmem.Store, query, entity string, limit, minLevel int, includeRaw, includeStale bool) (vmem.SearchResult, error) {
 	var qVec []float64
 	var embModel string
 	var embDim int
@@ -431,6 +441,7 @@ func (a *Agent) searchVMem(ctx context.Context, store *vmem.Store, query, entity
 		Query:              query,
 		Entity:             entity,
 		Limit:              limit,
+		MinLevel:           minLevel,
 		IncludeRaw:         includeRaw,
 		IncludeStale:       includeStale,
 		QueryVector:        qVec,
@@ -492,7 +503,7 @@ func (b *agentVMemBackend) SearchFormatted(ctx context.Context, query, entity st
 	if !mode.Active() || store == nil {
 		return "", 0, 0, fmt.Errorf("paged memory is disabled")
 	}
-	res, err := b.agent.searchVMem(ctx, store, query, entity, limit, includeRaw, false)
+	res, err := b.agent.searchVMem(ctx, store, query, entity, limit, 0, includeRaw, false)
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -584,7 +595,7 @@ func (a *Agent) PagedMemorySearchText(ctx context.Context, query string, include
 	if !mode.Active() || store == nil {
 		return "", fmt.Errorf("paged memory is off for this session")
 	}
-	res, err := a.searchVMem(ctx, store, query, "", 8, true, includeStale)
+	res, err := a.searchVMem(ctx, store, query, "", 8, 0, true, includeStale)
 	if err != nil {
 		return "", err
 	}

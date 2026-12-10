@@ -161,3 +161,58 @@ func TestWorkerPauseResumeAndTrigger(t *testing.T) {
 	}
 	t.Fatal("timed out waiting for worker consolidation after Resume")
 }
+
+func TestDynamicWorkerPicksUpLateSummarizerAndEmbedder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	for i := 0; i < 2; i++ {
+		if _, err := st.IngestUserTurn(ctx, fmt.Sprintf("Early turn %d", i), int64(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var curSum Summarizer
+	var curEmb Embedder
+	var curModel string
+
+	w := NewDynamicWorker(st, func() (Summarizer, Embedder, string) {
+		return curSum, curEmb, curModel
+	})
+	defer w.Close()
+
+	rep1, err := w.RunNow(ctx, true)
+	if err != nil {
+		t.Fatalf("RunNow initial: %v", err)
+	}
+	if rep1.UsedSummarizer || rep1.NodesEmbedded != 0 {
+		t.Fatalf("expected deterministic fallback initially, got %+v", rep1)
+	}
+
+	// Enable summarizer and embedder after worker creation.
+	curSum = fakeSummarizer{out: EpisodeSummary{
+		Title:   "Late sidecar episode",
+		Summary: "Consolidated after dynamic enable",
+	}}
+	curEmb = &fakeEmbedder{dim: 4}
+	curModel = "nomic-embed-text"
+
+	for i := 0; i < 2; i++ {
+		if _, err := st.IngestUserTurn(ctx, fmt.Sprintf("Late turn %d", i), int64(10+i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rep2, err := w.RunNow(ctx, true)
+	if err != nil {
+		t.Fatalf("RunNow dynamic: %v", err)
+	}
+	if !rep2.UsedSummarizer || rep2.NodesEmbedded == 0 {
+		t.Fatalf("expected dynamic worker to pick up late summarizer & embedder, got %+v", rep2)
+	}
+}

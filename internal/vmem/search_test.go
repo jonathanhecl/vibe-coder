@@ -168,3 +168,62 @@ func TestSearchFiltersSupersededAndStaleDiskSnapshots(t *testing.T) {
 		t.Fatalf("expected all 3 nodes with IncludeStale=true, got %d (oldSnap=%s)", len(resAll.Hits), oldSnap.ID)
 	}
 }
+
+func TestSearchMinLevelExcludesL0RawTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if st.HasConsolidated(ctx) {
+		t.Fatal("expected HasConsolidated to be false before any L1+ node exists")
+	}
+	l0, err := st.IngestUserTurn(ctx, "Inspect token refresh logic in oauth.go", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l0.ID == "" || st.HasConsolidated(ctx) {
+		t.Fatal("expected L0 node not to count as consolidated")
+	}
+
+	res, err := st.Search(ctx, SearchOptions{
+		Query:    "oauth.go token refresh",
+		Limit:    5,
+		MinLevel: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Hits) != 0 {
+		t.Fatalf("expected MinLevel=1 to return 0 hits when only L0 nodes exist, got %+v", res.Hits)
+	}
+
+	ep, err := st.AddNode(ctx, Node{
+		Level:   1,
+		Kind:    KindEpisode,
+		Title:   "OAuth refresh refactor",
+		Summary: "Updated token refresh logic in oauth.go",
+		Content: "Updated oauth.go",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.HasConsolidated(ctx) {
+		t.Fatal("expected HasConsolidated to be true after adding L1 episode")
+	}
+
+	resAfter, err := st.Search(ctx, SearchOptions{
+		Query:    "oauth.go token refresh",
+		Limit:    5,
+		MinLevel: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resAfter.Hits) != 1 || resAfter.Hits[0].Node.ID != ep.ID {
+		t.Fatalf("expected only L1 hit %s, got %+v", ep.ID, resAfter.Hits)
+	}
+}

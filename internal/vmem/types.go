@@ -115,6 +115,7 @@ type SearchOptions struct {
 	Query              string
 	Entity             string
 	Limit              int
+	MinLevel           int
 	IncludeRaw         bool
 	IncludeStale       bool
 	QueryVector        []float64
