@@ -88,3 +88,38 @@ func TestFitWireBudgetDropsImagesWhenTheyDoNotFit(t *testing.T) {
 		t.Fatalf("missing image note: %q", got[1].Content)
 	}
 }
+
+func TestFitWireBudgetTrimsOversizedToolCallArguments(t *testing.T) {
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
+	budget := contextBudget{Window: 4096, OutputReserve: 128}
+	out := []ollama.Message{
+		{Role: "system", Content: "SYS"},
+		{Role: "user", Content: "write a huge file"},
+		{
+			Role:    "assistant",
+			Content: "writing",
+			ToolCalls: []ollama.MessageToolCall{{
+				Function: ollama.MessageToolCallFunction{
+					Name: "Write",
+					Arguments: map[string]any{
+						"file_path": "big.txt",
+						"content":   strings.Repeat("a", 40_000),
+					},
+				},
+			}},
+		},
+		{Role: "tool", ToolName: "Write", Content: "ok"},
+	}
+	stats := windowStats{}
+
+	got := ag.fitWireBudget(out, budget, &stats)
+	if stats.ContentTrimmed == 0 {
+		t.Fatal("expected oversized tool call arguments to be trimmed")
+	}
+	if _, trimmed := got[2].ToolCalls[0].Function.Arguments["_trimmed"]; !trimmed {
+		t.Fatalf("expected _trimmed marker on tool call args, got %#v", got[2].ToolCalls[0].Function.Arguments)
+	}
+	if cost, limit := ag.wireCost(got), wireFitLimit(promptBudgetFor(budget)); cost > limit {
+		t.Fatalf("wire cost %d still exceeds limit %d", cost, limit)
+	}
+}

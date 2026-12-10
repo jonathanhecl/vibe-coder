@@ -43,9 +43,11 @@ func (a *Agent) computeBudget(systemPrompt string) contextBudget {
 	b.SchemaTokens = a.calibrateTokens(a.toolSchemaTokens())
 	margin := b.Window * 5 / 100
 	b.Transcript = b.Window - b.OutputReserve - b.SystemTokens - b.SchemaTokens - margin
-	floor := 2048
-	if b.Window/8 > floor {
-		floor = b.Window / 8
+	floor := b.Window / 8
+	if b.Window <= 0 {
+		floor = 2048
+	} else if floor < 256 {
+		floor = 256
 	}
 	if b.Transcript < floor {
 		b.Transcript = floor

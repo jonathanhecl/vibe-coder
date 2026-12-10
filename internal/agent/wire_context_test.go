@@ -82,6 +82,24 @@ func TestComputeBudgetCapsOutputReserve(t *testing.T) {
 	}
 }
 
+func TestComputeBudgetSmallWindowKeepsTranscriptWithinWindow(t *testing.T) {
+	t.Parallel()
+	ag, _ := newWireTestAgent(t, 4096, 6)
+	ag.cfg.MaxTokens = 128
+	ag.cfg.ToolsKnown = true
+	ag.cfg.ToolsSupported = false
+	sys := strings.Repeat("x", 2300*4)
+
+	b := ag.computeBudget(sys)
+	if b.Transcript >= 2048 {
+		t.Fatalf("expected small-window transcript budget below 2048, got %d", b.Transcript)
+	}
+	if b.SystemTokens+b.Transcript > promptBudgetFor(b) {
+		t.Fatalf("system (%d) + transcript (%d) = %d exceeds prompt budget %d",
+			b.SystemTokens, b.Transcript, b.SystemTokens+b.Transcript, promptBudgetFor(b))
+	}
+}
+
 func TestMaskKeepsKMostRecentToolTurns(t *testing.T) {
 	t.Parallel()
 	ag, _ := newWireTestAgent(t, 32768, 3)

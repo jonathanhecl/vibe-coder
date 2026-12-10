@@ -104,6 +104,11 @@ func (a *Agent) fitWireBudget(out []ollama.Message, budget contextBudget, stats 
 		}
 		idx := largestContentIndex(out)
 		if idx < 0 {
+			if trimLargestToolCall(out) {
+				stats.ContentTrimmed++
+				total = a.wireCost(out)
+				continue
+			}
 			break
 		}
 		// The estimator prices text at roughly four bytes per token, but the
@@ -124,6 +129,11 @@ func (a *Agent) fitWireBudget(out []ollama.Message, budget contextBudget, stats 
 		}
 		next := truncateWireContent(out[idx].Content, keep)
 		if next == out[idx].Content {
+			if trimLargestToolCall(out) {
+				stats.ContentTrimmed++
+				total = a.wireCost(out)
+				continue
+			}
 			break
 		}
 		out[idx].Content = next
