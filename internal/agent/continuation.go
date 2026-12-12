@@ -61,6 +61,9 @@ func shouldSkipForGoalExtraction(c string) bool {
 	if strings.HasPrefix(c, missionPromptPrefix) {
 		return true
 	}
+	if strings.HasPrefix(c, capPromptPrefix) {
+		return true
+	}
 	if isContinuationMessage(c) {
 		return true
 	}
@@ -90,13 +93,14 @@ func extractPriorGoal(sess *session.Session) string {
 func resolveGoalForRun(sess *session.Session, userInput string) string {
 	trimmed := strings.TrimSpace(userInput)
 	isMissionPrompt := strings.HasPrefix(trimmed, missionPromptPrefix)
-	if !isContinuationMessage(userInput) && !isMissionPrompt {
+	isCapPrompt := strings.HasPrefix(trimmed, capPromptPrefix)
+	if !isContinuationMessage(userInput) && !isMissionPrompt && !isCapPrompt {
 		return userInput
 	}
 	if g := extractPriorGoal(sess); g != "" {
 		return g
 	}
-	if isMissionPrompt {
+	if isMissionPrompt || isCapPrompt {
 		return ""
 	}
 	return userInput

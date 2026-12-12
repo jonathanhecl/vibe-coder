@@ -39,6 +39,7 @@ func runAutoContinueCommand(c *Ctx, args []string) error {
 		c.Cfg.AutoContinue = false
 		fmt.Fprintln(c.Out, autoContinueStateLine(st, false))
 		fmt.Fprintln(c.Out, st.Dim("The agent waits for Enter after every turn again."))
+		fmt.Fprintln(c.Out, st.Dim("A per-turn step cap still gets two automatic wrap-up turns (converge, then hand off)."))
 	default:
 		fmt.Fprintf(c.Out, "Invalid value %q: use /autocontinue on|off\n", arg)
 	}
@@ -61,5 +62,5 @@ func printAutoContinueStatus(c *Ctx, st tui.Style) {
 	} else {
 		fmt.Fprintln(c.Out, st.Red("Auto-continue: OFF"))
 	}
-	fmt.Fprintln(c.Out, st.Dim("Usage: /autocontinue on|off — after a turn stops with pending TODOs, an active goal or an interrupted checkpoint, start the next turn automatically (session only)."))
+	fmt.Fprintln(c.Out, st.Dim("Usage: /autocontinue on|off — after a turn stops with pending TODOs, an active goal or an interrupted checkpoint, start the next turn automatically (session only). A step cap always gets two wrap-up turns."))
 }

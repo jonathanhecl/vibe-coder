@@ -253,6 +253,7 @@ func transcriptUserAnchor(hist []session.Message) string {
 			strings.HasPrefix(c, "[Session memory]") ||
 			strings.HasPrefix(c, "[System Note]") ||
 			strings.HasPrefix(c, missionPromptPrefix) ||
+			strings.HasPrefix(c, capPromptPrefix) ||
 			strings.HasPrefix(c, "[Confirmed user choices") ||
 			isContinuationMessage(c) {
 			continue

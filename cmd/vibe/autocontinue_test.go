@@ -112,7 +112,7 @@ func TestFinishTurnAutoContinuePausesWhenIdle(t *testing.T) {
 	seedPendingTodo(t, tw)
 
 	runs := 0
-	err := finishTurnWith(context.Background(), cfg, sess, ag, ui, nil, func() error {
+	err := finishTurnWith(context.Background(), cfg, sess, ag, ui, nil, func(string) error {
 		runs++
 		return nil
 	})
@@ -133,7 +133,7 @@ func TestFinishTurnWithoutAutoContinueReturnsToPrompt(t *testing.T) {
 	seedPendingTodo(t, tw)
 
 	runs := 0
-	if err := finishTurnWith(context.Background(), cfg, sess, ag, ui, nil, func() error {
+	if err := finishTurnWith(context.Background(), cfg, sess, ag, ui, nil, func(string) error {
 		runs++
 		return nil
 	}); err != nil {
@@ -141,6 +141,54 @@ func TestFinishTurnWithoutAutoContinueReturnsToPrompt(t *testing.T) {
 	}
 	if runs != 0 {
 		t.Fatalf("continuations=%d, want 0 when auto-continue is off", runs)
+	}
+}
+
+// A per-turn step cap does not wait for Enter, even with /autocontinue off: the
+// runtime converges on the first wrap-up turn and asks for the handoff on the
+// second.
+func TestCapAutoContinuesWithoutAutoContinue(t *testing.T) {
+	ag, tw, cfg, sess, ui := newAutoContinueAgent(t, emptyRetryClient{}, false)
+	seedPendingTodo(t, tw)
+
+	stepCap := fmt.Errorf("iteration cap reached (50): this turn used all of its steps without finishing")
+	var prompts []string
+	err := finishTurnWith(context.Background(), cfg, sess, ag, ui, stepCap, func(prompt string) error {
+		prompts = append(prompts, prompt)
+		return stepCap
+	})
+	if !agent.IsIterationCapErr(err) {
+		t.Fatalf("expected the step-cap stop to reach the caller, got %v", err)
+	}
+	if len(prompts) != capAutoContinueTurns {
+		t.Fatalf("wrap-up turns=%d, want %d", len(prompts), capAutoContinueTurns)
+	}
+	if !strings.Contains(prompts[0], "[cap]") || !strings.Contains(prompts[0], "smallest change") {
+		t.Fatalf("first wrap-up turn did not ask to converge: %q", prompts[0])
+	}
+	if !strings.Contains(prompts[1], "do not call tools") {
+		t.Fatalf("second wrap-up turn did not ask for the handoff: %q", prompts[1])
+	}
+	if cfg.AutoContinue {
+		t.Fatal("the wrap-up must not turn the mode on behind the user's back")
+	}
+}
+
+// An idle capped turn has nothing to continue: a wrap-up request would repeat
+// the same spend, so control comes back to the user even with the default.
+func TestCapIdleTurnReturnsToPrompt(t *testing.T) {
+	ag, _, cfg, sess, ui := newAutoContinueAgent(t, emptyRetryClient{}, false)
+	stepCap := fmt.Errorf("iteration cap reached (50): this turn used all of its steps without finishing")
+
+	runs := 0
+	if err := finishTurnWith(context.Background(), cfg, sess, ag, ui, stepCap, func(string) error {
+		runs++
+		return nil
+	}); !agent.IsIterationCapErr(err) {
+		t.Fatalf("expected the step-cap stop to reach the caller, got %v", err)
+	}
+	if runs != 0 {
+		t.Fatalf("wrap-up turns=%d, want 0 for a capped turn that did nothing", runs)
 	}
 }
 
@@ -158,7 +206,7 @@ func TestFinishTurnAutoContinueStopsAtTurnCap(t *testing.T) {
 	// never finished, so only the cap can stop the prompt.
 	stepCap := fmt.Errorf("iteration cap reached (50): this turn used all of its steps without finishing")
 	runs := 0
-	err := finishTurnWith(context.Background(), cfg, sess, ag, ui, nil, func() error {
+	err := finishTurnWith(context.Background(), cfg, sess, ag, ui, nil, func(string) error {
 		runs++
 		return stepCap
 	})

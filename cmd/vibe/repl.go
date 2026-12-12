@@ -265,6 +265,11 @@ const (
 	// an anti-loop guard before the loop hands the prompt back. One more turn
 	// often unsticks the model; the same stop twice is it asking for help.
 	autoContinueStallStops = 2
+	// capAutoContinueTurns is how many wrap-up turns a per-turn step cap earns
+	// even with /autocontinue off. A capped turn ran out of budget, not of
+	// work, so leaving it at "press Enter" makes the user notice a half-done
+	// task instead of letting the model converge or hand off.
+	capAutoContinueTurns = agent.CapContinuationTurns
 )
 
 // isStallStop reports a turn its own anti-loop guard stopped: the model lurched
@@ -346,7 +351,13 @@ func autoContinueEligible(ag *agent.Agent, err error) bool {
 // control back, so "Press Enter to continue" never appears right before the
 // agent continues on its own.
 func finishTurn(rootCtx context.Context, cfg *config.Config, sess *session.Session, ag *agent.Agent, ui tui.UI, err error) error {
-	return finishTurnWith(rootCtx, cfg, sess, ag, ui, err, func() error {
+	return finishTurnWith(rootCtx, cfg, sess, ag, ui, err, func(prompt string) error {
+		// A wrap-up turn carries its own instruction, so it is sent like a user
+		// turn; an empty prompt keeps the checkpoint resume a plain
+		// continuation uses.
+		if prompt != "" {
+			return runPrompt(rootCtx, ag, ui, prompt)
+		}
 		if ag.CanResume() {
 			return runContinuationPrompt(rootCtx, ag, ui)
 		}
@@ -356,7 +367,7 @@ func finishTurn(rootCtx context.Context, cfg *config.Config, sess *session.Sessi
 
 // finishTurnWith is finishTurn with the turn itself injected, so a test can
 // exercise the loop limits without a model.
-func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.Session, ag *agent.Agent, ui tui.UI, err error, run func() error) error {
+func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.Session, ag *agent.Agent, ui tui.UI, err error, run func(prompt string) error) error {
 	printTurnError(err)
 	// Commands typed just before the turn ended are not lost: run them before
 	// handing the prompt back.
@@ -369,8 +380,16 @@ func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.S
 	}
 	st := tui.NewStyle(os.Stdout)
 	eligible := autoContinueEligible(ag, err)
-	if cfg == nil || !cfg.AutoContinue || !eligible {
-		if cfg != nil && cfg.AutoContinue && !eligible {
+	autoOn := cfg != nil && cfg.AutoContinue
+	// A per-turn step cap earns its own wrap-up turns even with
+	// /autocontinue off: the turn ran out of budget, so waiting for Enter
+	// leaves a half-finished task for the user to discover.
+	capTurns := 0
+	if agent.IsIterationCapErr(err) && eligible {
+		capTurns = capAutoContinueTurns
+	}
+	if !eligible || (!autoOn && capTurns == 0) {
+		if autoOn && !eligible {
 			// A stop /autocontinue deliberately returns on: say why in the chat
 			// and in the log, so "it still asked for Enter" can be explained.
 			if reason := autoContinueStopReason(ag, err); reason != "" {
@@ -385,7 +404,7 @@ func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.S
 		return err
 	}
 	turns, idle, stalls := 0, 0, 0
-	for cfg.AutoContinue && autoContinueEligible(ag, err) {
+	for autoContinueEligible(ag, err) && (autoOn || capTurns > 0) {
 		if rootCtx.Err() != nil {
 			break
 		}
@@ -396,9 +415,21 @@ func finishTurnWith(rootCtx context.Context, cfg *config.Config, sess *session.S
 			break
 		}
 		turns++
-		fmt.Fprintf(os.Stdout, "%s [autocontinue] continuing (turn %d/%d)\n", st.Dim("↻"), turns, autoContinueTurnCap)
+		prompt := ""
+		if capTurns > 0 {
+			capTurns--
+			wrapUp := capAutoContinueTurns - capTurns
+			prompt = ag.CapContinuationPrompt(wrapUp)
+			if wrapUp == 1 {
+				fmt.Fprintf(os.Stdout, "%s [wrap-up] step budget spent; continuing by itself to converge (turn %d/%d, Ctrl+C stops)\n", st.Dim("↻"), wrapUp, capAutoContinueTurns)
+			} else {
+				fmt.Fprintf(os.Stdout, "%s [wrap-up] asking for the handoff (turn %d/%d, no more work this turn)\n", st.Dim("↻"), wrapUp, capAutoContinueTurns)
+			}
+		} else {
+			fmt.Fprintf(os.Stdout, "%s [autocontinue] continuing (turn %d/%d)\n", st.Dim("↻"), turns, autoContinueTurnCap)
+		}
 		before := ag.PendingTodoCount()
-		err = run()
+		err = run(prompt)
 		if sess != nil {
 			if saveErr := sess.Save(); saveErr != nil {
 				fmt.Fprintf(os.Stderr, "warning: failed to save session: %v\n", saveErr)

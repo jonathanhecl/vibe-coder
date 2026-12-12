@@ -123,7 +123,8 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	// fresh user request pauses old checklist enforcement until updated.
 	explicitContinue := continuation ||
 		isContinuationMessage(userInput) ||
-		strings.HasPrefix(strings.TrimSpace(userInput), missionPromptPrefix)
+		strings.HasPrefix(strings.TrimSpace(userInput), missionPromptPrefix) ||
+		strings.HasPrefix(strings.TrimSpace(userInput), capPromptPrefix)
 	if explicitContinue {
 		a.setChecklistPaused(false)
 		if !continuation && a.MissionSnapshot().Status == tools.MissionStatusBlocked {
