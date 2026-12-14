@@ -3,6 +3,7 @@ package slash
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -403,6 +404,48 @@ func TestSetModelEmbeddingRoleIsStoredAndValidated(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "embedding role set to nomic-embed-text") {
 		t.Fatalf("expected a confirmation, got %q", out.String())
+	}
+}
+
+func TestModelsCommandDefaultProviderUsesOnlyDefaultLister(t *testing.T) {
+	t.Parallel()
+	ctx, _, out := newProviderTestCtx(t)
+	ctx.DefaultLister = &fakeModelLister{models: []ollama.Model{
+		{Name: "mac-mini-model", Capabilities: []string{"completion"}, CapabilitiesKnown: true},
+	}}
+	ctx.Models = &fakeModelLister{models: []ollama.Model{
+		{Name: "refuseless-main-model", Capabilities: []string{"completion"}, CapabilitiesKnown: true},
+	}}
+
+	if _, _, err := Dispatch(ctx, "/models ollama"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "mac-mini-model") {
+		t.Fatalf("expected the default provider's model, got:\n%s", got)
+	}
+	if strings.Contains(got, "refuseless-main-model") {
+		t.Fatalf("default provider list leaked the main chat client's models:\n%s", got)
+	}
+}
+
+func TestModelsCommandDefaultProviderReportsListerError(t *testing.T) {
+	t.Parallel()
+	ctx, _, out := newProviderTestCtx(t)
+	ctx.DefaultLister = &fakeModelLister{err: errors.New("lookup mac-mini.local: no such host")}
+	ctx.Models = &fakeModelLister{models: []ollama.Model{
+		{Name: "refuseless-main-model", Capabilities: []string{"completion"}, CapabilitiesKnown: true},
+	}}
+
+	if _, _, err := Dispatch(ctx, "/models ollama"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "could not list") || !strings.Contains(got, "lookup mac-mini.local") {
+		t.Fatalf("expected the default provider's listing error, got:\n%s", got)
+	}
+	if strings.Contains(got, "refuseless-main-model") {
+		t.Fatalf("default provider list leaked the main chat client's models:\n%s", got)
 	}
 }
 

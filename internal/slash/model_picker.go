@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
@@ -29,24 +28,25 @@ func (c *Ctx) printModelRows(models []ollama.Model, title string, suffixFor func
 	}
 }
 
-// installedModels lists the host's models, falling back to the names cached at
-// startup when the live /api/tags call is unavailable. It prefers the
-// default provider lister so /models reports that provider's own capability
-// tags rather than the main chat client's inferred tags.
-func (c *Ctx) installedModels(ctx context.Context) []ollama.Model {
-	listers := []ModelLister{c.DefaultLister, c.Models}
-	for _, lister := range listers {
-		if lister == nil {
-			continue
-		}
-		listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if models, err := lister.Tags(listCtx); err == nil && len(models) > 0 {
-			cancel()
-			return models
-		}
-		cancel()
+// installedModels lists the default provider's models from its own lister.
+// When that lister is configured it is authoritative: a failed call reports the
+// error instead of falling back to c.Models, which may be the main chat client
+// for a different provider (for example an OpenAI-compatible API).
+func (c *Ctx) installedModels(ctx context.Context) ([]ollama.Model, error) {
+	lister := c.DefaultLister
+	if lister == nil {
+		lister = c.Models
 	}
-	return c.cachedModels()
+	if lister != nil {
+		listCtx, cancel := context.WithTimeout(ctx, modelsListTimeout)
+		defer cancel()
+		models, err := lister.Tags(listCtx)
+		if err != nil {
+			return nil, err
+		}
+		return models, nil
+	}
+	return c.cachedModels(), nil
 }
 
 // cachedModels rebuilds a sorted model list from the capability maps filled at

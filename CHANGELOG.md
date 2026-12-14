@@ -51,6 +51,8 @@ Release archives and generated notes are available on the
 
 ### Fixed
 
+- **`/models` no longer shows another provider's models under `ollama`.** When the default `ollama` provider's endpoint was unreachable, the picker fell back to the main chat client, so a main model on an OpenAI-compatible provider (for example Refuseless) was listed under `Models on ollama`. The default provider now uses only its own lister and reports the listing error instead of borrowing models from the main provider.
+
 - **A redirected run no longer paints the live prompt footer.** `enablePromptCapture` only checked stdin, so with stdout as a pipe the capture could inject the input box and cursor escapes into the redirected file.
 - **Clipboard image filenames are scrubbed from the wire history again.** The scrub regex only matched `vibe_clipboard_<timestamp>.png`, but pastes have carried a sequence suffix (`vibe_clipboard_<timestamp>_<n>.png`) since the unique-name change, so a stale path survived into later turns and tempted the model to `Read` it.
 - **Models no longer repeat opening preambles across consecutive read batches.** Short, uncompacted tool-calling turns omit the trailing `<<<USER_GOAL>>>` user-role reminder until 15 tool calls or wire compression/masking occur (so each batch does not re-trigger a turn-opening intro), the base and goal prompts instruct the model to call tools directly without preamble or repeating announcements, and OpenAI-compatible requests now emit unique monotonic `tool_call_id`s across turns instead of resetting the index per assistant message.

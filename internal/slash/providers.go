@@ -116,7 +116,7 @@ const modelsListTimeout = 5 * time.Second
 
 func (c *Ctx) providerModels(ctx context.Context, p config.Provider) ([]ollama.Model, error) {
 	if config.NormalizeProviderName(p.Name) == config.DefaultProviderName {
-		return c.installedModels(ctx), nil
+		return c.installedModels(ctx)
 	}
 	client := c.providerClient(p)
 	if client == nil {
