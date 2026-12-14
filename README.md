@@ -249,6 +249,8 @@ From a local clone, use the dev install scripts to build and install with the cu
 ./install-dev.sh
 ```
 
+The script runs `go install` and then makes sure the binary directory (`GOBIN`, or `GOPATH/bin`) is on your `PATH`: it appends a marked block to the startup file of your login shell (`~/.zshrc`, `~/.bash_profile`, `~/.bashrc`, or `~/.config/fish/config.fish` with `fish_add_path`) and tells you to open a new terminal. Re-running it leaves a single block, and it never edits anything when the directory is already on `PATH`; set `VIBE_NO_PATH=1` to skip the step entirely. If another `vibe` (a stale copy in `/usr/local/bin`, for example) still comes first, the script warns about it.
+
 **Windows:**
 
 ```powershell
@@ -1166,7 +1168,7 @@ covers and how to run it.
 
 | Script | Purpose |
 |--------|---------|
-| `install-dev.ps1` / `install-dev.sh` | Dev build + install with timestamp + short Git hash |
+| `install-dev.ps1` / `install-dev.sh` | Dev build + install with timestamp + short Git hash; the shell script also adds the Go bin directory to your `PATH` (skip that with `VIBE_NO_PATH=1`) |
 | `run.ps1` / `run.sh` | Build + run with forwarded CLI flags |
 | `release.ps1` / `release.sh` | Build + validate linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64 archives and `checksums.txt`, then tag and publish the GitHub Release (replacing an existing one only after validation) |
 | `build-all.ps1` / `build-all.sh` | Build-only: cross-compile the same archives + `checksums.txt` into `dist/` |
