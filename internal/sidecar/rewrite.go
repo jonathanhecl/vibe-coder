@@ -30,7 +30,7 @@ func (p *Pool) RewriteQuery(ctx context.Context, query string) string {
 	if p == nil || !p.Enabled() || query == "" {
 		return ""
 	}
-	key := cacheKey("rewrite", p.cfg.SidecarModel, query)
+	key := cacheKey("rewrite", p.targetModel(), query)
 	if cached, ok := p.cache.get(key); ok {
 		return cached
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
@@ -27,7 +26,7 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 	defer cancel()
 
 	resp, err := p.client.ChatSync(callCtx, ollama.ChatRequest{
-		Model: p.cfg.SidecarModel,
+		Model: p.targetModel(),
 		Messages: []ollama.Message{
 			{Role: "system", Content: system},
 			{Role: "user", Content: user},
@@ -37,7 +36,7 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 		// NumPredict budget, returning an empty Content for these short,
 		// structured sidecar tasks (summary bullets, path picks).
 		Think:     ollama.ThinkOff(),
-		KeepAlive: p.cfg.KeepAliveFor(config.RoleSidecar),
+		KeepAlive: p.cfg.KeepAliveFor(p.keepAliveRole()),
 		Options: ollama.ChatOptions{
 			Temperature: 0,
 			NumPredict:  numPredict,

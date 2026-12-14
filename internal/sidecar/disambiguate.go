@@ -44,7 +44,7 @@ func (p *Pool) DisambiguatePath(ctx context.Context, hint string, candidates []s
 		"User reference: %q\n\nCandidates (absolute paths):\n%sPick one.",
 		strings.TrimSpace(hint), b.String(),
 	)
-	key := cacheKey("disambig", p.cfg.SidecarModel, hint, b.String())
+	key := cacheKey("disambig", p.targetModel(), hint, b.String())
 	if cached, ok := p.cache.get(key); ok {
 		return cached, true, nil
 	}

@@ -179,6 +179,52 @@ func TestSetRoleModelClearsAndRejectsUnknownProvider(t *testing.T) {
 	}
 }
 
+func TestClearingSidecarAndRabbitPersistsMainFallback(t *testing.T) {
+	tmp := t.TempDir()
+	configFile := filepath.Join(tmp, "vibe-coder.env")
+	clearRoleEnv(t)
+	t.Setenv("VIBE_CODER_CONFIG", configFile)
+	t.Setenv("VIBE_CODER_RAM_GB", "32")
+	writeConfigFile(t, configFile,
+		`ROLE_MAIN_PROVIDER="ollama"`,
+		`ROLE_MAIN_MODEL="qwen3.5:9b"`,
+		`ROLE_SIDECAR_PROVIDER="ollama"`,
+		`ROLE_SIDECAR_MODEL="qwen3.5:4b"`,
+		`ROLE_RABBIT_PROVIDER="ollama"`,
+		`ROLE_RABBIT_MODEL="small-fast"`,
+	)
+
+	cfg, err := Load([]string{})
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	cfg.ClearRole(RoleSidecar)
+	cfg.ClearRole(RoleRabbit)
+	if err := SaveModelSettings(cfg); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	keys := configKeys(t, configFile)
+	for _, key := range []string{
+		"ROLE_SIDECAR_PROVIDER", "ROLE_SIDECAR_MODEL",
+		"ROLE_RABBIT_PROVIDER", "ROLE_RABBIT_MODEL",
+	} {
+		if _, ok := keys[key]; ok {
+			t.Fatalf("cleared role key %s survived save: %v", key, keys)
+		}
+	}
+
+	reloaded, err := Load([]string{})
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if !reloaded.SidecarUsesMain() || !reloaded.SidecarInUse() {
+		t.Fatal("reloaded sidecar should fall back to main")
+	}
+	if status := reloaded.RoleStatus(RoleRabbit); !status.Fallback || status.Landed != RoleMain {
+		t.Fatalf("reloaded rabbit should fall back to main, got %+v", status)
+	}
+}
+
 func TestRemoveProviderRefusedWhenBound(t *testing.T) {
 	cfg := testConfig(t)
 	if err := cfg.AddProvider(Provider{Name: "groq", Endpoint: "https://api.groq.com/openai/v1"}); err != nil {

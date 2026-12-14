@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
@@ -67,7 +66,7 @@ func (p *Pool) DescribeImage(ctx context.Context, imagePath, question string) (s
 	if err != nil {
 		return "", err
 	}
-	key := cacheKey("describe", p.cfg.SidecarModel, revision, question)
+	key := cacheKey("describe", p.targetModel(), revision, question)
 	if cached, ok := p.cache.get(key); ok {
 		return cached, nil
 	}
@@ -129,7 +128,7 @@ func (p *Pool) chatWithImages(ctx context.Context, system, question, label, payl
 	defer cancel()
 
 	resp, err := p.client.ChatSync(callCtx, ollama.ChatRequest{
-		Model: p.cfg.SidecarModel,
+		Model: p.targetModel(),
 		Messages: []ollama.Message{
 			{Role: "system", Content: system},
 			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, label), Images: []string{payload}},
@@ -138,7 +137,7 @@ func (p *Pool) chatWithImages(ctx context.Context, system, question, label, payl
 		// on capable models, and reasoning tokens would eat the small
 		// NumPredict budget, returning an empty Content instead of a description.
 		Think:     ollama.ThinkOff(),
-		KeepAlive: p.cfg.KeepAliveFor(config.RoleSidecar),
+		KeepAlive: p.cfg.KeepAliveFor(p.keepAliveRole()),
 		Options: ollama.ChatOptions{
 			Temperature: 0,
 			NumPredict:  DescribeNumPredict,

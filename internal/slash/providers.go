@@ -874,6 +874,16 @@ func runSetModelCommand(c *Ctx, args []string) error {
 	arg := strings.TrimSpace(rest[1])
 	if isClearChoice(arg) {
 		c.Cfg.ClearRole(role)
+		if role == config.RoleSidecar {
+			// The unbound sidecar falls back to main, which handles vision
+			// directly; drop stale sidecar capability flags.
+			c.Cfg.SidecarVisionAvailable = false
+			c.Cfg.SidecarVisionKnown = false
+		}
+		if role == config.RoleSidecar && c.Cfg.SidecarUsesMain() {
+			fmt.Fprintf(c.Out, "%s role cleared; work now runs on the main model %s. Run /save to persist.\n", role, c.Cfg.Model)
+			return nil
+		}
 		fmt.Fprintf(c.Out, "%s role cleared. Run /save to persist.\n", role)
 		return nil
 	}

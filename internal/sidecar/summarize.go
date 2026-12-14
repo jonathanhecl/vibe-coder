@@ -55,7 +55,7 @@ func (p *Pool) SummariseToolOutputAt(ctx context.Context, toolName, output strin
 	excerpt := clipToolOutputForSidecar(toolName, body)
 	excerpt = clipExcerptToContextCap(excerpt, ollama.NumCtxCap(p.cfg.ContextWindow))
 
-	key := cacheKey("summary", p.cfg.SidecarModel, toolName, excerpt)
+	key := cacheKey("summary", p.targetModel(), toolName, excerpt)
 	if cached, ok := p.cache.get(key); ok {
 		return cached, true, nil
 	}

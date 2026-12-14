@@ -25,6 +25,31 @@ func TestSidecarInUse(t *testing.T) {
 	}
 }
 
+func TestSidecarFallsBackToMainWhenUnbound(t *testing.T) {
+	t.Parallel()
+	cfg := Config{Model: "main-model"}
+	if !cfg.SidecarUsesMain() || !cfg.SidecarInUse() {
+		t.Fatal("unbound sidecar should fall back to main")
+	}
+	if got := cfg.SidecarTargetModel(); got != "main-model" {
+		t.Fatalf("SidecarTargetModel = %q, want main-model", got)
+	}
+	cfg.SidecarDisabled = true
+	if cfg.SidecarInUse() {
+		t.Fatal("config disable should win over main fallback")
+	}
+	cfg.SidecarDisabled = false
+	cfg.SidecarSkipSession = true
+	if cfg.SidecarInUse() {
+		t.Fatal("session skip should disable main fallback")
+	}
+	cfg.SidecarSkipSession = false
+	cfg.SidecarModel = "side-model"
+	if cfg.SidecarUsesMain() || cfg.SidecarTargetModel() != "side-model" {
+		t.Fatal("bound sidecar should win over main")
+	}
+}
+
 func TestPersistSidecarOffFromSave(t *testing.T) {
 	t.Parallel()
 	c := &Config{SidecarSkipSession: true}

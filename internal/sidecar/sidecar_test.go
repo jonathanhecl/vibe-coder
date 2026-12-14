@@ -95,6 +95,30 @@ func TestEnabledRequiresClientAndModel(t *testing.T) {
 	}
 }
 
+func TestUnboundSidecarUsesMainModel(t *testing.T) {
+	t.Parallel()
+	fc := &fakeClient{reply: "- summarized"}
+	cfg := &config.Config{
+		Model:           "main-model",
+		KeepAliveMain:   -1,
+		KeepAliveWorker: 300,
+	}
+	p := New(cfg, fc, WithSummariseThreshold(10))
+	if !p.Enabled() {
+		t.Fatal("unbound sidecar should run on the main model")
+	}
+	out, used, err := p.SummariseToolOutput(context.Background(), "Read", strings.Repeat("payload\n", 200))
+	if err != nil || !used || !strings.Contains(out, "summarized") {
+		t.Fatalf("expected summary through main model, got out=%q used=%v err=%v", out, used, err)
+	}
+	if len(fc.lastReqs) != 1 || fc.lastReqs[0].Model != "main-model" {
+		t.Fatalf("expected request to use main model, got %+v", fc.lastReqs)
+	}
+	if fc.lastReqs[0].KeepAlive != -1 {
+		t.Fatalf("expected main keep-alive on fallback, got %d", fc.lastReqs[0].KeepAlive)
+	}
+}
+
 func TestSummariseShortOutputIsSkipped(t *testing.T) {
 	t.Parallel()
 	fc := &fakeClient{reply: "should not be called"}

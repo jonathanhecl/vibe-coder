@@ -91,7 +91,11 @@ func main() {
 	logger.Infof("ConfigDir: %s, ConfigFile: %s", cfg.ConfigDir, cfg.ConfigFile)
 	logger.Infof("ModelEndpoint: %s (openai=%t), Model: %s, UI: %s", cfg.EffectiveModelEndpoint(), cfg.IsModelOpenAI(), cfg.Model, cfg.UI)
 	if cfg.SidecarInUse() {
-		logger.Infof("SidecarEndpoint: %s (openai=%t), SidecarModel: %s", cfg.EffectiveSidecarEndpoint(), cfg.IsSidecarOpenAI(), cfg.SidecarModel)
+		if cfg.SidecarUsesMain() {
+			logger.Infof("SidecarModel: unbound, using main model %s", cfg.Model)
+		} else {
+			logger.Infof("SidecarEndpoint: %s (openai=%t), SidecarModel: %s", cfg.EffectiveSidecarEndpoint(), cfg.IsSidecarOpenAI(), cfg.SidecarModel)
+		}
 	}
 	if strings.TrimSpace(cfg.DecisionModel) != "" {
 		logger.Infof("DecisionModel: %s", cfg.DecisionModel)
@@ -135,12 +139,7 @@ func main() {
 	}
 
 	client := createLLMClient(cfg.EffectiveModelEndpoint(), cfg.ModelApiKey, cfg.IsModelOpenAI())
-	var sideClient ollama.Client
-	if reuseClientTarget(cfg.EffectiveModelEndpoint(), cfg.EffectiveSidecarEndpoint(), cfg.IsModelOpenAI(), cfg.IsSidecarOpenAI()) {
-		sideClient = client
-	} else {
-		sideClient = createLLMClient(cfg.EffectiveSidecarEndpoint(), cfg.SidecarApiKey, cfg.IsSidecarOpenAI())
-	}
+	sideClient := sidecarClientFor(cfg, client)
 	visionRole := newVisionRole(cfg, client, sideClient)
 	fastClient, fastModel := fastRetrievalFor(cfg, client, sideClient)
 
@@ -512,6 +511,18 @@ func createLLMClient(endpoint, apiKey string, isOpenAI bool) ollama.Client {
 // single-provider setup never builds a second one.
 func reuseClientTarget(mainEndpoint, sideEndpoint string, mainOpenAI, sideOpenAI bool) bool {
 	return mainEndpoint == sideEndpoint && mainOpenAI == sideOpenAI
+}
+
+// sidecarClientFor returns the client sidecar work should use. An unbound
+// sidecar role runs on the main model, so it must reuse the main client even
+// when the legacy sidecar endpoint differs (for example an OpenAI main
+// provider with the default Ollama host). A bound sidecar shares the main
+// client when both target the same endpoint and protocol.
+func sidecarClientFor(cfg *config.Config, client ollama.Client) ollama.Client {
+	if cfg == nil || cfg.SidecarUsesMain() || reuseClientTarget(cfg.EffectiveModelEndpoint(), cfg.EffectiveSidecarEndpoint(), cfg.IsModelOpenAI(), cfg.IsSidecarOpenAI()) {
+		return client
+	}
+	return createLLMClient(cfg.EffectiveSidecarEndpoint(), cfg.SidecarApiKey, cfg.IsSidecarOpenAI())
 }
 
 // newVisionRole builds the describer for the optional vision role. It returns

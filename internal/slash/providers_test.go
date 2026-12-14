@@ -309,6 +309,25 @@ func TestSetModelClearsRole(t *testing.T) {
 	if cfg.RoleInUse(config.RoleSidecar) {
 		t.Error("sidecar role should be cleared")
 	}
+	if !cfg.SidecarUsesMain() || !cfg.SidecarInUse() {
+		t.Error("cleared sidecar should fall back to main")
+	}
+	if got := cfg.RoleStatus(config.RoleSidecar); !got.Fallback || got.Landed != config.RoleMain {
+		t.Errorf("sidecar status = %+v, want fallback to main", got)
+	}
+
+	if err := cfg.SetRoleModel(config.RoleRabbit, config.DefaultProviderName, "qwen3.5:4b"); err != nil {
+		t.Fatalf("SetRoleModel rabbit: %v", err)
+	}
+	if _, _, err := Dispatch(ctx, "/setmodel rabbit off"); err != nil {
+		t.Fatalf("Dispatch rabbit clear error: %v", err)
+	}
+	if cfg.RoleInUse(config.RoleRabbit) {
+		t.Error("rabbit role should be cleared")
+	}
+	if got := cfg.RoleStatus(config.RoleRabbit); !got.Fallback || got.Landed != config.RoleMain {
+		t.Errorf("rabbit status = %+v, want fallback to main when sidecar is unset", got)
+	}
 }
 
 func TestModelsCommandForNamedProvider(t *testing.T) {

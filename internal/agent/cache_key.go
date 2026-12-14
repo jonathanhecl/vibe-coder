@@ -69,5 +69,6 @@ func visionFingerprint(cfg *config.Config) string {
 	}
 	visionRole := strings.TrimSpace(cfg.RoleModelName(config.RoleVision))
 	sideModel := strings.TrimSpace(cfg.SidecarModel)
-	return strings.TrimSpace(cfg.Model) + "|" + available + known + "|" + visionRole + "|" + sideModel + "|" + sideVis
+	sideFallback := boolFlag(cfg.SidecarUsesMain())
+	return strings.TrimSpace(cfg.Model) + "|" + available + known + "|" + visionRole + "|" + sideModel + "|" + sideVis + "|" + sideFallback
 }

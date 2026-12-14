@@ -28,6 +28,8 @@ func runSidecarCommand(c *Ctx, args []string) error {
 		c.Cfg.SidecarSkipSession = false
 		if c.Cfg.SidecarDisabled {
 			fmt.Fprintln(c.Out, "Sidecar is still off in config (SIDECAR_DISABLED). Use /sidecar perm-on or edit vibe-coder.env.")
+		} else if c.Cfg.SidecarUsesMain() {
+			fmt.Fprintf(c.Out, "Sidecar enabled for this session (unbound: main model %s handles sidecar work).\n", c.Cfg.Model)
 		} else {
 			fmt.Fprintln(c.Out, "Sidecar enabled for this session (when a sidecar model is bound).")
 		}
@@ -45,7 +47,7 @@ func runSidecarCommand(c *Ctx, args []string) error {
 		if err := config.SaveModelSettings(c.Cfg); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.Out, "Removed SIDECAR_DISABLED from %s (sidecar allowed when a sidecar model is bound).\n", c.Cfg.ConfigFile)
+		fmt.Fprintf(c.Out, "Removed SIDECAR_DISABLED from %s (sidecar allowed when bound, or through the main fallback).\n", c.Cfg.ConfigFile)
 	case "status":
 		printSidecarStatus(c)
 	default:
@@ -57,7 +59,7 @@ func runSidecarCommand(c *Ctx, args []string) error {
 
 func printSidecarUsage(c *Ctx) {
 	fmt.Fprintln(c.Out, "Usage: /sidecar on|off|status|perm-on|perm-off")
-	fmt.Fprintln(c.Out, "Bind the sidecar model with /setmodel sidecar <number|name> (see /models).")
+	fmt.Fprintln(c.Out, "Bind the sidecar model with /setmodel sidecar <number|name> (see /models), or leave it unbound for the main model.")
 }
 
 // sidecarModelName reads the sidecar model from the role registry, falling back
@@ -74,7 +76,13 @@ func printSidecarStatus(c *Ctx) {
 	case c.Cfg.SidecarDisabled:
 		fmt.Fprintln(c.Out, "Sidecar: permanently off in config (SIDECAR_DISABLED=true). Use /sidecar perm-on to re-enable.")
 	case c.Cfg.SidecarSkipSession:
-		fmt.Fprintln(c.Out, "Sidecar: off for this session. Model: "+sidecarModelName(c))
+		model := sidecarModelName(c)
+		if model == "" && c.Cfg.SidecarUsesMain() {
+			model = c.Cfg.Model + " (main)"
+		}
+		fmt.Fprintln(c.Out, "Sidecar: off for this session. Model: "+model)
+	case c.Cfg.SidecarUsesMain():
+		fmt.Fprintln(c.Out, "Sidecar: unbound, using main model "+c.Cfg.Model+". Use /setmodel sidecar <number|name> to bind one (see /models).")
 	case sidecarModelName(c) == "":
 		fmt.Fprintln(c.Out, "Sidecar: no model bound. Use /setmodel sidecar <number|name> (see /models).")
 	default:

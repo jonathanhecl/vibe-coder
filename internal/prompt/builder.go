@@ -87,7 +87,7 @@ func visionPromptLine(cfg *config.Config) string {
 	}
 	mainYes := cfg.VisionKnown && cfg.VisionAvailable
 	mainNo := cfg.VisionKnown && !cfg.VisionAvailable
-	sideYes := cfg.SidecarVisionAvailable
+	sideYes := cfg.SidecarVisionAvailable && !cfg.SidecarUsesMain()
 	sideName := strings.TrimSpace(cfg.SidecarModel)
 	if sideName == "" {
 		sideName = "the sidecar"

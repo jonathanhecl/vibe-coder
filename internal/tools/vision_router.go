@@ -56,7 +56,7 @@ func (r *visionRouter) ask(ctx context.Context, in visionInput, question string)
 	if r.sidecarMaySee() {
 		desc, err := r.describeWithSidecar(ctx, in, question)
 		if err == nil {
-			return r.cfg.SidecarModel, desc, nil
+			return r.cfg.SidecarTargetModel(), desc, nil
 		}
 		if r.mainMaySee() {
 			descMain, errMain := r.describeWithMain(ctx, in, question)
@@ -74,7 +74,10 @@ func (r *visionRouter) ask(ctx context.Context, in visionInput, question string)
 		}
 		return r.cfg.Model, desc, nil
 	}
-	return "", "", fmt.Errorf("neither the main model (%s) nor the sidecar (%s) has vision capability; bind one with /setmodel vision <number|name>", r.cfg.Model, r.cfg.SidecarModel)
+	if r.cfg.SidecarUsesMain() {
+		return "", "", fmt.Errorf("the main model (%s) has no vision capability; bind a vision model with /setmodel vision <number|name>", r.cfg.Model)
+	}
+	return "", "", fmt.Errorf("neither the main model (%s) nor the sidecar (%s) has vision capability; bind one with /setmodel vision <number|name>", r.cfg.Model, r.cfg.SidecarTargetModel())
 }
 
 func (r *visionRouter) describeWithRole(ctx context.Context, in visionInput, question string) (string, error) {
@@ -94,7 +97,7 @@ func (r *visionRouter) describeWithSidecar(ctx context.Context, in visionInput, 
 // sidecarMaySee reports whether the sidecar route is worth trying: enabled
 // and known-capable, or enabled with unknown capability (honest attempt).
 func (r *visionRouter) sidecarMaySee() bool {
-	if r == nil || r.cfg == nil || r.pool == nil || !r.pool.Enabled() {
+	if r == nil || r.cfg == nil || r.pool == nil || !r.pool.Enabled() || r.cfg.SidecarUsesMain() {
 		return false
 	}
 	return r.cfg.SidecarVisionAvailable || !r.cfg.SidecarVisionKnown

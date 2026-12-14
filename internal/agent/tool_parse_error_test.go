@@ -80,13 +80,17 @@ func TestExecuteToolParseErrorBeatsPlanModeBlock(t *testing.T) {
 
 type repairSyncClient struct {
 	coverageClient
-	lastReq   ollama.ChatRequest
-	syncCalls int
-	replyJSON string
+	lastReq     ollama.ChatRequest
+	syncCalls   int
+	repairCalls int
+	replyJSON   string
 }
 
 func (c *repairSyncClient) ChatSync(_ context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
 	c.syncCalls++
+	if req.Format != nil {
+		c.repairCalls++
+	}
 	c.lastReq = req
 	return ollama.ChatResponse{Content: c.replyJSON}, nil
 }
@@ -143,14 +147,17 @@ func TestExecuteToolConstrainedRepairRejectsMissingRequiredAndOversized(t *testi
 		t.Fatalf("expected fallback parse error when required key missing, got %+v err=%v", resMissing, err)
 	}
 
-	// Oversized payload (>8192 bytes) must skip ChatSync completely.
-	prevCalls := client.syncCalls
+	// Oversized payload (>8192 bytes) must skip the schema-constrained repair.
+	// The observation may still be condensed by the sidecar fallback (which
+	// runs on the main client when the sidecar role is unbound), so check
+	// repair calls specifically.
+	prevRepairCalls := client.repairCalls
 	resBig, _, err := ag.executeTool(context.Background(), write, "Write", map[string]any{
 		tools.ParseErrorKey: "unexpected end of JSON input",
 		tools.RawArgsKey:    `{"file_path":"/tmp/x","contents":"` + strings.Repeat("z", 9000),
 	}, toolExecutionMode{})
-	if err != nil || !resBig.IsError || client.syncCalls != prevCalls {
-		t.Fatalf("expected oversized payload to skip repair, calls=%d prev=%d err=%v", client.syncCalls, prevCalls, err)
+	if err != nil || !resBig.IsError || client.repairCalls != prevRepairCalls {
+		t.Fatalf("expected oversized payload to skip repair, repairCalls=%d prev=%d err=%v", client.repairCalls, prevRepairCalls, err)
 	}
 }
 

@@ -464,12 +464,18 @@ The sidecar is invoked in three places today:
    candidates, the sidecar picks one based on the user's current goal.
 
 Pick a sidecar that is **fast and cheap** (e.g. `llama3.2:3b`,
-`qwen3.5:4b`, `phi3:mini`). Leave it empty to turn off all three
-sidecar-specific behaviours: compaction summarizes on the main model, large
-tool outputs are inserted verbatim into the context, and ambiguous paths are
-not rescued. If both the sidecar and the main model are unreachable, the
-compacted region degrades to a static "Earlier conversation truncated…" note
-— the transcript is never left empty.
+`qwen3.5:4b`, `phi3:mini`). Leave the sidecar role empty
+(`/setmodel sidecar off` then `/save`) and the main model takes over all
+sidecar work: compaction, tool-output condensation, path disambiguation and
+query rewrites use the main model and its endpoint, while image routing uses
+main's own vision capability directly.
+Nothing is lost, but those helper calls wait on the main model. To disable
+sidecar work entirely, use `/sidecar off` for the session or
+`/sidecar perm-off` (`SIDECAR_DISABLED=true`): large tool outputs are then
+inserted verbatim, ambiguous paths are not rescued, and compaction still
+summarizes on the main model. If both the sidecar and the main model are
+unreachable, the compacted region degrades to a static "Earlier conversation
+truncated…" note — the transcript is never left empty.
 
 ### Fast model (rabbit)
 
@@ -480,7 +486,9 @@ tools and a tighter turn/byte budget, then hands the summary back to the
 main model.
 
 If the rabbit role is unset, or its provider is unreachable, retrieval falls
-back to the sidecar and then to the main model. Pick something small and
+back to the sidecar and then to the main model. With both rabbit and sidecar
+unbound (`/setmodel rabbit off` and `/setmodel sidecar off`), retrieval and
+sidecar work both run on the main model. Pick something small and
 fast (the tested target is `lfm2.5-8b-a1b-uncensored` style models);
 rabbit is best-effort and falls back rather than failing the task.
 

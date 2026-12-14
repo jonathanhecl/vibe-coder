@@ -508,7 +508,7 @@ func (a *Agent) rescuePathParam(ctx context.Context, toolName string, params map
 	// hang. A short waiting label tells the user a small model is being
 	// queried and why.
 	a.ui.StartWaiting(fmt.Sprintf("disambiguating %q via %s…",
-		raw, shortModelName(a.cfg.SidecarModel)))
+		raw, shortModelName(a.cfg.SidecarTargetModel())))
 	chosen, ok, err := side.DisambiguatePath(ctx, hint, cands)
 	a.ui.StopWaiting()
 	if err != nil || !ok {
@@ -665,7 +665,7 @@ func (a *Agent) recordToolObservation(ctx context.Context, toolName, output, hin
 	}
 	if shouldCondense {
 		label := fmt.Sprintf("condensing %s output via %s…",
-			toolName, shortModelName(a.cfg.SidecarModel))
+			toolName, shortModelName(a.cfg.SidecarTargetModel()))
 		a.ui.StartWaiting(label)
 		summary, used, _ := side.SummariseToolOutputAt(ctx, toolName, obs, minBytes)
 		a.ui.StopWaiting()

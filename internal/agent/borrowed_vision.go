@@ -138,7 +138,7 @@ func (a *Agent) sidecarMaySee() bool {
 	a.mu.RLock()
 	side := a.side
 	a.mu.RUnlock()
-	if side == nil || !side.Enabled() {
+	if side == nil || !side.Enabled() || a.cfg.SidecarUsesMain() {
 		return false
 	}
 	return a.cfg.SidecarVisionAvailable || !a.cfg.SidecarVisionKnown
@@ -156,7 +156,7 @@ func (a *Agent) resolveViaSidecar(ctx context.Context, msgs []ollama.Message) []
 		}
 	}
 	if needed {
-		a.ui.StartWaiting("reading image via " + shortModelName(a.cfg.SidecarModel) + "…")
+		a.ui.StartWaiting("reading image via " + shortModelName(a.cfg.SidecarTargetModel()) + "…")
 		defer a.ui.StopWaiting()
 	}
 	for i, m := range msgs {

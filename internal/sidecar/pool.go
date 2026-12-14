@@ -79,9 +79,10 @@ func WithCacheSize(n int) Option {
 	}
 }
 
-// New builds a Pool. Safe to call with a nil ollama.Client or empty
-// SidecarModel; in those cases Enabled() returns false and every method
-// short-circuits.
+// New builds a Pool. Safe to call with a nil ollama.Client or a config with
+// neither a sidecar nor a main model; in those cases Enabled() returns false
+// and every method short-circuits. An unbound sidecar role runs on the main
+// model through the client passed here.
 func New(cfg *config.Config, client ollama.Client, opts ...Option) *Pool {
 	p := &Pool{
 		cfg:       cfg,
@@ -123,4 +124,22 @@ func (p *Pool) ChatClient() ollama.Client {
 		return nil
 	}
 	return p.client
+}
+
+// targetModel is the model that answers sidecar calls: the bound sidecar
+// model, or the main model when the sidecar role is unbound.
+func (p *Pool) targetModel() string {
+	if p == nil || p.cfg == nil {
+		return ""
+	}
+	return p.cfg.SidecarTargetModel()
+}
+
+// keepAliveRole keeps the main model hot when it also serves sidecar work; a
+// dedicated sidecar keeps the worker keep-alive.
+func (p *Pool) keepAliveRole() config.Role {
+	if p != nil && p.cfg != nil && p.cfg.SidecarUsesMain() {
+		return config.RoleMain
+	}
+	return config.RoleSidecar
 }

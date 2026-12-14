@@ -59,6 +59,24 @@ func newMainTestAgent(t *testing.T, client ollama.Client) (*agent.Agent, *tools.
 	return agent.New(cfg, client, reg, perm, sess, ui), tw
 }
 
+func TestSidecarClientUsesMainWhenSidecarUnbound(t *testing.T) {
+	t.Parallel()
+	mainClient := emptyRetryClient{}
+	cfg := &config.Config{
+		Model:           "main-model",
+		ModelEndpoint:   "https://api.example.com/v1",
+		SidecarEndpoint: "http://localhost:11434",
+		ModelProvider:   "openai",
+	}
+	if got := sidecarClientFor(cfg, mainClient); got != mainClient {
+		t.Fatal("unbound sidecar must reuse the main client even with a different legacy sidecar endpoint")
+	}
+	cfg.SidecarModel = "side-model"
+	if got := sidecarClientFor(cfg, mainClient); got == mainClient {
+		t.Fatal("bound sidecar on another endpoint should use its own client")
+	}
+}
+
 func TestVersionFlagSmoke(t *testing.T) {
 	t.Parallel()
 

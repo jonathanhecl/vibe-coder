@@ -129,6 +129,24 @@ func TestSidecarFallbackFailureReturned(t *testing.T) {
 	}
 }
 
+func TestUnboundSidecarDoesNotRetryMainAsFallback(t *testing.T) {
+	main := &fallbackMainClient{err: errors.New("connection refused")}
+	ag := newFallbackAgent(t, main, nil)
+	ag.cfg.SidecarModel = ""
+	ag.SetSidecar(sidecar.New(ag.cfg, main))
+	if !ag.side.Enabled() {
+		t.Fatal("unbound sidecar should be enabled through the main model")
+	}
+
+	_, _, err := ag.chatOnce(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("expected main error, got %v", err)
+	}
+	if main.calls != MaxRetries+1 {
+		t.Fatalf("main must not be retried as a sidecar fallback; calls=%d want %d", main.calls, MaxRetries+1)
+	}
+}
+
 func TestSidecarDisabledNoFallback(t *testing.T) {
 	main := &fallbackMainClient{err: errors.New("connection refused")}
 	ag := newFallbackAgent(t, main, nil)

@@ -431,7 +431,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			}
 		}
 
-		if isConnectionError(lastErr) && a.side != nil && a.side.Enabled() {
+		if isConnectionError(lastErr) && a.side != nil && a.side.Enabled() && !a.cfg.SidecarUsesMain() {
 			if reply, toolCalls, err := a.trySidecarAsMain(rootCtx); err == nil {
 				if reply != "" || len(toolCalls) > 0 {
 					return reply, toolCalls, nil
@@ -479,11 +479,11 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 	// Usage belongs to the sidecar request; clear it so a failed sidecar
 	// attempt never records the previous turn's counters.
 	a.lastUsage = nil
-	a.ui.StartWaiting(fmt.Sprintf("%s unreachable; using sidecar %s…", shortModelName(a.cfg.Model), shortModelName(a.cfg.SidecarModel)))
+	a.ui.StartWaiting(fmt.Sprintf("%s unreachable; using sidecar %s…", shortModelName(a.cfg.Model), shortModelName(a.cfg.SidecarTargetModel())))
 	chatStart := time.Now()
 	a.pauseVMemWorker()
 	stream, err := sideClient.Chat(ctx, ollama.ChatRequest{
-		Model:     a.cfg.SidecarModel,
+		Model:     a.cfg.SidecarTargetModel(),
 		Messages:  messages,
 		Stream:    true,
 		Think:     ollama.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, false, false),
