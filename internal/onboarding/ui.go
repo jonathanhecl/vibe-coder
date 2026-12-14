@@ -2,9 +2,13 @@ package onboarding
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/term"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
@@ -24,13 +28,13 @@ func (w *wizard) printIntro(buildVersion string) {
 		fmt.Fprintln(w.out)
 		fmt.Fprintf(w.out, "  %s %s\n", w.style.BoldBrightGreen("vibe"), w.style.DimGreen(version))
 		fmt.Fprintf(w.out, "  %s\n", w.style.Gray(strings.Repeat("─", ruleWidth)))
-		fmt.Fprintf(w.out, "  %s\n", w.style.Bold("Welcome — let's set up your first run."))
-		fmt.Fprintf(w.out, "  %s\n", w.style.Dim("Works with Ollama or any Ollama-compatible host."))
+		fmt.Fprintf(w.out, "  %s\n", w.style.Bold("Two steps to your first run."))
+		fmt.Fprintf(w.out, "  %s\n", w.style.Dim("Pick a model server, then pick the model vibe runs as main."))
 		return
 	}
 	fmt.Fprintf(w.out, "\nvibe %s\n", version)
-	fmt.Fprintln(w.out, "Welcome. Let's set up your first run.")
-	fmt.Fprintln(w.out, "This assistant works with Ollama or Ollama-compatible hosts.")
+	fmt.Fprintln(w.out, "Two steps to your first run.")
+	fmt.Fprintln(w.out, "Pick a model server, then pick the model vibe runs as main.")
 }
 
 // section renders a numbered step header. Pass total=0 to omit the counter.
@@ -38,16 +42,48 @@ func (w *wizard) section(step, total int, title string) {
 	if w.style.Enabled() {
 		counter := ""
 		if total > 0 {
-			counter = fmt.Sprintf("step %d/%d  ", step, total)
+			counter = fmt.Sprintf("%d/%d", step, total)
 		}
-		fmt.Fprintf(w.out, "\n%s %s%s\n", w.style.BoldMagenta("◆"), w.style.Gray(counter), w.style.BoldYellow(title))
+		fmt.Fprintf(w.out, "\n  %s %s  %s\n", w.style.BoldMagenta("▸"), w.style.BoldCyan(counter), w.style.Bold(title))
 		return
 	}
 	if total > 0 {
-		fmt.Fprintf(w.out, "\nStep %d/%d: %s:\n", step, total, title)
+		fmt.Fprintf(w.out, "\nStep %d/%d: %s\n", step, total, title)
 		return
 	}
-	fmt.Fprintf(w.out, "\n%s:\n", title)
+	fmt.Fprintf(w.out, "\n%s\n", title)
+}
+
+// providerRow is one line of the server list: the key the user types, the
+// server name, its default endpoint and a short hint.
+type providerRow struct {
+	Key      string
+	Name     string
+	Endpoint string
+	Detail   string
+}
+
+// providerTable aligns the server list in three columns so the endpoints and
+// the hints read as a table instead of a wall of text.
+func (w *wizard) providerTable(rows []providerRow) {
+	nameWidth, endpointWidth := 0, 0
+	for _, r := range rows {
+		nameWidth = max(nameWidth, utf8.RuneCountInString(r.Name))
+		endpointWidth = max(endpointWidth, utf8.RuneCountInString(r.Endpoint))
+	}
+	for _, r := range rows {
+		namePad := strings.Repeat(" ", nameWidth-utf8.RuneCountInString(r.Name))
+		endpointPad := strings.Repeat(" ", endpointWidth-utf8.RuneCountInString(r.Endpoint))
+		if w.style.Enabled() {
+			fmt.Fprintf(w.out, "  %s %s%s  %s%s  %s\n",
+				w.style.BoldBrightGreen("["+r.Key+"]"),
+				w.style.BrightWhite(r.Name), namePad,
+				w.style.Gray(r.Endpoint), endpointPad,
+				w.style.Dim(r.Detail))
+			continue
+		}
+		fmt.Fprintf(w.out, "  [%s] %s%s  %s%s  %s\n", r.Key, r.Name, namePad, r.Endpoint, endpointPad, r.Detail)
+	}
 }
 
 func (w *wizard) label(text string) {
@@ -190,15 +226,16 @@ func (w *wizard) pullProgress(model string, ev ollama.PullEvent) {
 	fmt.Fprintf(w.out, "%s%s", w.style.ClearPendingLine(), line)
 }
 
+type lineResult struct {
+	line string
+	err  error
+}
+
 func (w *wizard) prompt(ctx context.Context, label string) (string, error) {
 	if w.style.Enabled() {
 		fmt.Fprintf(w.out, "  %s %s", w.style.BoldCyan("›"), w.style.BoldBrightGreen(label))
 	} else {
 		fmt.Fprint(w.out, label)
-	}
-	type lineResult struct {
-		line string
-		err  error
 	}
 	lineCh := make(chan lineResult, 1)
 	go func() {
@@ -210,9 +247,43 @@ func (w *wizard) prompt(ctx context.Context, label string) (string, error) {
 		return "", ErrInterrupted
 	case res := <-lineCh:
 		if res.err != nil {
+			if errors.Is(res.err, io.EOF) {
+				return "", ErrInterrupted
+			}
 			return "", res.err
 		}
 		return strings.TrimRight(strings.TrimRight(res.line, "\n"), "\r"), nil
+	}
+}
+
+// promptSecret reads a value without echoing it when the wizard owns a
+// terminal, and falls back to a normal line read otherwise (pipes, tests).
+func (w *wizard) promptSecret(ctx context.Context, label string) (string, error) {
+	if w.secretFD < 0 {
+		return w.prompt(ctx, label)
+	}
+	if w.style.Enabled() {
+		fmt.Fprintf(w.out, "  %s %s", w.style.BoldCyan("›"), w.style.BoldBrightGreen(label))
+	} else {
+		fmt.Fprint(w.out, label)
+	}
+	lineCh := make(chan lineResult, 1)
+	go func() {
+		data, err := term.ReadPassword(w.secretFD)
+		lineCh <- lineResult{line: string(data), err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ErrInterrupted
+	case res := <-lineCh:
+		fmt.Fprintln(w.out)
+		if res.err != nil {
+			if errors.Is(res.err, io.EOF) {
+				return "", ErrInterrupted
+			}
+			return "", res.err
+		}
+		return strings.TrimSpace(res.line), nil
 	}
 }
 
@@ -225,18 +296,28 @@ func truncateRunes(text string, max int) string {
 	return string(runes[:max-1]) + "…"
 }
 
-func (w *wizard) printFinal(cfg *config.Config) {
-	host := ""
+func (w *wizard) printFinal(cfg *config.Config, server serverChoice) {
 	model := ""
+	configFile := ""
 	if cfg != nil {
-		host = cfg.OllamaHost
 		model = cfg.Model
+		configFile = cfg.ConfigFile
 	}
 
-	w.summaryBox("vibe is ready", []kvRow{
-		{Key: "Host", Value: host},
+	serverName := server.Name
+	if server.Provider != "" && server.Provider != config.DefaultProviderName {
+		serverName += " (" + server.Provider + ")"
+	}
+	rows := []kvRow{
+		{Key: "Server", Value: serverName},
+		{Key: "Endpoint", Value: server.Endpoint},
+		{Key: "Protocol", Value: server.protocol()},
 		{Key: "Main model", Value: model},
-	})
+	}
+	if strings.TrimSpace(server.APIKey) != "" {
+		rows = append(rows, kvRow{Key: "API key", Value: "stored in " + configFile})
+	}
+	w.summaryBox("vibe is ready", rows)
 
 	if w.style.Enabled() {
 		fmt.Fprintf(w.out, "%s %s\n", w.style.DimGreen("next"), w.style.Gray("bind the sidecar, decision, embedding and vision roles from inside vibe"))
@@ -246,11 +327,11 @@ func (w *wizard) printFinal(cfg *config.Config) {
 		fmt.Fprintln(w.out, "Commands: /providers, /models, /setmodel <role> <number|name>")
 	}
 
-	if cfg != nil && cfg.ConfigFile != "" {
+	if configFile != "" {
 		if w.style.Enabled() {
-			fmt.Fprintf(w.out, "%s %s\n", w.style.DimGreen("settings saved to"), w.style.Gray(cfg.ConfigFile))
+			fmt.Fprintf(w.out, "%s %s\n", w.style.DimGreen("settings saved to"), w.style.Gray(configFile))
 		} else {
-			fmt.Fprintf(w.out, "Settings saved to %s\n", cfg.ConfigFile)
+			fmt.Fprintf(w.out, "Settings saved to %s\n", configFile)
 		}
 	}
 	if w.style.Enabled() {

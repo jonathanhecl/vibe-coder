@@ -9,27 +9,46 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
-// chooseMainModel lists the installed models once and asks for the primary
-// model. It is the only model the first run configures: the sidecar, decision,
-// embedding and vision roles are bound later from inside vibe with /setmodel.
-func (w *wizard) chooseMainModel(ctx context.Context, client ollama.Client, models []ollama.Model) (string, error) {
+// chooseMainModel lists the models the server reports once and asks for the
+// primary model. It is the only model the first run configures: the sidecar,
+// decision, embedding and vision roles are bound later from inside vibe with
+// /setmodel.
+func (w *wizard) chooseMainModel(ctx context.Context, client ollama.Client, models []ollama.Model, server serverChoice) (string, error) {
 	recommended := recommendedModel()
+	def := ""
+	source := "/api/tags"
+	if !server.native() {
+		source = "/v1/models"
+		def = defaultModel(models, recommended)
+	}
 
-	w.section(2, 2, "Main model")
-	w.printModelList(models, recommended)
-	w.option("Enter", "Use recommended "+recommended, "main")
-	w.option("c", "Pull and use another model now", "no tools validation")
-	w.hint("Enter a number from the list, or press Enter for the default.")
+	w.section(2, 2, "Choose the main model")
+	w.printModelList(models, recommended, source)
+	if server.native() {
+		w.option("Enter", "Use recommended "+recommended, "main")
+		w.option("c", "Pull and use another model now", "no tools validation")
+	} else if def != "" {
+		w.option("Enter", "Use "+def, "main")
+		w.option("c", "Type another model id", "no tools validation")
+	} else {
+		w.option("c", "Type the model id", "no tools validation")
+	}
+	if server.native() {
+		w.hint("Enter a number from the list, or press Enter for the default.")
+	} else {
+		w.hint("Enter a number, press Enter for the default, or type a model id.")
+		w.hint("Ids come from the server's /v1/models; nothing is downloaded.")
+	}
 	w.hint("Bind the other roles later with /providers, /models and /setmodel.")
 
-	return w.choosePrimaryModel(ctx, client, models, recommended)
+	return w.choosePrimaryModel(ctx, client, models, recommended, def, server.native())
 }
 
-// printModelList renders the numbered list of installed models. The capability
-// tags let the user pick a tool-capable main model without a second listing.
-func (w *wizard) printModelList(models []ollama.Model, recommended string) {
+// printModelList renders the numbered list of models. The capability tags let
+// the user pick a tool-capable main model without a second listing.
+func (w *wizard) printModelList(models []ollama.Model, recommended, source string) {
 	if len(models) == 0 {
-		w.warn("No installed models were reported by /api/tags.")
+		w.warn(fmt.Sprintf("No models were reported by %s.", source))
 		return
 	}
 	w.label(fmt.Sprintf("Installed models (%d)", len(models)))
@@ -43,29 +62,67 @@ func modelTags(model ollama.Model, recommended string) []string {
 	if strings.EqualFold(strings.TrimSpace(model.Name), recommended) {
 		tags = append(tags, "recommended")
 	}
-	if model.SupportsTools() {
-		tags = append(tags, "tools")
+	if tools := modelCapabilityLabel(model); tools != "" {
+		tags = append(tags, tools)
 	}
 	if model.SupportsVision() {
 		tags = append(tags, "vision")
 	}
-	if model.SupportsThinking() {
+	if model.SupportsThinking() && model.CapabilitiesKnown {
 		tags = append(tags, "thinking")
 	}
 	return tags
 }
 
+// modelCapabilityLabel hides the assumed "tools" tag for OpenAI-compatible
+// servers: they have no per-model metadata, so claiming support is misleading
+// in a list the user reads before binding the main role.
+func modelCapabilityLabel(model ollama.Model) string {
+	if !model.SupportsTools() {
+		return ""
+	}
+	if !model.CapabilitiesKnown {
+		return ""
+	}
+	return "tools"
+}
+
+// defaultModel is the Enter default for an OpenAI-compatible server, where no
+// model can be pulled: the recommended model when it is installed, otherwise a
+// tool-capable one, otherwise the first.
+func defaultModel(models []ollama.Model, recommended string) string {
+	if hasModel(models, recommended) {
+		return recommended
+	}
+	if len(models) == 0 {
+		return ""
+	}
+	for _, model := range models {
+		if model.SupportsTools() && model.CapabilitiesKnown {
+			return model.Name
+		}
+	}
+	for _, model := range models {
+		if model.SupportsTools() {
+			return model.Name
+		}
+	}
+	return models[0].Name
+}
+
 // choosePrimaryModel resolves the required main model. Enter selects the
-// recommended default, c pulls a custom model, and a list number must point at
-// a tool-capable model (when `/api/show` reported capabilities).
-func (w *wizard) choosePrimaryModel(ctx context.Context, client ollama.Client, models []ollama.Model, recommended string) (string, error) {
+// recommended default (pulling it when the server is native Ollama), c takes a
+// custom model, and a list number must point at a tool-capable model (when the
+// server reported capabilities).
+func (w *wizard) choosePrimaryModel(ctx context.Context, client ollama.Client, models []ollama.Model, recommended, def string, native bool) (string, error) {
 	for {
 		choice, err := w.prompt(ctx, "Main model choice: ")
 		if err != nil {
 			return "", err
 		}
-		switch choice = strings.TrimSpace(strings.ToLower(choice)); {
-		case choice == "":
+		choice = strings.TrimSpace(choice)
+		switch {
+		case choice == "" && native:
 			if hasModel(models, recommended) {
 				w.selected("Using installed recommended model: " + recommended)
 				return recommended, nil
@@ -76,14 +133,31 @@ func (w *wizard) choosePrimaryModel(ctx context.Context, client ollama.Client, m
 			}
 			w.selected("Main model selected: " + recommended)
 			return recommended, nil
-		case choice == "c":
-			custom, err := w.promptModelName(ctx, "Model name to pull and use: ")
+		case choice == "":
+			if def != "" {
+				w.selected("Main model selected: " + def)
+				return def, nil
+			}
+			custom, err := w.promptModelName(ctx, "Model id to use: ")
 			if err != nil {
 				return "", err
 			}
-			if err := w.pullModel(ctx, client, custom); err != nil {
-				w.warn(fmt.Sprintf("Pull failed for %s: %v", custom, err))
-				continue
+			w.selected("Main model selected: " + custom)
+			return custom, nil
+		case strings.EqualFold(choice, "c"):
+			label := "Model name to pull and use: "
+			if !native {
+				label = "Model id to use: "
+			}
+			custom, err := w.promptModelName(ctx, label)
+			if err != nil {
+				return "", err
+			}
+			if native {
+				if err := w.pullModel(ctx, client, custom); err != nil {
+					w.warn(fmt.Sprintf("Pull failed for %s: %v", custom, err))
+					continue
+				}
 			}
 			w.selected("Main model selected: " + custom)
 			return custom, nil

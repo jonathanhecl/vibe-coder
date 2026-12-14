@@ -249,6 +249,8 @@ func (c *Config) RemoveProvider(name string) error {
 }
 
 // SetProviderEndpoint updates a provider endpoint, inferring its kind when unset.
+// The default provider is created when missing, so a hand-built config can set
+// the local Ollama host without going through Load first.
 func (c *Config) SetProviderEndpoint(name, endpoint string) error {
 	name = NormalizeProviderName(name)
 	if name == "" {
@@ -256,7 +258,10 @@ func (c *Config) SetProviderEndpoint(name, endpoint string) error {
 	}
 	p, ok := c.ensureProviderMap()[name]
 	if !ok {
-		return fmt.Errorf("unknown provider %q", name)
+		if name != DefaultProviderName {
+			return fmt.Errorf("unknown provider %q", name)
+		}
+		p = Provider{Name: DefaultProviderName, Kind: ProviderOllama}
 	}
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
@@ -301,6 +306,65 @@ func (c *Config) SetProviderAPIKey(name, key string) error {
 	c.Providers[name] = p
 	c.syncLegacyFields()
 	return nil
+}
+
+// UpsertProvider registers a named provider or updates it in place, and returns
+// the name it ended up under. An empty name derives one from the endpoint host,
+// reusing a provider that already serves the same endpoint; an empty API key
+// keeps whatever key was stored before.
+func (c *Config) UpsertProvider(p Provider) (string, error) {
+	endpoint := strings.TrimSpace(p.Endpoint)
+	if endpoint == "" {
+		return "", fmt.Errorf("provider endpoint cannot be empty")
+	}
+	if p.Kind == "" {
+		p.Kind = KindForEndpoint(endpoint)
+	}
+	if p.Kind != ProviderOllama && p.Kind != ProviderOpenAI {
+		return "", fmt.Errorf("invalid provider kind %q", p.Kind)
+	}
+	name := NormalizeProviderName(p.Name)
+	if name == "" {
+		if existing := c.providerNameByEndpoint(endpoint); existing != "" {
+			name = existing
+		} else {
+			name = c.uniqueProviderName(providerNameFromEndpoint(endpoint))
+		}
+	}
+	if !ValidProviderName(name) {
+		return "", fmt.Errorf("invalid provider name %q: use letters, digits, dashes or underscores", name)
+	}
+	if name == DefaultProviderName {
+		return "", fmt.Errorf("provider %q is the built-in Ollama host", DefaultProviderName)
+	}
+
+	providers := c.ensureProviderMap()
+	existing, ok := providers[name]
+	if !ok {
+		providers[name] = Provider{Name: name, Kind: p.Kind, Endpoint: endpoint, APIKey: strings.TrimSpace(p.APIKey)}
+		return name, nil
+	}
+	existing.Name = name
+	existing.Kind = p.Kind
+	existing.Endpoint = endpoint
+	if key := strings.TrimSpace(p.APIKey); key != "" {
+		existing.APIKey = key
+	}
+	providers[name] = existing
+	return name, nil
+}
+
+// providerNameByEndpoint returns the named provider already serving endpoint.
+func (c *Config) providerNameByEndpoint(endpoint string) string {
+	for _, name := range c.ProviderNames() {
+		if name == DefaultProviderName {
+			continue
+		}
+		if p, ok := c.ensureProviderMap()[name]; ok && sameEndpoint(p.Endpoint, endpoint) {
+			return name
+		}
+	}
+	return ""
 }
 
 // RoleBinding returns the (provider, model) binding for a role.

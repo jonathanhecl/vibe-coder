@@ -130,7 +130,7 @@ func startupBanner(cfg *config.Config, sessionID string, resumed bool, style tui
 	b.WriteString(style.Lime(bannerWordmark))
 	b.WriteString("\n\n")
 	b.WriteString("  ")
-	b.WriteString(style.DimGreen("local-first coding agent for Ollama"))
+	b.WriteString(style.DimGreen("local-first coding agent for your own models"))
 	b.WriteString("  ")
 	b.WriteString(style.Gray("· " + version.Value))
 	b.WriteString("\n  ")

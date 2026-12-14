@@ -471,3 +471,50 @@ func TestFallbackRoleModelWalksSidecarThenMain(t *testing.T) {
 		t.Fatalf("unexpected rabbit status: %+v", status)
 	}
 }
+
+func TestUpsertProviderCreatesUpdatesAndKeepsKeys(t *testing.T) {
+	cfg := testConfig(t)
+
+	name, err := cfg.UpsertProvider(Provider{Name: "lmstudio", Endpoint: "http://localhost:1234/v1", APIKey: "sk-local"})
+	if err != nil {
+		t.Fatalf("upsert provider: %v", err)
+	}
+	if name != "lmstudio" {
+		t.Fatalf("expected the given name, got %q", name)
+	}
+	if p, _ := cfg.Provider(name); p.Kind != ProviderOpenAI || p.Endpoint != "http://localhost:1234/v1" || p.APIKey != "sk-local" {
+		t.Fatalf("unexpected provider: %+v", p)
+	}
+
+	// A second call updates in place and keeps the stored key when none is sent.
+	if _, err := cfg.UpsertProvider(Provider{Name: "lmstudio", Endpoint: "http://192.168.1.9:1234/v1"}); err != nil {
+		t.Fatalf("upsert again: %v", err)
+	}
+	p, _ := cfg.Provider("lmstudio")
+	if p.Endpoint != "http://192.168.1.9:1234/v1" || p.APIKey != "sk-local" {
+		t.Fatalf("expected an in-place update keeping the key, got %+v", p)
+	}
+
+	// An empty name derives one from the endpoint.
+	derived, err := cfg.UpsertProvider(Provider{Endpoint: "http://127.0.0.1:8080/v1"})
+	if err != nil {
+		t.Fatalf("upsert derived name: %v", err)
+	}
+	if derived != "127-0-0-1-8080" {
+		t.Fatalf("unexpected derived name %q", derived)
+	}
+
+	for _, tc := range []struct {
+		label    string
+		provider Provider
+	}{
+		{"default name", Provider{Name: DefaultProviderName, Endpoint: "http://x:1"}},
+		{"missing endpoint", Provider{Name: "empty", Endpoint: "  "}},
+		{"invalid kind", Provider{Name: "bad", Endpoint: "http://x:1", Kind: ProviderKind("grpc")}},
+		{"invalid name", Provider{Name: "bad name!", Endpoint: "http://x:1"}},
+	} {
+		if _, err := cfg.UpsertProvider(tc.provider); err == nil {
+			t.Fatalf("expected an error for %s", tc.label)
+		}
+	}
+}

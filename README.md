@@ -347,6 +347,29 @@ Send an initial prompt and keep chatting:
 ./vibe -p "Refactor main.go" -i
 ```
 
+### First run
+
+The first time `vibe` starts on a terminal with no config file, it runs a two-step setup: choose a model server, then choose the model the main role uses. Nothing else is asked — the sidecar, decision, embedding and vision roles stay unbound until you bind them from inside vibe.
+
+```
+  ▸ 1/2  Connect a model server
+  [1] Ollama       http://localhost:11434    pulls models on demand
+  [2] LM Studio    http://localhost:1234/v1  start the server in the app
+  [3] llama.cpp    http://127.0.0.1:9931/v1  llama-server, port 9931
+  [4] oMLX         http://127.0.0.1:8000/v1  omlx serve, Apple Silicon
+  [5] Strata       http://127.0.0.1:8080/v1  Strata app or strata launch
+  [6] vLLM         http://localhost:8000/v1  vllm serve <model>
+  [c] Another URL  http://host:port/v1       any Ollama or OpenAI-compatible host
+  Pick a number, press Enter for local Ollama, or paste a URL.
+```
+
+- **Enter** keeps the Ollama host already configured (local Ollama on a fresh install) and can pull the recommended model for your RAM.
+- **A number or a name** (`2`, `lm studio`, `omlx`, `strata`, `llama.cpp`, `vllm`) connects to that server's documented default endpoint. The port belongs to that server's default; start it on another port and the wizard asks for the URL instead of guessing.
+- **A pasted URL** is probed as Ollama first and then as an OpenAI-compatible endpoint, so `http://localhost:1234` is detected without adding `/v1` yourself. Endpoints that return `401`/`403` ask for an API key, read without echo.
+- **OpenAI-compatible servers are never pulled.** The model list comes from `/v1/models`, the default pick is the recommended model when the server has it, otherwise the first tool-capable model, and `c` types a model id directly.
+- The result is written as `PROVIDER_<NAME>_*` plus `ROLE_MAIN_PROVIDER`/`ROLE_MAIN_MODEL`; local Ollama keeps using the built-in `ollama` provider and `PROVIDER_OLLAMA_ENDPOINT`. Change the server or the model later with `/providers`, `/models` and `/setmodel`.
+- Onboarding is skipped once a config file exists, or when a prompt, `--list`, `--resume`, `--rag-index` or non-interactive streams are involved; `vibe --save` also skips it.
+
 ## Model Configuration
 
 Model settings are loaded with this precedence:
