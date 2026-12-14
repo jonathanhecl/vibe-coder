@@ -452,6 +452,51 @@ func TestTagsArchitectureInputModalities(t *testing.T) {
 	}
 }
 
+func TestTagsTopLevelVisionFlag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		// Refuseless-style catalog: explicit top-level "vision" boolean.
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"glm-5.3-abliterated","object":"model","vision":false,"context_length":1048576},
+			{"id":"glm-5.3-flash-abliterated","object":"model","vision":true,"context_length":1048576},
+			{"id":"string-flag-model","object":"model","vision":"true"}
+		]}`))
+	}))
+	defer srv.Close()
+
+	client := New(srv.URL, WithHTTPClient(srv.Client()))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	models, err := client.Tags(ctx)
+	if err != nil {
+		t.Fatalf("Tags failed: %v", err)
+	}
+	if len(models) != 3 {
+		t.Fatalf("expected 3 models, got %d", len(models))
+	}
+	if models[0].SupportsVision() || !models[0].CapabilitiesKnown {
+		t.Errorf("expected vision unsupported and known for glm-5.3-abliterated, got %+v", models[0])
+	}
+	if !models[1].SupportsVision() || !models[1].CapabilitiesKnown {
+		t.Errorf("expected vision supported and known for glm-5.3-flash-abliterated, got %+v", models[1])
+	}
+	if !models[2].SupportsVision() || !models[2].CapabilitiesKnown {
+		t.Errorf("expected string vision flag recognized for string-flag-model, got %+v", models[2])
+	}
+
+	showModel, err := client.Show(ctx, "glm-5.3-flash-abliterated")
+	if err != nil {
+		t.Fatalf("Show failed: %v", err)
+	}
+	if !showModel.SupportsVision() || !showModel.CapabilitiesKnown {
+		t.Errorf("expected Show to report vision for glm-5.3-flash-abliterated, got %+v", showModel)
+	}
+}
+
 func TestToDataURL(t *testing.T) {
 	if got := toDataURL("data:image/png;base64,abc"); got != "data:image/png;base64,abc" {
 		t.Errorf("unexpected data URL pass-through: %q", got)

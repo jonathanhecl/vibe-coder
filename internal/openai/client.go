@@ -691,6 +691,27 @@ func intFromAny(v any) int {
 	return 0
 }
 
+// boolFromAny reads a JSON boolean flag, tolerating string and numeric forms
+// some OpenAI-compatible catalogs emit for capability flags.
+func boolFromAny(v any) (value, ok bool) {
+	switch flag := v.(type) {
+	case bool:
+		return flag, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(flag)) {
+		case "true", "yes", "1":
+			return true, true
+		case "false", "no", "0":
+			return false, true
+		}
+	case float64:
+		return flag != 0, true
+	case int:
+		return flag != 0, true
+	}
+	return false, false
+}
+
 var visionKeywords = []string{
 	"vision", "vl", "omni", "4o", "llava", "bakllava", "moondream",
 	"minicpm-v", "cogvlm", "internvl", "pixtral", "florence", "smolvlm",
@@ -706,6 +727,16 @@ var visionKeywords = []string{
 // (unknown capability), which avoids falsely disabling vision.
 func detectModelCapabilities(m modelData) (caps []string, known bool) {
 	caps = []string{"tools", "thinking"}
+
+	// 0. Explicit top-level vision flag (Refuseless, OpenRouter-style catalogs).
+	// It is authoritative even when false: the catalog is declaring the model
+	// does not accept images.
+	if vision, ok := boolFromAny(m.Vision); ok {
+		if vision {
+			caps = append(caps, "vision")
+		}
+		return caps, true
+	}
 
 	// 1. Architecture input_modalities (llama.cpp, vLLM, etc.)
 	if m.Architecture != nil {

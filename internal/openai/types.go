@@ -211,6 +211,10 @@ type modelData struct {
 	Modalities   []string           `json:"modalities,omitempty"`
 	Capabilities []string           `json:"capabilities,omitempty"`
 	Meta         map[string]any     `json:"meta,omitempty"`
+	// Vision is the top-level capability flag OpenRouter-style catalogs use
+	// (e.g. Refuseless: "vision": true/false). Kept as any so a provider that
+	// encodes it as a string or number does not break the whole catalog decode.
+	Vision any `json:"vision,omitempty"`
 	// Context metadata: llama.cpp and vLLM both publish it, under different
 	// names, so every shape is accepted.
 	MaxModelLen      int `json:"max_model_len,omitempty"`
