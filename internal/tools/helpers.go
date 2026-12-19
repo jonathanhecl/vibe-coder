@@ -83,8 +83,8 @@ func MissingParamError(param string, params map[string]any) Result {
 		out += "\n" + summary
 	}
 	return Result{
-		Output:  out,
-		IsError: true,
+		Output:        out,
+		IsError:       true,
 		HintsForModel: fmt.Sprintf("Retry the call with a valid %q. Do not retry the same arguments.", param),
 	}
 }

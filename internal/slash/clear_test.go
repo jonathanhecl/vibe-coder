@@ -253,10 +253,13 @@ type fakeWorkLifecycleAgent struct {
 	pendingTodos  int
 }
 
-func (f *fakeWorkLifecycleAgent) ResetWorkState()             { f.resetCalls++ }
-func (f *fakeWorkLifecycleAgent) PauseRestoredWork()          { f.pauseCalls++ }
-func (f *fakeWorkLifecycleAgent) RestoreWorkState(raw []byte) { f.restoreCalls++; f.restoredBytes = raw }
-func (f *fakeWorkLifecycleAgent) PendingTodoCount() int       { return f.pendingTodos }
+func (f *fakeWorkLifecycleAgent) ResetWorkState()    { f.resetCalls++ }
+func (f *fakeWorkLifecycleAgent) PauseRestoredWork() { f.pauseCalls++ }
+func (f *fakeWorkLifecycleAgent) RestoreWorkState(raw []byte) {
+	f.restoreCalls++
+	f.restoredBytes = raw
+}
+func (f *fakeWorkLifecycleAgent) PendingTodoCount() int { return f.pendingTodos }
 
 func TestNewAndClearSessionResetWorkStateAndResumePausesIt(t *testing.T) {
 	ctx, _, out := newContextTestCtx(t)

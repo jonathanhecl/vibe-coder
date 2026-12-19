@@ -177,6 +177,7 @@ func main() {
 	})
 	reg := tools.NewRegistry()
 	reg.RegisterDefaults()
+	reg.SetConfig(cfg)
 	sub := tools.NewSubAgentTool(cfg, client)
 	sub.SetFastClient(fastClient, fastModel)
 	reg.Register(sub)

@@ -57,6 +57,8 @@ type cliOptions struct {
 	lspServers        optionalString
 	lspTimeout        optionalInt
 	noLSPAfterEdit    bool
+	webGuard          bool
+	noWebGuard        bool
 	help              optionalBool
 	version           optionalBool
 	thinkLevel        optionalString
@@ -133,6 +135,8 @@ func parseCLI(args []string) (cliOptions, error) {
 	fs.Var(&opts.lspServers, "lsp-servers", "override a language server command (family:command, family:command)")
 	fs.Var(&opts.lspTimeout, "lsp-timeout", "milliseconds to wait for the language server's report (250..60000)")
 	fs.BoolVar(&opts.noLSPAfterEdit, "no-lsp-after-edit", false, "do not check diagnostics automatically after a written file")
+	fs.BoolVar(&opts.webGuard, "webguard", false, "force the experimental web-content prompt-injection guard on for this run")
+	fs.BoolVar(&opts.noWebGuard, "no-webguard", false, "disable the experimental web-content prompt-injection guard for this run")
 	fs.Var(&opts.help, "help", "show help")
 	fs.Var(&opts.version, "version", "show version")
 	fs.Var(&opts.thinkLevel, "think", "thinking effort: off|low|medium|high|max")
@@ -149,6 +153,9 @@ func parseCLI(args []string) (cliOptions, error) {
 	}
 	if opts.lsp && opts.noLSP {
 		return opts, fmt.Errorf("cannot use both --lsp and --no-lsp")
+	}
+	if opts.webGuard && opts.noWebGuard {
+		return opts, fmt.Errorf("cannot use both --webguard and --no-webguard")
 	}
 	if len(fs.Args()) > 0 {
 		return opts, fmt.Errorf("unexpected positional arguments: %s", strings.Join(fs.Args(), " "))
@@ -326,6 +333,12 @@ func applyCLI(cfg *Config, cli cliOptions) {
 	}
 	if cli.noLSPAfterEdit {
 		cfg.LSP.AfterEdit = false
+	}
+	if cli.webGuard {
+		cfg.WebGuard.Enabled = true
+	}
+	if cli.noWebGuard {
+		cfg.WebGuard.Enabled = false
 	}
 	if cli.permissionTimeout.set {
 		cfg.PermissionTimeout = cli.permissionTimeout.value

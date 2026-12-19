@@ -16,15 +16,15 @@ func NewEditTool() *EditTool { return &EditTool{} }
 var readLineNumberPrefixRE = regexp.MustCompile(`^[ \t]*\d+\|`)
 
 const (
-	editLineWindowSlack     = 15
-	fuzzyMinMeanSimilarity  = 0.85
-	fuzzyMinEdgeSimilarity  = 0.80
-	fuzzyUniquenessMargin   = 0.08
-	fuzzyMinNonEmptyChars   = 12
-	hintMinSimilarity       = 0.35
-	hintMaxSnippetLines     = 12
-	hintMaxSnippetBytes     = 1500
-	hybridRangeMinSim       = 0.55
+	editLineWindowSlack    = 15
+	fuzzyMinMeanSimilarity = 0.85
+	fuzzyMinEdgeSimilarity = 0.80
+	fuzzyUniquenessMargin  = 0.08
+	fuzzyMinNonEmptyChars  = 12
+	hintMinSimilarity      = 0.35
+	hintMaxSnippetLines    = 12
+	hintMaxSnippetBytes    = 1500
+	hybridRangeMinSim      = 0.55
 )
 
 func unifiedDiff(a, b string) string {

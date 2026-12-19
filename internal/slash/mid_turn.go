@@ -32,6 +32,7 @@ var midTurnCommands = map[string]bool{
 	"/yes":          true,
 	"/no":           true,
 	"/offline":      true,
+	"/webguard":     true,
 }
 
 // DispatchMidTurn runs a slash command typed while the agent was working. The

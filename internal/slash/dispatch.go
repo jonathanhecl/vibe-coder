@@ -253,6 +253,8 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, nil
 	case "/offline":
 		return true, false, runOfflineCommand(c, fields[1:])
+	case "/webguard":
+		return true, false, runWebGuardCommand(c, fields[1:])
 	case "/ui":
 		return true, false, runUICommand(c, fields[1:])
 	case "/compact":

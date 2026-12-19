@@ -82,7 +82,7 @@ type Config struct {
 	LegacyJevstyleFileKeys []string
 	// LegacyJevstyleEnvVars records distinct legacy JEVSTYLE_* env vars found in the environment.
 	LegacyJevstyleEnvVars []string
-	ConfigFileExists bool
+	ConfigFileExists      bool
 	// SidecarDisabled, when true, turns off the sidecar until changed in config (SIDECAR_DISABLED / SIDECAR_ENABLED).
 	SidecarDisabled bool
 	// SidecarSkipSession skips the sidecar for this process only (--no-sidecar, /sidecar off); not persisted.
@@ -149,23 +149,23 @@ type Config struct {
 	SidecarVisionAvailable bool
 	SidecarVisionKnown     bool
 
-	RAG         bool
-	RAGPath     string
-	RAGTopK     int
-	RAGIndex    string
-	RAGMode     string
+	RAG      bool
+	RAGPath  string
+	RAGTopK  int
+	RAGIndex string
+	RAGMode  string
 	// ContextEngine selects the experimental per-session context strategy
 	// ("classic" default, "paged", "paged-pull", or "paged-hybrid"). It is
 	// scoped to the session and never persisted into vibe-coder.env.
 	ContextEngine string
-	ShowHelp    bool
-	ShowVer     bool
-	ConfigDir   string
-	ConfigFile  string
-	StateDir    string
-	SessionsDir string
-	PermFile    string
-	HistoryFile string
+	ShowHelp      bool
+	ShowVer       bool
+	ConfigDir     string
+	ConfigFile    string
+	StateDir      string
+	SessionsDir   string
+	PermFile      string
+	HistoryFile   string
 	// ChatTimeout caps one streaming chat call to Ollama (0 = use default, see EffectiveChatTimeout).
 	ChatTimeout time.Duration
 	// PermissionTimeout bounds how long a permission prompt waits for an answer
@@ -208,6 +208,10 @@ type Config struct {
 	// automatic post-edit diagnostics, wait timeout). Precedence: defaults <
 	// config file < env < CLI; see lsp.go.
 	LSP LSPConfig
+	// WebGuard holds the experimental web-content prompt-injection guard
+	// settings applied to web tools. Precedence: defaults < config file < env
+	// < CLI; see webguard.go.
+	WebGuard WebGuardConfig
 	// SkillsDirs lists extra directories scanned for Agent Skills
 	// (<dir>/<skill-name>/SKILL.md). Sources: SKILLS_DIRS (file),
 	// VIBE_CODER_SKILLS_DIRS (env), --skills-dirs (flag); a higher source
@@ -424,6 +428,8 @@ Flags:
   --rag-topk int            RAG top-k chunks
   --rag-index string        Build/index RAG path and exit
   --no-think                Disable model thinking (faster replies)
+  --webguard                Force the experimental web-content guard on for this run (default on)
+  --no-webguard             Disable the experimental web-content guard for this run
   --think <level>           Thinking effort: off|low|medium|high|max (default: model default)
   --hide-think              Hide Ollama thinking blocks in CLI output
   --show-think              Show Ollama thinking blocks in CLI output (overrides config/env)
@@ -495,6 +501,9 @@ func defaultConfig(cwd, configDir, stateDir string) *Config {
 			Enabled:   defaultLSPEnabled,
 			AfterEdit: true,
 			TimeoutMS: defaultLSPTimeout,
+		},
+		WebGuard: WebGuardConfig{
+			Enabled: defaultWebGuardEnabled,
 		},
 		Providers: map[string]Provider{
 			DefaultProviderName: {

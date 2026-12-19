@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/webguard"
 )
 
 // maxHTTPResponseBytes bounds how much of an HTTP response body is returned to
@@ -23,9 +26,14 @@ type HTTPRequestTool struct {
 	// maxOut caps the response body returned to the model; zero keeps the
 	// historical 128KB cap. A configured cap only ever tightens it.
 	maxOut int
+	cfg    *config.Config
 }
 
 func NewHTTPRequestTool() *HTTPRequestTool { return &HTTPRequestTool{} }
+
+// SetConfig hands the tool the active configuration so it can read the
+// experimental web-content guard switch.
+func (t *HTTPRequestTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 // SetMaxOutputBytes sets the response body cap (never looser than the
 // built-in 128KB ceiling).
@@ -139,7 +147,12 @@ func (t *HTTPRequestTool) Execute(ctx context.Context, params map[string]any) Re
 	if readErr != nil {
 		fmt.Fprintf(&b, "\n(read error: %v)", readErr)
 	}
-	result := Result{Output: strings.TrimRight(b.String(), "\n")}
+	output := strings.TrimRight(b.String(), "\n")
+	if webGuardEnabled(t.cfg) {
+		report := webguard.GuardText(output)
+		output = webguard.Frame(rawURL, report.Content, report.Findings)
+	}
+	result := Result{Output: output}
 	if resp.StatusCode >= 400 {
 		result.IsError = true
 	}

@@ -168,6 +168,16 @@ func statusRows(c *Ctx) []tui.Row {
 			return st.Gray("disabled")
 		},
 	})
+	rows = append(rows, tui.Row{
+		Label: "Web guard",
+		Plain: webGuardStatusValue(c),
+		Render: func(st tui.Style) string {
+			if webGuardActive(c) {
+				return st.Green(webGuardStatusValue(c))
+			}
+			return st.Gray(webGuardStatusValue(c))
+		},
+	})
 
 	if c.Contexts != nil && c.Contexts.Has() {
 		rows = append(rows, tui.Row{
@@ -289,6 +299,17 @@ func offlineStatusValue(c *Ctx) string {
 		return "enabled (network blocked)"
 	}
 	return "disabled"
+}
+
+func webGuardActive(c *Ctx) bool {
+	return c.Cfg != nil && c.Cfg.WebGuard.Enabled
+}
+
+func webGuardStatusValue(c *Ctx) string {
+	if webGuardActive(c) {
+		return "on"
+	}
+	return "off"
 }
 
 func printTokens(c *Ctx) {

@@ -274,6 +274,11 @@ func applyEnv(cfg *Config) {
 			cfg.LSP.TimeoutMS = parsed
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("VIBE_CODER_WEBGUARD_ENABLED")); v != "" {
+		if b, ok := parseBoolish(v); ok {
+			cfg.WebGuard.Enabled = b
+		}
+	}
 	if v := strings.TrimSpace(envFirstNonEmpty("VIBE_CODER_RAG_MODE", "RAG_MODE")); v != "" {
 		cfg.RAGMode = v
 	}

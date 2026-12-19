@@ -3,6 +3,8 @@ package tools
 import (
 	"sort"
 	"sync"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
 type Registry struct {
@@ -52,6 +54,21 @@ func (r *Registry) SetOutputLimit(maxBytes int) {
 	for _, t := range r.tools {
 		if tl, ok := t.(outputLimiter); ok {
 			tl.SetMaxOutputBytes(maxBytes)
+		}
+	}
+}
+
+// SetConfig hands every tool that reads runtime configuration the active
+// config. A nil config is still passed so tools fall back to their defaults.
+func (r *Registry) SetConfig(cfg *config.Config) {
+	if r == nil {
+		return
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, t := range r.tools {
+		if ct, ok := t.(interface{ SetConfig(*config.Config) }); ok {
+			ct.SetConfig(cfg)
 		}
 	}
 }

@@ -12,6 +12,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/webguard"
 )
 
 // maxWebFetchTextBytes is the built-in cap on extracted page text. A
@@ -22,9 +25,14 @@ type WebFetchTool struct {
 	// maxOut caps the extracted text returned to the model; zero keeps the
 	// built-in 50KB cap.
 	maxOut int
+	cfg    *config.Config
 }
 
 func NewWebFetchTool() *WebFetchTool { return &WebFetchTool{} }
+
+// SetConfig hands the tool the active configuration so it can read the
+// experimental web-content guard switch.
+func (t *WebFetchTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 // SetMaxOutputBytes sets the extracted-text cap (never looser than the
 // built-in ceiling).
@@ -154,11 +162,31 @@ func (t *WebFetchTool) Execute(ctx context.Context, params map[string]any) Resul
 	if err != nil {
 		return errResult(fmt.Sprintf("read response body: %v", err))
 	}
-	text := htmlToText(string(body))
+	return Result{Output: t.formatOutput(rawURL, string(body))}
+}
+
+// formatOutput turns a fetched HTML page into model-facing text, applying the
+// experimental web guard when enabled: covert channels are sanitized, the
+// remaining text is framed as untrusted data, and findings are reported to the
+// model alongside the content.
+func (t *WebFetchTool) formatOutput(rawURL, htmlDoc string) string {
+	var findings []webguard.Finding
+	if webGuardEnabled(t.cfg) {
+		htmlReport := webguard.GuardHTML(htmlDoc)
+		findings = append(findings, htmlReport.Findings...)
+		htmlDoc = htmlReport.Content
+	}
+	text := htmlToText(htmlDoc)
 	if limit := t.textLimit(); len(text) > limit {
 		text = text[:limit]
 	}
-	return Result{Output: strings.TrimSpace(text)}
+	text = strings.TrimSpace(text)
+	if !webGuardEnabled(t.cfg) {
+		return text
+	}
+	textReport := webguard.GuardText(text)
+	findings = append(findings, textReport.Findings...)
+	return webguard.Frame(rawURL, textReport.Content, findings)
 }
 
 func htmlToText(htmlDoc string) string {

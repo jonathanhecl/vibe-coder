@@ -156,6 +156,7 @@ stale work.
 - **Plan mode** — `/plan` permits read-only tools and session task management; `Write`/`Edit` are restricted to `<cwd>/.vibe-coder/plans/`, without symlink paths. Shell commands, auto-tests, `NotebookEdit`, `GitUndo`, and unknown/MCP tool effects are blocked until act mode resumes.
 - **Review mode** — `/review <prompt>` permits read-only tools and session task management, with no file mutations or shell commands. Unknown/MCP tool effects are blocked by default.
 - **Offline mode** — `--offline` flag or `/offline` command blocks all network-tier tools (`WebSearch`, `WebFetch`, `HTTPRequest`) and external network shell commands (such as `curl`, `wget`, `git clone`, `npm install`), while permitting loopback/local requests (`localhost`, `127.0.0.1`, `::1`). Shell commands are evaluated by the decision model when active or via regex heuristics.
+- **Web content guard (experimental, on by default)** — before fetched web content reaches the model, hidden prompt-injection carriers are stripped and reported: HTML comments, elements hidden by the `hidden` attribute, inline CSS, or hidden CSS classes (including white-on-white text), invisible Unicode/bidi characters, and base64 payloads that decode to instruction-like text. Plausible instruction-override, prompt/secret exfiltration, or conceal-from-user language is flagged, visible page text is preserved for legitimate articles, and the surviving content is wrapped in `<untrusted_web_content>` data-only framing with a sanitization summary. Covers `WebFetch`, `WebSearch` and `HTTPRequest`; toggle with `/webguard [on|off|status]`, `--webguard` / `--no-webguard`, `VIBE_CODER_WEBGUARD_ENABLED`, or `WEBGUARD_ENABLED`.
 - **Workspace domain boundary protection** — the directory where `vibe` was started and its subdirectories define the active workspace domain. Safe tools (`Read`, `Glob`, `Grep`, `DescribeImage`) execute prompt-free inside the domain, but reading files, inspecting images, or querying directories outside the domain requires explicit user consent via the permission card. Users can approve once, allow for the session (`Allow this session`), block for the session, or persist (`Always allow` / `Always deny`). Once answered, the card collapses into the line that carries the decision — `▸ Select option (1-7) [default: deny]: Always allow` — instead of leaving a menu nobody can act on. User-provided files (such as `/paste` clipboard images) remain authorized. A refusal (`4`, `5`, `6`) refuses only that action: the model receives the denial plus the instruction to work around it, and the run keeps going. Only `Cancel` (`7`) aborts the run and returns to the prompt.
 - **Delegated permissions** — sub-agents inherit the parent's tool availability, permission checks, and active mode. `allow_writes=true` only requests access; it does not grant approval. Child tool execution is serialized, including permission prompts, checkpoints, and auto-tests.
 
@@ -657,6 +658,8 @@ Legacy keys (`MODEL`, `MODEL_ENDPOINT`, `SIDECAR_MODEL`, `SIDECAR_ENDPOINT`, `OL
 - `-y, --yes` — enable yes mode (auto-approve non-dangerous tools)
 - `--assisted-yes` — enable assisted execution mode with the decision model (auto-approve safe commands, prompt for dangerous commands)
 - `--offline` — enable offline mode (blocks network tools and external commands while permitting localhost)
+- `--webguard` — force the experimental web-content prompt-injection guard on for this run (default on)
+- `--no-webguard` — disable the experimental web-content prompt-injection guard for this run
 - `--lsp` — force language-server diagnostics on for this run (default `auto`: active when a server resolves for the workspace)
 - `--no-lsp` — disable language-server diagnostics for this run
 - `--lsp-servers <family:command,...>` — override a server command per language family (`go`, `python`, `typescript`, `rust`); an override needs no workspace marker
@@ -710,6 +713,11 @@ Language servers (defaults < config file < env < CLI):
 - `LSP_SERVERS=<family:command,...>` / `VIBE_CODER_LSP_SERVERS` — override a server command per family (`go`, `python`, `typescript`, `rust`). An override needs no workspace marker; what actually resolved is what `/status` prints, so a typo shows up there
 - `LSP_AFTER_EDIT=true|false` / `VIBE_CODER_LSP_AFTER_EDIT` — check the edited file automatically after `Edit`/`Write` (default `true`)
 - `LSP_TIMEOUT_MS=<n>` / `VIBE_CODER_LSP_TIMEOUT_MS` — milliseconds to wait for the report on the version just sent (default `5000`, clamped to `250..60000`; a timeout is reported as "no answer", never as a clean file)
+
+Web content guard (experimental; defaults < config file < env < CLI):
+
+- `WEBGUARD_ENABLED=true|false` / `VIBE_CODER_WEBGUARD_ENABLED` / `--webguard` / `--no-webguard` — sanitize and frame fetched content from `WebFetch`, `WebSearch` and `HTTPRequest` before it reaches the model (default `true`); `--webguard` forces it on and `--no-webguard` disables it for the run, and using both is an error
+- `/webguard [on|off|status]` — toggle or inspect the guard at runtime; changes apply to subsequent tool calls in the session
 
 Per-request harness metrics (model-reported token counts, estimated prompt-section sizes, timings) are appended as JSONL to `<state-dir>/metrics/<session-id>.jsonl`; isolated and temporal sessions record nothing and keep the summary in memory only. Inspect them live with `/stats`.
 
@@ -869,7 +877,7 @@ Slash commands are entered at the `>` prompt during an interactive session. On a
 - `/redo` — re-print the last assistant response (rendered) to recover the context of what you were working on
 - `/compact` — force a sidecar-summarized compaction
 - `/tokens` — show token usage vs the context window (attached images count too)
-- `/status`, `/info` — show the current configuration in a colored, banner-style summary (session, a `Models` section with the provider and model bound to every role, UI, thinking, tools, hidden thinking, assisted state, yes/plan mode, offline mode, mission, context usage). Role labels match the `/setmodel` vocabulary (`Main`, `Sidecar`, `Rabbit/Fast`, `Decision`, `Vision`, `Embedding`) and the vision tag follows the same listing rule as the intro. Provider endpoints are left to `/providers`. The `Language servers` row reports which language servers resolved for this workspace, or why none did (`off (LSP_ENABLED=off)`, `none for this workspace`), together with whether diagnostics run automatically after an edit and the wait timeout in milliseconds
+- `/status`, `/info` — show the current configuration in a colored, banner-style summary (session, a `Models` section with the provider and model bound to every role, UI, thinking, tools, hidden thinking, assisted state, yes/plan mode, offline mode, web guard, mission, context usage). Role labels match the `/setmodel` vocabulary (`Main`, `Sidecar`, `Rabbit/Fast`, `Decision`, `Vision`, `Embedding`) and the vision tag follows the same listing rule as the intro. Provider endpoints are left to `/providers`. The `Language servers` row reports which language servers resolved for this workspace, or why none did (`off (LSP_ENABLED=off)`, `none for this workspace`), together with whether diagnostics run automatically after an edit and the wait timeout in milliseconds
 - `/stats` — show session harness metrics (requests, provider-reported and estimated tokens, timings) plus the metrics JSONL file path
 - `/context <file.md|file.txt>` — pin a guide file as a persistent session instruction (when files are already pinned, it asks `[A]ppend / [R]eplace / [C]ancel`)
 - `/context add <file...>` — accumulate another guide file
@@ -958,6 +966,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 - `/mission done [summary]` — mark the active mission complete from your side (e.g. you did the work yourself)
 - `/mission cancel [reason]` — stop the mission without completing it (pauses the autonomous run)
 - `/offline [on|off|status]` — toggle or set offline mode; blocks network tools (`WebSearch`, `WebFetch`, `HTTPRequest`) and external shell commands (curl, wget, etc., verified via the decision model or regex heuristics) while keeping `localhost` accessible
+- `/webguard [on|off|status]` — toggle or inspect the experimental web-content prompt-injection guard (default on); fetched content is sanitized, flagged, and framed as untrusted data
 
 ### Git
 

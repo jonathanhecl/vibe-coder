@@ -11,11 +11,20 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/webguard"
 )
 
-type WebSearchTool struct{}
+type WebSearchTool struct {
+	cfg *config.Config
+}
 
 func NewWebSearchTool() *WebSearchTool { return &WebSearchTool{} }
+
+// SetConfig hands the tool the active configuration so it can read the
+// experimental web-content guard switch.
+func (t *WebSearchTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 func (t *WebSearchTool) Name() string { return "WebSearch" }
 func (t *WebSearchTool) Description() string {
@@ -60,13 +69,24 @@ func (t *WebSearchTool) Execute(ctx context.Context, params map[string]any) Resu
 			return errResult(fmt.Sprintf("search failed: duckduckgo: %v; bing: %v", ddgErr, bingErr))
 		}
 	}
-	if len(results) == 0 {
-		return Result{Output: "No results found."}
+	output := "No results found."
+	if len(results) > 0 {
+		if len(results) > 10 {
+			results = results[:10]
+		}
+		output = strings.Join(results, "\n")
 	}
-	if len(results) > 10 {
-		results = results[:10]
+	return Result{Output: t.formatOutput(query, output)}
+}
+
+// formatOutput applies the experimental web guard to search results when
+// enabled, framing them as untrusted data before they reach the model.
+func (t *WebSearchTool) formatOutput(query, output string) string {
+	if !webGuardEnabled(t.cfg) {
+		return output
 	}
-	return Result{Output: strings.Join(results, "\n")}
+	report := webguard.GuardText(output)
+	return webguard.Frame("web search: "+query, report.Content, report.Findings)
 }
 
 func newSearchRequest(ctx context.Context, rawURL string) (*http.Request, error) {

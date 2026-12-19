@@ -203,6 +203,10 @@ func applyConfigFile(cfg *Config, path string) error {
 			if parsed, err := strconv.Atoi(value); err == nil {
 				cfg.LSP.TimeoutMS = parsed
 			}
+		case "WEBGUARD_ENABLED":
+			if b, ok := parseBoolish(value); ok {
+				cfg.WebGuard.Enabled = b
+			}
 		}
 	}
 
