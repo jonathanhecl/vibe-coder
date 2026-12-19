@@ -137,7 +137,7 @@ func (a *Agent) resolvedEmbedder() (vmem.Embedder, string) {
 	cli := a.vmem.embedClient
 	a.vmem.mu.Unlock()
 	if cli == nil {
-		cli = a.client
+		cli = a.getClient()
 	}
 	emb, ok := cli.(vmem.Embedder)
 	if !ok {

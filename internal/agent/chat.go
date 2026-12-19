@@ -335,7 +335,8 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			}
 			chatStart := time.Now()
 			a.pauseVMemWorker()
-			stream, err := a.client.Chat(ctx, ollama.ChatRequest{
+			cli := a.getClient()
+			stream, err := cli.Chat(ctx, ollama.ChatRequest{
 				Model:     a.cfg.Model,
 				Messages:  messages,
 				Stream:    true,
@@ -519,8 +520,8 @@ func (a *Agent) nativeChatTools() []ollama.ChatTool {
 	if a.cfg != nil && a.cfg.ToolsKnown && !a.cfg.ToolsSupported {
 		return nil
 	}
-	if a.cfg != nil && a.client != nil {
-		if u, ok := a.client.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(a.cfg.Model) {
+	if cli := a.getClient(); a.cfg != nil && cli != nil {
+		if u, ok := cli.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(a.cfg.Model) {
 			return nil
 		}
 	}
@@ -876,8 +877,10 @@ func (a *Agent) xmlToolMode() bool {
 	if !cfg.ToolsKnown || !cfg.ToolsSupported {
 		return true
 	}
-	if u, ok := a.client.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(cfg.Model) {
-		return true
+	if cli := a.getClient(); cli != nil {
+		if u, ok := cli.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(cfg.Model) {
+			return true
+		}
 	}
 	return false
 }
@@ -968,7 +971,8 @@ func (a *Agent) tryAutoPullModel(ctx context.Context) bool {
 	short := shortModelName(a.cfg.Model)
 	a.ui.StartWaiting("pulling " + short + "…")
 	defer a.ui.StopWaiting()
-	pullErr := a.client.Pull(ctx, a.cfg.Model, func(ev ollama.PullEvent) {
+	cli := a.getClient()
+	pullErr := cli.Pull(ctx, a.cfg.Model, func(ev ollama.PullEvent) {
 		progress := ev.Status
 		if ev.Total > 0 {
 			progress = fmt.Sprintf("%s (%d/%d)", ev.Status, ev.Completed, ev.Total)

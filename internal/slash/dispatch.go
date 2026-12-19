@@ -43,6 +43,9 @@ type Ctx struct {
 	LSP LSPReporter
 	// OnUIChange hot-swaps the active terminal UI when /ui switches modes.
 	OnUIChange func(mode string) error
+	// OnProvidersChange hot-rewires live clients and role consumers whenever
+	// providers or role bindings change via /provider or /setmodel.
+	OnProvidersChange func()
 }
 
 // MCPReporter exposes the state of the configured MCP servers. *mcp.Manager
@@ -199,11 +202,11 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, runPromoteCommand(c)
 	case "/hide-think":
 		c.Cfg.OllamaHideThink = true
-		fmt.Fprintln(c.Out, "Thinking blocks will be hidden from CLI output. Run /save to persist.")
+		fmt.Fprintf(c.Out, "Thinking blocks will be hidden from CLI output. %s\n", savePersistHint(c))
 		return true, false, nil
 	case "/show-think":
 		c.Cfg.OllamaHideThink = false
-		fmt.Fprintln(c.Out, "Thinking blocks will be shown in CLI output. Run /save to persist.")
+		fmt.Fprintf(c.Out, "Thinking blocks will be shown in CLI output. %s\n", savePersistHint(c))
 		return true, false, nil
 	case "/yes", "/allow_all":
 		enabled := true

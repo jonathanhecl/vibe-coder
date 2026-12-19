@@ -159,14 +159,14 @@ func runSkillsSet(c *Ctx, args []string) error {
 		c.Perm.SetReadOnlyRoots(skills.ReadOnlyDirs(c.Cfg))
 	}
 	if len(dirs) == 0 {
-		fmt.Fprintln(c.Out, "Skill folders cleared. Run /save to persist.")
+		fmt.Fprintf(c.Out, "Skill folders cleared. %s\n", savePersistHint(c))
 		return nil
 	}
 	fmt.Fprintf(c.Out, "Skill folders updated (%d):\n", len(dirs))
 	for _, d := range dirs {
 		fmt.Fprintf(c.Out, "  %s\n", abbrevHome(home, d))
 	}
-	fmt.Fprintf(c.Out, "Skills available: %d. Run /save to persist.\n", len(skills.Load(c.Cfg)))
+	fmt.Fprintf(c.Out, "Skills available: %d. %s\n", len(skills.Load(c.Cfg)), savePersistHint(c))
 	return nil
 }
 

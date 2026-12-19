@@ -2,10 +2,31 @@ package slash
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
+
+func saveConfigPath(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if path := strings.TrimSpace(cfg.ConfigFile); path != "" {
+		return path
+	}
+	if dir := strings.TrimSpace(cfg.ConfigDir); dir != "" {
+		return filepath.Join(dir, "vibe-coder.env")
+	}
+	return ""
+}
+
+func savePersistHint(c *Ctx) string {
+	if c != nil && c.Cfg != nil && c.Cfg.Isolated {
+		return "Run /save --global to persist globally (in isolated mode, /save only saves the session)."
+	}
+	return "Run /save to persist globally."
+}
 
 // runSaveCommand persists the model/thinking settings changed by /setmodel,
 // /provider, /sidecar, /decision, /think, and /hide-think so they apply on the next run.
@@ -47,8 +68,13 @@ func runSaveCommand(c *Ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	cfgPath := saveConfigPath(c.Cfg)
+	settingsLabel := "global settings"
+	if cfgPath != "" {
+		settingsLabel = fmt.Sprintf("global settings (%s)", cfgPath)
+	}
 	if c.Cfg.Temporal {
-		fmt.Fprintln(c.Out, "Saved settings. Temporal session not saved; run /promote to keep this conversation.")
+		fmt.Fprintf(c.Out, "Saved %s. Temporal session not saved; run /promote to keep this conversation.\n", settingsLabel)
 		return nil
 	}
 	hasMessages := c.Session != nil && c.Session.MessageCount() > 0
@@ -59,19 +85,19 @@ func runSaveCommand(c *Ctx, args []string) error {
 		}
 		switch {
 		case c.Cfg.Isolated && cwd != "":
-			fmt.Fprintf(c.Out, "Saved isolated session (%s), settings and soul to the config - still isolated in %s\n", c.Session.ID(), cwd)
+			fmt.Fprintf(c.Out, "Saved isolated session (%s) and %s (including soul) - still isolated in %s\n", c.Session.ID(), settingsLabel, cwd)
 		case c.Cfg.Isolated:
-			fmt.Fprintf(c.Out, "Saved isolated session (%s), settings and soul to the config - still isolated\n", c.Session.ID())
+			fmt.Fprintf(c.Out, "Saved isolated session (%s) and %s (including soul) - still isolated\n", c.Session.ID(), settingsLabel)
 		default:
-			fmt.Fprintf(c.Out, "Saved session (%s) and settings\n", c.Session.ID())
+			fmt.Fprintf(c.Out, "Saved session (%s) and %s.\n", c.Session.ID(), settingsLabel)
 		}
 		return nil
 	}
 	if c.Cfg.Isolated && cwd != "" {
-		fmt.Fprintf(c.Out, "Saved settings - isolated session has no messages yet, still isolated in %s\n", cwd)
+		fmt.Fprintf(c.Out, "Saved %s - isolated session has no messages yet, still isolated in %s\n", settingsLabel, cwd)
 		return nil
 	}
-	fmt.Fprintln(c.Out, "Saved settings")
+	fmt.Fprintf(c.Out, "Saved %s.\n", settingsLabel)
 	return nil
 }
 
@@ -87,7 +113,11 @@ func saveIsolatedOnly(c *Ctx) error {
 		}
 	}
 	cwd := strings.TrimSpace(c.Cfg.Cwd)
-	note := "Global settings untouched (use /save --global to persist them)."
+	cfgPath := saveConfigPath(c.Cfg)
+	note := "Session-only save; Global settings untouched. Run /save --global to save providers, models, and settings globally."
+	if cfgPath != "" {
+		note = fmt.Sprintf("Session-only save; Global settings untouched. Run /save --global to save providers, models, and settings globally (%s).", cfgPath)
+	}
 	saved := c.Session != nil && (hasMessages || hasSoul)
 	switch {
 	case saved && cwd != "":

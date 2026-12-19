@@ -710,7 +710,8 @@ func (a *Agent) truncationNote(rawBytes int) (note, hint string) {
 // arrived malformed. Oversized payloads (e.g. truncated 30KB Writes) are
 // skipped so they fail fast with chunking advice.
 func (a *Agent) tryRepairToolParams(ctx context.Context, tool tools.Tool, toolParams map[string]any, rawArgs, parseErr string) bool {
-	if a == nil || a.client == nil || a.cfg == nil || tool == nil || ctx.Err() != nil {
+	cli := a.getClient()
+	if a == nil || cli == nil || a.cfg == nil || tool == nil || ctx.Err() != nil {
 		return false
 	}
 	if strings.TrimSpace(a.cfg.Model) == "" || strings.TrimSpace(rawArgs) == "" || len(rawArgs) > maxConstrainedRepairBytes {
@@ -748,7 +749,7 @@ func (a *Agent) tryRepairToolParams(ctx context.Context, tool tools.Tool, toolPa
 	defer cancel()
 
 	a.ui.StartWaiting(fmt.Sprintf("repairing %s arguments with schema…", tool.Name()))
-	resp, err := a.client.ChatSync(repairCtx, ollama.ChatRequest{
+	resp, err := cli.ChatSync(repairCtx, ollama.ChatRequest{
 		Model: a.cfg.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: systemPrompt},

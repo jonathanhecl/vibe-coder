@@ -849,7 +849,7 @@ Slash commands are entered at the `>` prompt during an interactive session. On a
 
 ### Session
 
-- `/save` — persist settings to disk (and the current session when it is permanent); in an isolated run it keeps everything in the folder, and `--global` writes the settings and the soul to the shared config
+- `/save [--global]` — save settings globally to the config file (and the current session when permanent); in an isolated run `/save` is session-only and prints the exact `/save --global` command to persist providers, models, settings, and soul globally
 - `/soul` — show the current persona prompt
 - `/soul <texto>` — set a system-level persona (max 1024 characters) for this session
 - `/soul clear` — remove the persona

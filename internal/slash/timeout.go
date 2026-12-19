@@ -34,10 +34,10 @@ func runSetTimeoutCommand(c *Ctx, args []string) error {
 	}
 	c.Cfg.PermissionTimeout = parsed
 	if parsed < 0 {
-		fmt.Fprintln(c.Out, "Permission prompt timeout disabled: prompts wait until answered. Run /save to persist.")
+		fmt.Fprintf(c.Out, "Permission prompt timeout disabled: prompts wait until answered. %s\n", savePersistHint(c))
 		return nil
 	}
-	fmt.Fprintf(c.Out, "Permission prompt timeout set to: %s. Run /save to persist.\n", config.FormatPermissionTimeout(parsed))
+	fmt.Fprintf(c.Out, "Permission prompt timeout set to: %s. %s\n", config.FormatPermissionTimeout(parsed), savePersistHint(c))
 	return nil
 }
 

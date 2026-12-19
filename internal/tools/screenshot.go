@@ -34,8 +34,13 @@ func NewScreenshotTool(cfg *config.Config, client ollama.Client, pool *sidecar.P
 // SetVisionRole installs the optional vision-role describer, same routing
 // as DescribeImage.
 func (t *ScreenshotTool) SetVisionRole(d *visionrole.Describer) *ScreenshotTool {
-	t.router.visionRole = d
+	t.router.setVisionRole(d)
 	return t
+}
+
+// Rewire swaps the live vision-routing clients after a provider or role change.
+func (t *ScreenshotTool) Rewire(client ollama.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
+	t.router.rewire(client, pool, visionRole)
 }
 
 func (t *ScreenshotTool) Name() string { return "Screenshot" }

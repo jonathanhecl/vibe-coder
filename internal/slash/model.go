@@ -90,29 +90,17 @@ func printSidecarStatus(c *Ctx) {
 	}
 }
 
-// probeCapabilities asks /api/show for one model's capabilities and caches
-// them in the per-model maps, so a role switch reports the truth for that exact
-// tag instead of a stale snapshot (or a sibling tag). It is a no-op when the
-// client cannot inspect models or the probe fails, leaving the cached values
-// in place (unknown when absent).
-func probeCapabilities(c *Ctx, name string) {
+// probeCapabilities records capabilities reported for a model and asks the
+// target provider's /api/show endpoint when available so a role switch reports
+// the truth for that exact tag instead of a stale snapshot (or a sibling tag).
+// For the main role it also raises ContextWindow when the model reports a
+// larger context and the user did not set one explicitly.
+func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model ollama.Model) {
 	if c == nil || c.Cfg == nil {
 		return
 	}
-	name = strings.TrimSpace(name)
+	name := strings.TrimSpace(model.Name)
 	if name == "" {
-		return
-	}
-	inspector, ok := c.Models.(interface {
-		Show(context.Context, string) (ollama.Model, error)
-	})
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	info, err := inspector.Show(ctx, name)
-	if err != nil || !info.CapabilitiesKnown {
 		return
 	}
 	key := strings.ToLower(name)
@@ -125,9 +113,44 @@ func probeCapabilities(c *Ctx, name string) {
 	if c.Cfg.ToolsByModel == nil {
 		c.Cfg.ToolsByModel = map[string]bool{}
 	}
-	c.Cfg.VisionByModel[key] = info.SupportsVision()
-	c.Cfg.ThinkingByModel[key] = info.SupportsThinking()
-	c.Cfg.ToolsByModel[key] = info.SupportsTools()
+	if model.CapabilitiesKnown {
+		c.Cfg.VisionByModel[key] = model.SupportsVision()
+		c.Cfg.ThinkingByModel[key] = model.SupportsThinking()
+		c.Cfg.ToolsByModel[key] = model.SupportsTools()
+	}
+
+	type modelInspector interface {
+		Show(context.Context, string) (ollama.Model, error)
+	}
+	var inspector modelInspector
+	if config.NormalizeProviderName(provider.Name) == config.DefaultProviderName {
+		if ins, ok := c.DefaultLister.(modelInspector); ok {
+			inspector = ins
+		} else if ins, ok := c.Models.(modelInspector); ok {
+			inspector = ins
+		}
+	} else {
+		if ins, ok := c.providerClient(provider).(modelInspector); ok {
+			inspector = ins
+		}
+	}
+	if inspector == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := inspector.Show(ctx, name)
+	if err != nil {
+		return
+	}
+	if info.CapabilitiesKnown {
+		c.Cfg.VisionByModel[key] = info.SupportsVision()
+		c.Cfg.ThinkingByModel[key] = info.SupportsThinking()
+		c.Cfg.ToolsByModel[key] = info.SupportsTools()
+	}
+	if role == config.RoleMain && info.ContextLength > 0 {
+		config.ApplyDetectedContextWindow(c.Cfg, info.ContextLength)
+	}
 }
 
 func refreshToolsFlags(c *Ctx) {

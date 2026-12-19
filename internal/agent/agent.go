@@ -250,6 +250,27 @@ func New(
 	return a
 }
 
+// SetClient replaces the active main LLM client in-place (used when providers
+// or the main role change during a session).
+func (a *Agent) SetClient(client ollama.Client) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.client = client
+	a.mu.Unlock()
+}
+
+func (a *Agent) getClient() ollama.Client {
+	if a == nil {
+		return nil
+	}
+	a.mu.RLock()
+	cli := a.client
+	a.mu.RUnlock()
+	return cli
+}
+
 // SetDecider overrides the decision model decider.
 func (a *Agent) SetDecider(d decision.Decider) {
 	a.mu.Lock()
@@ -270,8 +291,12 @@ func (a *Agent) SetSidecar(p *sidecar.Pool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.side = p
-	if a.sess != nil && p != nil {
-		a.sess.SetSidecarClient(p.ChatClient())
+	if a.sess != nil {
+		if p != nil {
+			a.sess.SetSidecarClient(p.ChatClient())
+		} else {
+			a.sess.SetSidecarClient(nil)
+		}
 	}
 }
 

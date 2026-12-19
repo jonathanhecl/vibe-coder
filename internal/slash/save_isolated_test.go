@@ -96,3 +96,107 @@ func TestSaveInIsolatedSessionStaysInTheFolder(t *testing.T) {
 		t.Errorf("expected the message to say where the session stays isolated, got %q", out.String())
 	}
 }
+
+func TestSaveScopeMessages(t *testing.T) {
+	cases := []struct {
+		name     string
+		isolated bool
+		temporal bool
+		messages bool
+		cmd      string
+		wants    []string
+	}{
+		{
+			name:     "permanent with messages",
+			messages: true,
+			cmd:      "/save",
+			wants:    []string{"Saved session", "global settings", "cfg.env"},
+		},
+		{
+			name:  "permanent without messages",
+			cmd:   "/save",
+			wants: []string{"Saved global settings", "cfg.env"},
+		},
+		{
+			name:     "temporal",
+			temporal: true,
+			messages: true,
+			cmd:      "/save",
+			wants:    []string{"Saved global settings", "cfg.env", "Temporal session not saved"},
+		},
+		{
+			name:     "isolated session-only with messages",
+			isolated: true,
+			messages: true,
+			cmd:      "/save",
+			wants:    []string{"Saved isolated session", "Session-only save", "Global settings untouched", "/save --global", "cfg.env"},
+		},
+		{
+			name:     "isolated session-only empty",
+			isolated: true,
+			cmd:      "/save",
+			wants:    []string{"Isolated session has no messages yet", "Session-only save", "Global settings untouched", "/save --global", "cfg.env"},
+		},
+		{
+			name:     "isolated global with messages",
+			isolated: true,
+			messages: true,
+			cmd:      "/save --global",
+			wants:    []string{"Saved isolated session", "global settings", "cfg.env", "still isolated in"},
+		},
+		{
+			name:     "isolated global empty",
+			isolated: true,
+			cmd:      "/save --global",
+			wants:    []string{"Saved global settings", "cfg.env", "still isolated in"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			projectDir := t.TempDir()
+			sessionsDir := filepath.Join(home, "sessions")
+			if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(home, "cfg.env")
+			cfg := &config.Config{
+				Cwd:         projectDir,
+				ConfigDir:   home,
+				ConfigFile:  configPath,
+				SessionsDir: sessionsDir,
+				Isolated:    tc.isolated,
+				Temporal:    tc.temporal,
+				OllamaHost:  "http://localhost:11434",
+				Model:       "qwen3.5:4b",
+				Providers: map[string]config.Provider{
+					config.DefaultProviderName: {
+						Name:     config.DefaultProviderName,
+						Kind:     config.ProviderOllama,
+						Endpoint: "http://localhost:11434",
+					},
+				},
+				RoleModels: map[config.Role]config.RoleModel{
+					config.RoleMain: {Provider: config.DefaultProviderName, Model: "qwen3.5:4b"},
+				},
+			}
+			s := session.New(cfg)
+			if tc.messages {
+				s.AddUser("hello")
+			}
+			var out bytes.Buffer
+			ctx := &Ctx{Cfg: cfg, Session: s, Agent: &fakePlanAgent{}, Out: &out}
+
+			if _, _, err := Dispatch(ctx, tc.cmd); err != nil {
+				t.Fatalf("%s returned error: %v", tc.cmd, err)
+			}
+			got := out.String()
+			for _, want := range tc.wants {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s output missing %q: %q", tc.cmd, want, got)
+				}
+			}
+		})
+	}
+}

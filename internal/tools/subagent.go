@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -29,10 +30,22 @@ const (
 var subAgentInvokeRe = regexp.MustCompile(`(?is)<invoke[^>]*name=["']([A-Za-z0-9_:-]+)["'][^>]*>`)
 
 type SubAgentTool struct {
+	mu         sync.RWMutex
 	cfg        *config.Config
 	client     ollama.Client
 	fastClient ollama.Client
 	fastModel  string
+}
+
+// SetClient replaces the sub-agent's main LLM client in-place (used when the
+// main provider or role changes during a session).
+func (t *SubAgentTool) SetClient(c ollama.Client) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.client = c
+	t.mu.Unlock()
 }
 
 // SetFastClient configures the connection and model used for read-only
@@ -43,8 +56,10 @@ func (t *SubAgentTool) SetFastClient(c ollama.Client, model string) {
 	if t == nil {
 		return
 	}
+	t.mu.Lock()
 	t.fastClient = c
 	t.fastModel = strings.TrimSpace(model)
+	t.mu.Unlock()
 }
 
 type ParallelAgentsTool struct {
@@ -248,11 +263,15 @@ func (t *SubAgentTool) runOneTurn(root context.Context, userPrompt string) (stri
 }
 
 func (t *SubAgentTool) chat(ctx context.Context, messages []ollama.Message, readOnly bool, chatTools []ollama.ChatTool) (string, []subAgentCall, error) {
+	t.mu.RLock()
 	client := t.client
+	fastClient := t.fastClient
+	fastModel := t.fastModel
+	t.mu.RUnlock()
 	model, numCtx, numPredict, temperature := subAgentChatSettings(t.cfg)
-	if readOnly && t.fastClient != nil && t.fastModel != "" {
-		client = t.fastClient
-		model = t.fastModel
+	if readOnly && fastClient != nil && fastModel != "" {
+		client = fastClient
+		model = fastModel
 	}
 	if u, ok := client.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(model) {
 		chatTools = nil

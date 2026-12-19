@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
@@ -26,10 +27,32 @@ type visionInput struct {
 // vision role answers first; then the sidecar when it may see, so the main
 // model stays focused; then the main model itself; otherwise a clear error.
 type visionRouter struct {
+	mu         sync.RWMutex
 	cfg        *config.Config
 	client     ollama.Client
 	pool       *sidecar.Pool
 	visionRole *visionrole.Describer
+}
+
+func (r *visionRouter) rewire(client ollama.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
+	r.mu.Lock()
+	r.client = client
+	r.pool = pool
+	r.visionRole = visionRole
+	r.mu.Unlock()
+}
+
+func (r *visionRouter) setVisionRole(d *visionrole.Describer) {
+	r.mu.Lock()
+	r.visionRole = d
+	r.mu.Unlock()
+}
+
+func (r *visionRouter) snapshot() (ollama.Client, *sidecar.Pool, *visionrole.Describer) {
+	r.mu.RLock()
+	client, pool, vr := r.client, r.pool, r.visionRole
+	r.mu.RUnlock()
+	return client, pool, vr
 }
 
 // ask routes the image through the first capable model and returns the
@@ -38,14 +61,15 @@ func (r *visionRouter) ask(ctx context.Context, in visionInput, question string)
 	if strings.TrimSpace(question) == "" {
 		question = sidecar.DefaultDescribeQuestion
 	}
-	if r.visionRole.Enabled() {
-		name := r.visionRole.Model()
-		desc, err := r.describeWithRole(ctx, in, question)
+	client, pool, vr := r.snapshot()
+	if vr.Enabled() {
+		name := vr.Model()
+		desc, err := describeWithRole(ctx, vr, in, question)
 		if err == nil {
 			return name, desc, nil
 		}
-		if r.mainMaySee() {
-			descMain, errMain := r.describeWithMain(ctx, in, question)
+		if r.mainMaySeeClient(client) {
+			descMain, errMain := r.describeWithMainClient(ctx, client, in, question)
 			if errMain == nil {
 				return r.cfg.Model, descMain, nil
 			}
@@ -53,13 +77,13 @@ func (r *visionRouter) ask(ctx context.Context, in visionInput, question string)
 		}
 		return "", "", fmt.Errorf("vision role (%s) failed: %v", name, err)
 	}
-	if r.sidecarMaySee() {
-		desc, err := r.describeWithSidecar(ctx, in, question)
+	if r.sidecarMaySeePool(pool) {
+		desc, err := describeWithSidecar(ctx, pool, in, question)
 		if err == nil {
 			return r.cfg.SidecarTargetModel(), desc, nil
 		}
-		if r.mainMaySee() {
-			descMain, errMain := r.describeWithMain(ctx, in, question)
+		if r.mainMaySeeClient(client) {
+			descMain, errMain := r.describeWithMainClient(ctx, client, in, question)
 			if errMain == nil {
 				return r.cfg.Model, descMain, nil
 			}
@@ -67,8 +91,8 @@ func (r *visionRouter) ask(ctx context.Context, in visionInput, question string)
 		}
 		return "", "", fmt.Errorf("sidecar vision failed: %v", err)
 	}
-	if r.mainMaySee() {
-		desc, err := r.describeWithMain(ctx, in, question)
+	if r.mainMaySeeClient(client) {
+		desc, err := r.describeWithMainClient(ctx, client, in, question)
 		if err != nil {
 			return "", "", fmt.Errorf("vision failed: %v", err)
 		}
@@ -80,39 +104,39 @@ func (r *visionRouter) ask(ctx context.Context, in visionInput, question string)
 	return "", "", fmt.Errorf("neither the main model (%s) nor the sidecar (%s) has vision capability; bind one with /setmodel vision <number|name>", r.cfg.Model, r.cfg.SidecarTargetModel())
 }
 
-func (r *visionRouter) describeWithRole(ctx context.Context, in visionInput, question string) (string, error) {
+func describeWithRole(ctx context.Context, vr *visionrole.Describer, in visionInput, question string) (string, error) {
 	if in.path != "" {
-		return r.visionRole.Describe(ctx, in.path, question)
+		return vr.Describe(ctx, in.path, question)
 	}
-	return r.visionRole.DescribePayload(ctx, in.payload, in.label, question)
+	return vr.DescribePayload(ctx, in.payload, in.label, question)
 }
 
-func (r *visionRouter) describeWithSidecar(ctx context.Context, in visionInput, question string) (string, error) {
+func describeWithSidecar(ctx context.Context, pool *sidecar.Pool, in visionInput, question string) (string, error) {
 	if in.path != "" {
-		return r.pool.DescribeImage(ctx, in.path, question)
+		return pool.DescribeImage(ctx, in.path, question)
 	}
-	return r.pool.DescribePayload(ctx, in.payload, in.label, question)
+	return pool.DescribePayload(ctx, in.payload, in.label, question)
 }
 
-// sidecarMaySee reports whether the sidecar route is worth trying: enabled
+// sidecarMaySeePool reports whether the sidecar route is worth trying: enabled
 // and known-capable, or enabled with unknown capability (honest attempt).
-func (r *visionRouter) sidecarMaySee() bool {
-	if r == nil || r.cfg == nil || r.pool == nil || !r.pool.Enabled() || r.cfg.SidecarUsesMain() {
+func (r *visionRouter) sidecarMaySeePool(pool *sidecar.Pool) bool {
+	if r == nil || r.cfg == nil || pool == nil || !pool.Enabled() || r.cfg.SidecarUsesMain() {
 		return false
 	}
 	return r.cfg.SidecarVisionAvailable || !r.cfg.SidecarVisionKnown
 }
 
-func (r *visionRouter) mainMaySee() bool {
-	if r == nil || r.cfg == nil || r.client == nil {
+func (r *visionRouter) mainMaySeeClient(client ollama.Client) bool {
+	if r == nil || r.cfg == nil || client == nil {
 		return false
 	}
 	return r.cfg.VisionAvailable || !r.cfg.VisionKnown
 }
 
-// describeWithMain is the fallback when the sidecar cannot see: the main
+// describeWithMainClient is the fallback when the sidecar cannot see: the main
 // model looks itself. Timeouts mirror the sidecar call budget.
-func (r *visionRouter) describeWithMain(ctx context.Context, in visionInput, question string) (string, error) {
+func (r *visionRouter) describeWithMainClient(ctx context.Context, client ollama.Client, in visionInput, question string) (string, error) {
 	payload := in.payload
 	if in.path != "" {
 		encoded, err := vision.EncodeFile(in.path)
@@ -123,7 +147,7 @@ func (r *visionRouter) describeWithMain(ctx context.Context, in visionInput, que
 	}
 	callCtx, cancel := context.WithTimeout(ctx, sidecar.CallTimeout)
 	defer cancel()
-	resp, err := r.client.ChatSync(callCtx, ollama.ChatRequest{
+	resp, err := client.ChatSync(callCtx, ollama.ChatRequest{
 		Model: r.cfg.Model,
 		Messages: []ollama.Message{
 			{Role: "system", Content: sidecar.VisualSystemFor(question)},

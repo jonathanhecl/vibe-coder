@@ -2,6 +2,7 @@ package slash
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -488,5 +489,107 @@ func TestModelsCommandListsEveryProvider(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("output missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestProviderAndRoleCommandsInvokeOnProvidersChange(t *testing.T) {
+	ctx, _, out := newProviderTestCtx(t)
+	changes := 0
+	ctx.OnProvidersChange = func() { changes++ }
+
+	commands := []string{
+		"/provider add extra http://localhost:1234/v1",
+		"/provider extra endpoint http://localhost:1235/v1",
+		"/provider extra key sk-test",
+		"/provider extra kind ollama",
+		"/setmodel extra main coder:7b",
+		"/setmodel main off",
+		"/provider remove extra",
+	}
+	for _, cmd := range commands {
+		before := changes
+		out.Reset()
+		if _, _, err := Dispatch(ctx, cmd); err != nil {
+			t.Fatalf("%s error: %v", cmd, err)
+		}
+		if changes != before+1 {
+			t.Fatalf("command %q invoked OnProvidersChange %d times, want 1 (out=%q)", cmd, changes-before, out.String())
+		}
+	}
+}
+
+func TestProbeCapabilitiesUsesTargetProviderAndRaisesContextWindow(t *testing.T) {
+	showCalls := 0
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]any{
+					{"name": "target:14b", "capabilities": []string{"completion"}},
+				},
+			})
+		case "/api/show":
+			showCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"capabilities": []string{"completion", "tools", "vision", "thinking"},
+				"model_info":   map[string]any{"llama.context_length": 131072},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer targetSrv.Close()
+
+	ctx, cfg, _ := newProviderTestCtx(t)
+	staleCalled := false
+	ctx.Models = &fakeShowSpy{onShow: func() { staleCalled = true }}
+	addTestProvider(t, cfg, "remote", targetSrv.URL, config.ProviderOllama)
+
+	if _, _, err := Dispatch(ctx, "/setmodel remote main target:14b"); err != nil {
+		t.Fatalf("/setmodel failed: %v", err)
+	}
+	if staleCalled {
+		t.Fatal("probeCapabilities must not query stale c.Models for a named provider")
+	}
+	if showCalls != 1 {
+		t.Fatalf("expected target provider /api/show to be called once, got %d", showCalls)
+	}
+	if !cfg.VisionAvailable || !cfg.ThinkingSupported || !cfg.ToolsSupported {
+		t.Fatalf("expected live capabilities from target provider, got vision=%t thinking=%t tools=%t",
+			cfg.VisionAvailable, cfg.ThinkingSupported, cfg.ToolsSupported)
+	}
+	if cfg.ContextWindow != config.AutoContextCeiling {
+		t.Fatalf("expected ContextWindow raised to ceiling %d, got %d", config.AutoContextCeiling, cfg.ContextWindow)
+	}
+}
+
+type fakeShowSpy struct {
+	fakeModelLister
+	onShow func()
+}
+
+func (f *fakeShowSpy) Show(context.Context, string) (ollama.Model, error) {
+	if f.onShow != nil {
+		f.onShow()
+	}
+	return ollama.Model{}, errors.New("should not be called")
+}
+
+func TestPersistHintsRespectIsolatedMode(t *testing.T) {
+	ctx, cfg, out := newProviderTestCtx(t)
+	if _, _, err := Dispatch(ctx, "/provider add local http://localhost:11434"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Run /save to persist globally.") {
+		t.Fatalf("expected global save hint in normal mode, got %q", out.String())
+	}
+
+	cfg.Isolated = true
+	out.Reset()
+	if _, _, err := Dispatch(ctx, "/setmodel local main coder:7b"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Run /save --global to persist globally") {
+		t.Fatalf("expected /save --global hint in isolated mode, got %q", out.String())
 	}
 }

@@ -429,6 +429,15 @@ func runProviderCommand(c *Ctx, args []string) error {
 	}
 }
 
+// notifyProvidersChanged resets cached provider probes and invokes the
+// runtime rewire hook so provider and role edits take effect immediately.
+func (c *Ctx) notifyProvidersChanged() {
+	lastDecisionCheck = nil
+	if c != nil && c.OnProvidersChange != nil {
+		c.OnProvidersChange()
+	}
+}
+
 // addProviderCommand registers a new named provider.
 func addProviderCommand(c *Ctx, args []string) error {
 	if len(args) == 0 {
@@ -464,8 +473,9 @@ func addProviderCommand(c *Ctx, args []string) error {
 		return nil
 	}
 	p, _ := c.Cfg.Provider(name)
-	fmt.Fprintf(c.Out, "Provider %q added (%s, %s). Run /save to persist.\n", p.Name, p.Kind, p.Endpoint)
+	fmt.Fprintf(c.Out, "Provider %q added (%s, %s). %s\n", p.Name, p.Kind, p.Endpoint, savePersistHint(c))
 	c.maybePromptProviderKey(p)
+	c.notifyProvidersChanged()
 	return nil
 }
 
@@ -491,8 +501,9 @@ func setProviderEndpointCommand(c *Ctx, name string, args []string) error {
 		return nil
 	}
 	p, _ := c.Cfg.Provider(name)
-	fmt.Fprintf(c.Out, "Provider %q endpoint set to %s (%s). Run /save to persist.\n", p.Name, p.Endpoint, p.Kind)
+	fmt.Fprintf(c.Out, "Provider %q endpoint set to %s (%s). %s\n", p.Name, p.Endpoint, p.Kind, savePersistHint(c))
 	c.maybePromptProviderKey(p)
+	c.notifyProvidersChanged()
 	return nil
 }
 
@@ -525,7 +536,8 @@ func setProviderKeyCommand(c *Ctx, name string, args []string) error {
 		fmt.Fprintf(c.Out, "Could not store the API key: %v\n", err)
 		return nil
 	}
-	fmt.Fprintf(c.Out, "API key stored for %q. Run /save to persist.\n", name)
+	c.notifyProvidersChanged()
+	fmt.Fprintf(c.Out, "API key stored for %q. %s\n", name, savePersistHint(c))
 	return nil
 }
 
@@ -544,7 +556,8 @@ func setProviderKindCommand(c *Ctx, name string, args []string) error {
 		fmt.Fprintf(c.Out, "Could not set the kind for %q: %v\n", name, err)
 		return nil
 	}
-	fmt.Fprintf(c.Out, "Provider %q kind set to %s. Run /save to persist.\n", name, kind)
+	c.notifyProvidersChanged()
+	fmt.Fprintf(c.Out, "Provider %q kind set to %s. %s\n", name, kind, savePersistHint(c))
 	return nil
 }
 
@@ -614,7 +627,8 @@ func removeProviderCommand(c *Ctx, args []string) error {
 		fmt.Fprintf(c.Out, "Could not remove provider %q: %v\n", name, err)
 		return nil
 	}
-	fmt.Fprintf(c.Out, "Provider %q removed. Run /save to persist.\n", name)
+	c.notifyProvidersChanged()
+	fmt.Fprintf(c.Out, "Provider %q removed. %s\n", name, savePersistHint(c))
 	return nil
 }
 
@@ -671,7 +685,7 @@ func runModelsCommand(c *Ctx, args []string) error {
 		c.printModelSection(r.provider, r.models, r.err)
 	}
 	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; run /save to persist.")
+	fmt.Fprintf(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; %s\n", savePersistHint(c))
 	return nil
 }
 
@@ -687,7 +701,7 @@ func (c *Ctx) printProviderModels(name string) error {
 	c.printModelSection(provider, models, err)
 	if err == nil && len(models) > 0 {
 		fmt.Fprintln(c.Out)
-		fmt.Fprintln(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; run /save to persist.")
+		fmt.Fprintf(c.Out, "Assign a model with /setmodel <provider> <role> <number|name>; %s\n", savePersistHint(c))
 	}
 	return nil
 }
@@ -774,13 +788,14 @@ func (c *Ctx) applyRoleModel(provider config.Provider, role config.Role, model o
 	}
 	switch role {
 	case config.RoleMain, config.RoleSidecar:
-		probeCapabilities(c, name)
+		probeCapabilities(c, provider, role, model)
 		refreshCapabilityFlags(c, role, name)
 	}
 	if role == config.RoleSidecar {
 		c.Cfg.SidecarDisabled = false
 		c.Cfg.SidecarSkipSession = false
 	}
+	c.notifyProvidersChanged()
 	note := ""
 	switch status.Verdict {
 	case config.CapabilityUnverified:
@@ -788,7 +803,7 @@ func (c *Ctx) applyRoleModel(provider config.Provider, role config.Role, model o
 	case config.CapabilityOK:
 		note = fmt.Sprintf(" (%s capability verified)", status.Required)
 	}
-	fmt.Fprintf(c.Out, "%s role set to %s on %s%s. Run /save to persist.\n", role, name, provider.Name, note)
+	fmt.Fprintf(c.Out, "%s role set to %s on %s%s. %s\n", role, name, provider.Name, note, savePersistHint(c))
 	return nil
 }
 
@@ -880,11 +895,12 @@ func runSetModelCommand(c *Ctx, args []string) error {
 			c.Cfg.SidecarVisionAvailable = false
 			c.Cfg.SidecarVisionKnown = false
 		}
+		c.notifyProvidersChanged()
 		if role == config.RoleSidecar && c.Cfg.SidecarUsesMain() {
-			fmt.Fprintf(c.Out, "%s role cleared; work now runs on the main model %s. Run /save to persist.\n", role, c.Cfg.Model)
+			fmt.Fprintf(c.Out, "%s role cleared; work now runs on the main model %s. %s\n", role, c.Cfg.Model, savePersistHint(c))
 			return nil
 		}
-		fmt.Fprintf(c.Out, "%s role cleared. Run /save to persist.\n", role)
+		fmt.Fprintf(c.Out, "%s role cleared. %s\n", role, savePersistHint(c))
 		return nil
 	}
 	models, err := c.providerModels(context.Background(), provider)

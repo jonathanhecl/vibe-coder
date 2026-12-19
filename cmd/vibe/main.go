@@ -757,24 +757,16 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client olla
 // own. A 256k model would otherwise be used at 32k, but a local engine has to
 // allocate the KV cache for whatever num_ctx asks, so the automatic value stops
 // at a size that still fits a normal workstation. CONTEXT_WINDOW overrides it.
-const autoContextCeiling = 65536
+const autoContextCeiling = config.AutoContextCeiling
 
 // applyDetectedContext adopts the context window the model reports when the user
 // never chose one. It only ever raises the window, never lowers it, and stays
 // silent when the configured value is already at or above the detection.
 func applyDetectedContext(cfg *config.Config, detected int) {
-	if cfg == nil || detected <= 0 || cfg.ContextWindowExplicit {
+	previous, target, changed := config.ApplyDetectedContextWindow(cfg, detected)
+	if !changed {
 		return
 	}
-	target := detected
-	if target > autoContextCeiling {
-		target = autoContextCeiling
-	}
-	if target <= cfg.ContextWindow {
-		return
-	}
-	previous := cfg.ContextWindow
-	cfg.ContextWindow = target
 	logger.Infof("Context window raised %d -> %d from the model's reported context (%d); set CONTEXT_WINDOW to override",
 		previous, target, detected)
 }

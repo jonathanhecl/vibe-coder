@@ -65,7 +65,7 @@ func printSoulPersistHint(c *Ctx, cleared bool) {
 	case c.Cfg.Temporal:
 		fmt.Fprintln(c.Out, "Temporal run: the soul will not be persisted.")
 	case c.Cfg.Isolated:
-		fmt.Fprintln(c.Out, "It will be saved with this isolated session; run /save to write it now.")
+		fmt.Fprintln(c.Out, "It will be saved with this isolated session; run /save to write it now (or /save --global to also save it as the global default).")
 	default:
 		if cleared {
 			fmt.Fprintln(c.Out, "Run /save to remove the default from the config.")

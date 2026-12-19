@@ -705,7 +705,19 @@ func (c *Config) migrateRoleFromLegacy(role Role, keepProvider bool) {
 	model, endpoint, kindHint := c.legacyRoleFields(role)
 	model = strings.TrimSpace(model)
 	endpoint = strings.TrimSpace(endpoint)
+	legacyKey := strings.TrimSpace(c.legacyRoleAPIKey(role))
 	if model == "" && endpoint == "" {
+		if legacyKey != "" && keepProvider {
+			provider := NormalizeProviderName(c.RoleModels[role].Provider)
+			if provider == "" {
+				provider = DefaultProviderName
+			}
+			providers := c.ensureProviderMap()
+			if p, ok := providers[provider]; ok {
+				p.APIKey = legacyKey
+				providers[provider] = p
+			}
+		}
 		return
 	}
 	provider := DefaultProviderName
@@ -717,12 +729,33 @@ func (c *Config) migrateRoleFromLegacy(role Role, keepProvider bool) {
 	if endpoint != "" {
 		provider = c.providerForEndpoint(endpoint, kindHint)
 	}
+	if legacyKey != "" {
+		providers := c.ensureProviderMap()
+		if p, ok := providers[provider]; ok && (keepProvider || strings.TrimSpace(p.APIKey) == "") {
+			p.APIKey = legacyKey
+			providers[provider] = p
+		}
+	}
 	if model == "" {
 		// An endpoint without a model still records the provider.
 		c.RoleModels[role] = RoleModel{Provider: provider}
 		return
 	}
 	c.RoleModels[role] = RoleModel{Provider: provider, Model: model}
+}
+
+// legacyRoleAPIKey returns the legacy API key field associated with a role.
+func (c *Config) legacyRoleAPIKey(role Role) string {
+	switch role {
+	case RoleMain:
+		return c.ModelApiKey
+	case RoleSidecar:
+		return c.SidecarApiKey
+	case RoleDecision:
+		return c.DecisionAPIKey
+	default:
+		return ""
+	}
 }
 
 // legacyRoleFields returns the legacy flat fields that describe a role.
@@ -798,11 +831,11 @@ func (c *Config) syncLegacyFields() {
 		// keeps its own endpoint even when it speaks the Ollama protocol.
 		isDefault := provider.Name == DefaultProviderName
 
-		endpoint, apiKey := "", ""
+		endpoint := ""
+		apiKey := provider.APIKey
 		kind := ProviderOllama
 		if !isDefault {
 			endpoint = provider.Endpoint
-			apiKey = provider.APIKey
 			kind = provider.Kind
 		}
 
@@ -820,7 +853,9 @@ func (c *Config) syncLegacyFields() {
 		case RoleDecision:
 			c.DecisionModel = model
 			c.DecisionEndpoint = endpoint
-			if apiKey != "" {
+			if model == "" && strings.TrimSpace(binding.Provider) == "" {
+				c.DecisionAPIKey = ""
+			} else {
 				c.DecisionAPIKey = apiKey
 			}
 		}

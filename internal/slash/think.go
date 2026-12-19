@@ -31,7 +31,7 @@ func runThinkCommand(c *Ctx, args []string) error {
 		c.Cfg.OllamaNoThink = false
 	}
 	refreshThinkingFlags(c)
-	fmt.Fprintf(c.Out, "Thinking level set to: %s%s. Run /save to persist.\n", norm, thinkCapabilitySuffix(c))
+	fmt.Fprintf(c.Out, "Thinking level set to: %s%s. %s\n", norm, thinkCapabilitySuffix(c), savePersistHint(c))
 	return nil
 }
 

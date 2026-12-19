@@ -564,3 +564,88 @@ func TestUpsertProviderCreatesUpdatesAndKeepsKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultProviderAPIKeyPropagatesAndDecisionKeyClears(t *testing.T) {
+	tmp := t.TempDir()
+	configFile := filepath.Join(tmp, "vibe-coder.env")
+	clearRoleEnv(t)
+	t.Setenv("VIBE_CODER_CONFIG", configFile)
+	t.Setenv("VIBE_CODER_RAM_GB", "32")
+	writeConfigFile(t, configFile, `ROLE_MAIN_PROVIDER="ollama"`, `ROLE_MAIN_MODEL="qwen3.5:9b"`)
+
+	cfg, err := Load([]string{})
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if err := cfg.SetProviderAPIKey(DefaultProviderName, "k-ollama"); err != nil {
+		t.Fatalf("set ollama api key: %v", err)
+	}
+	if cfg.ModelApiKey != "k-ollama" {
+		t.Fatalf("expected default provider key to sync to ModelApiKey, got %q", cfg.ModelApiKey)
+	}
+	if err := SaveModelSettings(cfg); err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	reloaded, err := Load([]string{})
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if reloaded.ModelApiKey != "k-ollama" {
+		t.Fatalf("expected default provider key after reload, got %q", reloaded.ModelApiKey)
+	}
+
+	if err := reloaded.AddProvider(Provider{Name: "keyed", Endpoint: "https://keyed.example/v1", APIKey: "k-dec"}); err != nil {
+		t.Fatalf("add keyed provider: %v", err)
+	}
+	if err := reloaded.AddProvider(Provider{Name: "keyless", Endpoint: "https://keyless.example/v1"}); err != nil {
+		t.Fatalf("add keyless provider: %v", err)
+	}
+	if err := reloaded.SetRoleModel(RoleDecision, "keyed", "dec-1"); err != nil {
+		t.Fatalf("bind keyed decision: %v", err)
+	}
+	if reloaded.DecisionAPIKey != "k-dec" {
+		t.Fatalf("expected DecisionAPIKey k-dec, got %q", reloaded.DecisionAPIKey)
+	}
+	if err := reloaded.SetRoleModel(RoleDecision, "keyless", "dec-2"); err != nil {
+		t.Fatalf("bind keyless decision: %v", err)
+	}
+	if reloaded.DecisionAPIKey != "" {
+		t.Fatalf("expected DecisionAPIKey cleared for keyless provider, got %q", reloaded.DecisionAPIKey)
+	}
+	if err := reloaded.SetRoleModel(RoleDecision, "keyed", "dec-1"); err != nil {
+		t.Fatalf("rebind keyed decision: %v", err)
+	}
+	reloaded.ClearRole(RoleDecision)
+	if reloaded.DecisionAPIKey != "" {
+		t.Fatalf("expected DecisionAPIKey cleared after ClearRole, got %q", reloaded.DecisionAPIKey)
+	}
+}
+
+func TestEnvAPIKeyOverridesSurviveLoad(t *testing.T) {
+	tmp := t.TempDir()
+	configFile := filepath.Join(tmp, "vibe-coder.env")
+	clearRoleEnv(t)
+	t.Setenv("VIBE_CODER_CONFIG", configFile)
+	t.Setenv("VIBE_CODER_RAM_GB", "32")
+	t.Setenv("MODEL_API_KEY", "env-main-key")
+	t.Setenv("DECISION_API_KEY", "env-dec-key")
+	writeConfigFile(t, configFile,
+		`ROLE_MAIN_PROVIDER="ollama"`,
+		`ROLE_MAIN_MODEL="qwen3.5:9b"`,
+		`PROVIDER_DEC_KIND="openai"`,
+		`PROVIDER_DEC_ENDPOINT="https://dec.example/v1"`,
+		`ROLE_DECISION_PROVIDER="dec"`,
+		`ROLE_DECISION_MODEL="dec:latest"`,
+	)
+
+	cfg, err := Load([]string{})
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.ModelApiKey != "env-main-key" {
+		t.Fatalf("expected MODEL_API_KEY override to survive, got %q", cfg.ModelApiKey)
+	}
+	if cfg.DecisionAPIKey != "env-dec-key" {
+		t.Fatalf("expected DECISION_API_KEY override to survive, got %q", cfg.DecisionAPIKey)
+	}
+}

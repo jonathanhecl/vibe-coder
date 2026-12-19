@@ -25,7 +25,31 @@ const (
 	defaultKeepAliveMain = -1
 	// defaultKeepAliveWorker unloads a worker model after 5 idle minutes.
 	defaultKeepAliveWorker = 300
+	// AutoContextCeiling caps automatic context-window raises from model metadata
+	// so a local engine does not over-allocate KV cache when the user never chose
+	// a window explicitly.
+	AutoContextCeiling = 65536
 )
+
+// ApplyDetectedContextWindow raises cfg.ContextWindow toward detected (capped
+// at AutoContextCeiling) when the user did not set an explicit window. It never
+// lowers the window. It returns the previous and new values and whether it
+// changed.
+func ApplyDetectedContextWindow(cfg *Config, detected int) (previous, target int, changed bool) {
+	if cfg == nil || detected <= 0 || cfg.ContextWindowExplicit {
+		return 0, 0, false
+	}
+	target = detected
+	if target > AutoContextCeiling {
+		target = AutoContextCeiling
+	}
+	if target <= cfg.ContextWindow {
+		return 0, 0, false
+	}
+	previous = cfg.ContextWindow
+	cfg.ContextWindow = target
+	return previous, target, true
+}
 
 type Config struct {
 	OllamaHost   string

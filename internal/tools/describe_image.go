@@ -30,8 +30,13 @@ func NewDescribeImageTool(cfg *config.Config, client ollama.Client, pool *sideca
 // (the default) means no vision role is bound and routing falls back to the
 // sidecar and then the main model.
 func (t *DescribeImageTool) SetVisionRole(d *visionrole.Describer) *DescribeImageTool {
-	t.router.visionRole = d
+	t.router.setVisionRole(d)
 	return t
+}
+
+// Rewire swaps the live vision-routing clients after a provider or role change.
+func (t *DescribeImageTool) Rewire(client ollama.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
+	t.router.rewire(client, pool, visionRole)
 }
 
 func (t *DescribeImageTool) Name() string { return "DescribeImage" }

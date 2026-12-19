@@ -498,6 +498,18 @@ func (s *Session) ObservePromptUsage(estimated, actual int) {
 	s.calibrator.Observe(estimated, actual)
 }
 
+// ResetCalibration discards the learned token-estimate ratio, used when the
+// main provider or model changes mid-session so budgets recalibrate against
+// the new tokenizer.
+func (s *Session) ResetCalibration() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.calibrator = &TokenCalibrator{}
+	s.mu.Unlock()
+}
+
 // Touch marks the session as changed so the next Save rewrites it even when
 // the change lives outside the transcript (for example the soul, which is
 // carried in the isolated session metadata).
