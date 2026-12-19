@@ -17,6 +17,12 @@ func (a *Agent) isChecklistPaused() bool {
 	return a.checklistPaused
 }
 
+// ChecklistPaused reports whether leftover pending TODOs from an earlier turn
+// are paused while a newer user request runs.
+func (a *Agent) ChecklistPaused() bool {
+	return a.isChecklistPaused()
+}
+
 func (a *Agent) setChecklistPaused(paused bool) {
 	if a == nil {
 		return

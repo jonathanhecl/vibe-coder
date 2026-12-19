@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"context"
 	"testing"
 
+	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
@@ -23,22 +25,57 @@ func (p *priorityUI) TakePriorityQueuedPrompt() (string, bool) {
 
 func (p *priorityUI) EchoInjectedPrompt(text string) { p.echoed = text }
 
-func TestInjectPriorityPromptAddsUserMessage(t *testing.T) {
-	ui := &priorityUI{prompt: "cambia el color del footer"}
+func TestInjectPriorityPromptAddsUserMessageAndSyncsState(t *testing.T) {
+	ui := &priorityUI{prompt: "change the footer color"}
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
 	ag.SetUI(ui)
+	ag.mu.Lock()
+	ag.currentGoal = "old goal"
+	ag.runContextBlocks = []string{"[RAG Context]\n// stale.go:1-2\nold"}
+	ag.mu.Unlock()
+	ag.todoWriteTool().Store().Replace([]tools.TodoItem{
+		{ID: "1", Content: "create shortcut", Status: tools.TodoStatusPending},
+	})
 
-	if !ag.injectPriorityPrompt() {
+	if !ag.injectPriorityPrompt(context.Background()) {
 		t.Fatal("expected the pushed prompt to be injected")
 	}
-	if ui.echoed != "cambia el color del footer" {
+	if ui.echoed != "change the footer color" {
 		t.Fatalf("echoed = %q", ui.echoed)
 	}
 	msgs := ag.sess.Messages()
-	if len(msgs) != 1 || msgs[0].Role != "user" || msgs[0].Content != "cambia el color del footer" {
+	if len(msgs) != 1 || msgs[0].Role != "user" || msgs[0].Content != "change the footer color" {
 		t.Fatalf("messages = %#v", msgs)
 	}
-	if ag.injectPriorityPrompt() {
+	if got := ag.currentGoalSnapshot(); got != "change the footer color" {
+		t.Fatalf("currentGoal = %q, want %q", got, "change the footer color")
+	}
+	if got := ag.runContextNote(); got != "" {
+		t.Fatalf("expected stale runContextBlocks to clear on pushed prompt, got %q", got)
+	}
+	if !ag.ChecklistPaused() {
+		t.Fatal("expected leftover pending TODOs to pause when a new priority prompt arrives")
+	}
+	if ag.injectPriorityPrompt(context.Background()) {
 		t.Fatal("the pushed prompt should be consumed once")
+	}
+}
+
+func TestInjectPriorityPromptResetsCompletedTodos(t *testing.T) {
+	ui := &priorityUI{prompt: "remove the desktop shortcut"}
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
+	ag.SetUI(ui)
+	ag.todoWriteTool().Store().Replace([]tools.TodoItem{
+		{ID: "1", Content: "create desktop shortcut", Status: tools.TodoStatusCompleted},
+	})
+
+	if !ag.injectPriorityPrompt(context.Background()) {
+		t.Fatal("expected the pushed prompt to be injected")
+	}
+	if items := ag.todoWriteTool().Store().Snapshot(); len(items) != 0 {
+		t.Fatalf("expected completed TODOs to be cleared, got %#v", items)
+	}
+	if ag.ChecklistPaused() {
+		t.Fatal("completed TODOs must not set checklistPaused")
 	}
 }

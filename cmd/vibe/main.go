@@ -310,11 +310,6 @@ func main() {
 		exitWithError(err)
 	}
 	applyIsolatedPermissions(cfg, sess, perm)
-	if err := ag.SyncPagedContext(rootCtx); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to initialize paged context engine: %v\n", err)
-	} else if mode := ag.PagedMemoryMode(); mode != "classic" {
-		fmt.Fprintf(os.Stdout, "Experimental paged context engine enabled (mode=%s, db=%s).\n", mode, sess.VMemDBPath())
-	}
 	if resumed {
 		restoreSessionContexts(sess, ctxStore)
 		// Restore durable TODO/mission/notes state, but pause leftover work on
@@ -331,6 +326,13 @@ func main() {
 		if cfg.Isolated {
 			seedIsolatedPromptHistory(ui, sess)
 		}
+	}
+	// Sync paged context AFTER RestoreWorkState because RestoreWorkState calls
+	// ResetWorkState (which closes any previously opened vmem store).
+	if err := ag.SyncPagedContext(rootCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: failed to initialize paged context engine: %v\n", err)
+	} else if mode := ag.PagedMemoryMode(); mode != "classic" {
+		fmt.Fprintf(os.Stdout, "Experimental paged context engine enabled (mode=%s, db=%s).\n", mode, sess.VMemDBPath())
 	}
 	sess.SetPinnedContexts(ctxStore.Paths())
 	offlineModels := startupOfflineModels(rootCtx, cfg, client, sideClient, modelChecks, decisionCheckErr)

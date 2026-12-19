@@ -53,6 +53,14 @@ Release archives and generated notes are available on the
 
 ### Fixed
 
+- **Eliminated cross-turn TODO leaks, stale wire context, and edit-note role contradictions.**
+  - Starting a fresh user turn now clears completed (`0 pending`) `TodoWrite` checklists, hides `# Work Progress (durable)` when nothing is pending, and coerces `TodoWrite(merge=true)` to full replacement while a previous turn's checklist is paused so old pending items cannot merge back in and block the new turn.
+  - `/autocontinue` now respects `ChecklistPaused()`, preventing automatic resumption of an earlier paused checklist after a clean follow-up turn while keeping manual Enter resume intact.
+  - Mid-turn `/push` prompts now update `currentGoal`, clear stale `runContextBlocks`, ingest into paged memory, and pause or clear previous TODOs just like normal turns.
+  - `Write`/`Edit` completion notes (with line deltas) are now recorded inside the tool result observation instead of emitting a synthetic consecutive `role:"assistant"` `[runtime]` message; `recentCompletedFileRuntimeNotes` still reads legacy assistant notes for backward compatibility.
+  - Wire assembly now wraps `runContextNote()` and `runtimeStateNote()` together in a single trailing `[runtime_reminder]` envelope, drops stale `[RAG Context]` chunks for files edited during the turn, refreshes `[Paged memory recall]` instead of legacy `[Session memory]` when paged memory is active, and frames superseded compaction `Anchor` user messages as historical context on the wire without mutating saved transcripts.
+  - Moved `SyncPagedContext` after `RestoreWorkState` during startup so `--resume` no longer closes paged memory right after opening it.
+
 - **`/models` no longer shows another provider's models under `ollama`.** When the default `ollama` provider's endpoint was unreachable, the picker fell back to the main chat client, so a main model on an OpenAI-compatible provider (for example Refuseless) was listed under `Models on ollama`. The default provider now uses only its own lister and reports the listing error instead of borrowing models from the main provider.
 
 - **A redirected run no longer paints the live prompt footer.** `enablePromptCapture` only checked stdin, so with stdout as a pipe the capture could inject the input box and cursor escapes into the redirected file.

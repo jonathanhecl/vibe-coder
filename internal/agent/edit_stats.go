@@ -54,21 +54,25 @@ func newEditBaseline(path string) editBaseline {
 	return baseline
 }
 
-// report diffs the file against the baseline and hands the counts to the UI.
-// Nothing is reported when the baseline is unusable or the file did not change.
-func (b editBaseline) report(ui tui.UI) {
-	if !b.valid || ui == nil {
-		return
+// report diffs the file against the baseline, hands the counts to the UI, and
+// returns the line delta. Nothing is reported when the baseline is unusable or
+// the file did not change.
+func (b editBaseline) report(ui tui.UI) (added, removed int) {
+	if !b.valid {
+		return 0, 0
 	}
 	after, err := os.ReadFile(b.path)
 	if err != nil || len(after) > editStatsMaxBytes {
-		return
+		return 0, 0
 	}
-	added, removed := tools.LineDelta(b.data, string(after))
+	added, removed = tools.LineDelta(b.data, string(after))
 	if added == 0 && removed == 0 {
-		return
+		return 0, 0
 	}
-	if tracker, ok := ui.(tui.EditTracker); ok {
-		tracker.NoteFileEdit(b.path, added, removed)
+	if ui != nil {
+		if tracker, ok := ui.(tui.EditTracker); ok {
+			tracker.NoteFileEdit(b.path, added, removed)
+		}
 	}
+	return added, removed
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -114,6 +115,150 @@ func (a *Agent) runContextNote() string {
 		return ""
 	}
 	return strings.TrimSpace(strings.Join(blocks, "\n\n"))
+}
+
+// invalidateRunContextAfterEdit removes stale [RAG Context] chunks for a file
+// the agent just modified so the trailing runtime reminder never replays
+// pre-edit code back to the model during the rest of the turn.
+func (a *Agent) invalidateRunContextAfterEdit(editedPath string) {
+	if a == nil {
+		return
+	}
+	raw := strings.TrimSpace(editedPath)
+	if raw == "" {
+		return
+	}
+	normEdited := filepath.ToSlash(filepath.Clean(raw))
+	baseEdited := filepath.Base(normEdited)
+	if baseEdited == "." || baseEdited == "/" || baseEdited == "" {
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.runContextBlocks) == 0 {
+		return
+	}
+	updated := make([]string, 0, len(a.runContextBlocks))
+	changed := false
+	for _, block := range a.runContextBlocks {
+		trimmed := strings.TrimSpace(block)
+		if !strings.HasPrefix(trimmed, "[RAG Context]") {
+			updated = append(updated, block)
+			continue
+		}
+		filtered, dropped := dropEditedRAGChunks(trimmed, normEdited, baseEdited)
+		if dropped {
+			changed = true
+		}
+		if filtered != "" {
+			updated = append(updated, filtered)
+		}
+	}
+	if changed {
+		if len(updated) == 0 {
+			a.runContextBlocks = nil
+		} else {
+			a.runContextBlocks = updated
+		}
+	}
+}
+
+func dropEditedRAGChunks(block, normEdited, baseEdited string) (string, bool) {
+	lines := strings.Split(block, "\n")
+	if len(lines) <= 1 {
+		return block, false
+	}
+	header := lines[0]
+	var chunks [][]string
+	var cur []string
+	sawChunkHeader := false
+	for _, line := range lines[1:] {
+		if strings.HasPrefix(line, "// ") {
+			sawChunkHeader = true
+			if len(cur) > 0 {
+				chunks = append(chunks, cur)
+			}
+			cur = []string{line}
+			continue
+		}
+		if sawChunkHeader {
+			cur = append(cur, line)
+		}
+	}
+	if len(cur) > 0 {
+		chunks = append(chunks, cur)
+	}
+	if !sawChunkHeader {
+		if strings.Contains(block, normEdited) || strings.Contains(block, baseEdited) {
+			return "", true
+		}
+		return block, false
+	}
+	kept := make([][]string, 0, len(chunks))
+	dropped := false
+	for _, chunk := range chunks {
+		chunkPath := parseRAGChunkPath(chunk[0])
+		if ragChunkMatchesEdited(chunkPath, normEdited, baseEdited) {
+			dropped = true
+			continue
+		}
+		kept = append(kept, chunk)
+	}
+	if !dropped {
+		return block, false
+	}
+	if len(kept) == 0 {
+		return "", true
+	}
+	var b strings.Builder
+	b.WriteString(header)
+	for _, chunk := range kept {
+		b.WriteByte('\n')
+		b.WriteString(strings.Join(chunk, "\n"))
+	}
+	return strings.TrimSpace(b.String()), true
+}
+
+func parseRAGChunkPath(headerLine string) string {
+	path := strings.TrimSpace(strings.TrimPrefix(headerLine, "// "))
+	if idx := strings.LastIndex(path, ":"); idx > 0 {
+		suffix := path[idx+1:]
+		if strings.Contains(suffix, "-") || allDigits(suffix) {
+			path = path[:idx]
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(path))
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func ragChunkMatchesEdited(chunkPath, normEdited, baseEdited string) bool {
+	if chunkPath == "" || chunkPath == "." {
+		return false
+	}
+	if chunkPath == normEdited {
+		return true
+	}
+	if strings.HasSuffix(chunkPath, "/"+normEdited) || strings.HasSuffix(normEdited, "/"+chunkPath) {
+		return true
+	}
+	// If the edited path has no directory component (relative bare filename),
+	// match by basename as well.
+	if !strings.Contains(normEdited, "/") && filepath.Base(chunkPath) == baseEdited {
+		return true
+	}
+	return false
 }
 
 func (a *Agent) injectCompletedBackgroundTasks() {
@@ -238,17 +383,25 @@ func (a *Agent) refreshRecalledMemory(ctx context.Context) {
 	if goal == "" {
 		return
 	}
-	k := a.cfg.RAGTopK
-	if k <= 0 {
-		k = 3
+	var prefix, block string
+	if a.pagedContextActive() {
+		prefix = "[Paged memory recall]"
+		block = strings.TrimSpace(a.vmemAutoRecall(ctx, goal))
+	} else {
+		k := a.cfg.RAGTopK
+		if k <= 0 {
+			k = 3
+		}
+		prefix = "[Session memory]"
+		block = strings.TrimSpace(a.sess.Recall(ctx, goal, k))
 	}
-	block := strings.TrimSpace(a.sess.Recall(ctx, goal, k))
 	if block == "" {
 		return
 	}
 	updated := make([]string, 0, len(existing)+1)
 	for _, b := range existing {
-		if strings.HasPrefix(strings.TrimSpace(b), "[Session memory]") {
+		tb := strings.TrimSpace(b)
+		if strings.HasPrefix(tb, prefix) || (a.pagedContextActive() && strings.HasPrefix(tb, "[Session memory]")) {
 			continue
 		}
 		updated = append(updated, b)
@@ -352,19 +505,39 @@ func (a *Agent) recentCompletedFileRuntimeNotes(limit int) []string {
 	out := make([]string, 0, limit)
 	for i := len(msgs) - 1; i >= 0 && len(out) < limit; i-- {
 		m := msgs[i]
-		if m.Role != "assistant" {
+		if m.Role == "assistant" {
+			text := strings.TrimSpace(m.Content)
+			if !strings.HasPrefix(text, "[runtime] File written:") && !strings.HasPrefix(text, "[runtime] File updated:") {
+				continue
+			}
+			text = strings.TrimSpace(strings.TrimPrefix(text, "[runtime] "))
+			out = append(out, text)
 			continue
 		}
-		text := strings.TrimSpace(m.Content)
-		if !strings.HasPrefix(text, "[runtime] File written:") && !strings.HasPrefix(text, "[runtime] File updated:") {
+		if m.Role == "tool" && (m.ToolName == "Write" || m.ToolName == "Edit") {
+			if note := extractFileEditCompletionLine(m.Content); note != "" {
+				out = append(out, note)
+			}
 			continue
 		}
-		text = strings.TrimPrefix(text, "[runtime] ")
-		text = strings.TrimSpace(text)
-		out = append(out, text)
+		if m.Role == "user" && (strings.HasPrefix(m.Content, "[tool_result name=Write]") || strings.HasPrefix(m.Content, "[tool_result name=Edit]")) {
+			if note := extractFileEditCompletionLine(m.Content); note != "" {
+				out = append(out, note)
+			}
+		}
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
 	return out
+}
+
+func extractFileEditCompletionLine(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "File written:") || strings.HasPrefix(t, "File updated:") {
+			return t
+		}
+	}
+	return ""
 }

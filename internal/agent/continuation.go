@@ -52,6 +52,12 @@ func shouldSkipForGoalExtraction(c string) bool {
 	if strings.HasPrefix(c, "[Session memory]") {
 		return true
 	}
+	if strings.HasPrefix(c, "[Paged memory recall]") {
+		return true
+	}
+	if strings.HasPrefix(c, "[Earlier user request") {
+		return true
+	}
 	if strings.HasPrefix(c, "[System Note]") {
 		return true
 	}

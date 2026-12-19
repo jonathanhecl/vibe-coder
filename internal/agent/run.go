@@ -136,6 +136,12 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 		a.setChecklistPaused(true)
 	} else {
 		a.setChecklistPaused(false)
+		if tw := a.todoWriteTool(); tw != nil && len(tw.Store().Snapshot()) > 0 {
+			tw.Store().Reset()
+			if a.ui != nil {
+				a.ui.ShowTodos(nil)
+			}
+		}
 	}
 	// Keep permission mode in sync with the mission at the start of every turn
 	// so unattended approval can never leak into a non-mission run.
@@ -168,7 +174,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 		// so they never reach the model as a prompt. A prompt pushed with
 		// /push N then jumps the queue before the next model call.
 		a.runQueuedCommands()
-		a.injectPriorityPrompt()
+		a.injectPriorityPrompt(ctx)
 		if wantsTool {
 			tool := a.reg.Get(toolName)
 			if tool == nil {

@@ -165,6 +165,16 @@ func TestAgentSyncPagedContextFromConfigAndResetWorkState(t *testing.T) {
 	if a.pagedContextActive() {
 		t.Fatal("ResetWorkState must close active vmem runtime")
 	}
+
+	// Simulate resume ordering: RestoreWorkState first, then SyncPagedContext.
+	a.sess.SetContextEngine("paged-pull")
+	a.RestoreWorkState(nil)
+	if err := a.SyncPagedContext(ctx); err != nil {
+		t.Fatalf("SyncPagedContext after RestoreWorkState: %v", err)
+	}
+	if !a.pagedContextActive() || a.PagedMemoryMode() != "pull" {
+		t.Fatalf("expected paged memory active in pull mode after RestoreWorkState + SyncPagedContext, got active=%t mode=%q", a.pagedContextActive(), a.PagedMemoryMode())
+	}
 }
 
 func TestAgentHybridSkipsSelfEchoBeforeConsolidationAndPicksUpLateSidecar(t *testing.T) {

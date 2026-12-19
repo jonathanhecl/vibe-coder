@@ -48,15 +48,13 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 	budget := a.computeBudget(systemPrompt)
 	if len(hist) == 0 {
 		// A restored checkpoint can be the only context (no transcript yet).
-		// Keep the continuation directive and current state on the wire even
-		// when there is no stored user turn to append them after.
-		if ctxNote := a.runContextNote(); ctxNote != "" {
-			out = append(out, ollama.Message{Role: "user", Content: ctxNote})
-		}
-		if note := a.runtimeStateNote(); note != "" {
+		// Keep the continuation directive and current state on the wire inside
+		// a single runtime_reminder envelope even when there is no stored user
+		// turn to append them after.
+		if combined := a.combinedRuntimeTail(); combined != "" {
 			out = append(out, ollama.Message{
 				Role:    "user",
-				Content: session.RuntimeReminderPrefix + "\n" + note + "\n[/runtime_reminder]",
+				Content: session.RuntimeReminderPrefix + "\n" + combined + "\n[/runtime_reminder]",
 			})
 		}
 		out = a.fitWireBudget(out, budget, &stats)
@@ -108,22 +106,14 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 	// only here, at send time. The transcript keeps the cheap text form.
 	a.setLastImage(out)
 	out = scrubPastedImagePaths(a.resolveOutgoingImages(ctx, out))
-	// Additive per-run context (RAG and recalled session memory) rides on the
-	// wire for the active Run without polluting the stored session transcript.
-	if ctxNote := a.runContextNote(); ctxNote != "" {
+	// Additive per-run context (RAG and recalled session memory) and the
+	// ephemeral runtime-state note ride together in a single trailing
+	// [runtime_reminder] envelope so they never appear as a fresh plain user
+	// prompt, never accumulate, and never invalidate the prefix KV cache.
+	if combined := a.combinedRuntimeTail(); combined != "" {
 		out = append(out, ollama.Message{
 			Role:    "user",
-			Content: ctxNote,
-		})
-	}
-	// The ephemeral runtime-state note rides at the tail of the window so it
-	// is always fresh: durable progress and mission turn counts change every
-	// iteration, and pinning them inside the system prompt would bust the
-	// KV cache. It is never stored in the session transcript.
-	if note := a.runtimeStateNote(); note != "" {
-		out = append(out, ollama.Message{
-			Role:    "user",
-			Content: session.RuntimeReminderPrefix + "\n" + note + "\n[/runtime_reminder]",
+			Content: session.RuntimeReminderPrefix + "\n" + combined + "\n[/runtime_reminder]",
 		})
 	}
 	out = a.fitWireBudget(out, budget, &stats)
@@ -178,15 +168,68 @@ func (a *Agent) windowStartForBudget(hist []session.Message, limitTokens int) in
 	return start
 }
 
+// combinedRuntimeTail joins the ephemeral per-run context note and the live
+// runtime state note for the single trailing [runtime_reminder] wire message.
+func (a *Agent) combinedRuntimeTail() string {
+	ctxNote := a.runContextNote()
+	stateNote := a.runtimeStateNote()
+	switch {
+	case ctxNote != "" && stateNote != "":
+		return ctxNote + "\n\n" + stateNote
+	case ctxNote != "":
+		return ctxNote
+	default:
+		return stateNote
+	}
+}
+
+// earlierUserAnchorPrefix frames a compaction-preserved Anchor message on the
+// wire when a newer substantive user message exists later in the window.
+const earlierUserAnchorPrefix = "[Earlier user request — historical context; later user instructions take precedence]\n"
+
+func isSubstantiveUserWireText(c string) bool {
+	c = strings.TrimSpace(c)
+	if c == "" {
+		return false
+	}
+	return !(strings.HasPrefix(c, "[tool_result") ||
+		strings.HasPrefix(c, session.RuntimeReminderPrefix) ||
+		strings.HasPrefix(c, "[Earlier conversation summary]") ||
+		strings.HasPrefix(c, "[Earlier user request") ||
+		strings.HasPrefix(c, "[RAG Context]") ||
+		strings.HasPrefix(c, "[Session memory]") ||
+		strings.HasPrefix(c, "[Paged memory recall]") ||
+		strings.HasPrefix(c, "[System Note]") ||
+		strings.HasPrefix(c, missionPromptPrefix) ||
+		strings.HasPrefix(c, capPromptPrefix) ||
+		strings.HasPrefix(c, session.ConfirmedChoicesAnchorPrefix) ||
+		isContinuationMessage(c))
+}
+
+// lastSubstantiveUserIndex returns the highest index >= start whose message is
+// a substantive user instruction, or -1 if none exists in hist[start:].
+func lastSubstantiveUserIndex(hist []session.Message, start int) int {
+	for i := len(hist) - 1; i >= start; i-- {
+		if hist[i].Role == "user" && isSubstantiveUserWireText(hist[i].Content) {
+			return i
+		}
+	}
+	return -1
+}
+
 // windowForWire converts the transcript suffix [start:] into valid wire
 // history. Orphaned tool results (their assistant tool_calls fell outside the
-// cut) become user observation envelopes, and when the trimmed window carries
-// no user-role message at all it is re-anchored on the original request.
+// cut) become user observation envelopes, superseded Anchor user messages are
+// framed as historical context on the wire without mutating storage, and when
+// the trimmed window carries no user-role message at all it is re-anchored on
+// the original request.
 func windowForWire(hist []session.Message, start int) []ollama.Message {
+	latestSubstantive := lastSubstantiveUserIndex(hist, start)
 	window := make([]ollama.Message, 0, len(hist)-start)
 	pendingToolResults := 0
 	for i := start; i < len(hist); i++ {
 		m := hist[i]
+		content := m.Content
 		switch m.Role {
 		case "tool":
 			if pendingToolResults <= 0 {
@@ -201,12 +244,16 @@ func windowForWire(hist []session.Message, start int) []ollama.Message {
 			pendingToolResults = len(m.ToolCalls)
 		case "user":
 			pendingToolResults = 0
+			if m.Anchor && latestSubstantive > i &&
+				!strings.HasPrefix(strings.TrimSpace(m.Content), session.ConfirmedChoicesAnchorPrefix) {
+				content = earlierUserAnchorPrefix + m.Content
+			}
 		default:
 			continue
 		}
 		window = append(window, ollama.Message{
 			Role:      m.Role,
-			Content:   m.Content,
+			Content:   content,
 			ToolCalls: m.ToolCalls,
 			ToolName:  m.ToolName,
 		})
@@ -246,16 +293,7 @@ func transcriptUserAnchor(hist []session.Message) string {
 		if fallback == "" {
 			fallback = c
 		}
-		if strings.HasPrefix(c, "[tool_result") ||
-			strings.HasPrefix(c, session.RuntimeReminderPrefix) ||
-			strings.HasPrefix(c, "[Earlier conversation summary]") ||
-			strings.HasPrefix(c, "[RAG Context]") ||
-			strings.HasPrefix(c, "[Session memory]") ||
-			strings.HasPrefix(c, "[System Note]") ||
-			strings.HasPrefix(c, missionPromptPrefix) ||
-			strings.HasPrefix(c, capPromptPrefix) ||
-			strings.HasPrefix(c, "[Confirmed user choices") ||
-			isContinuationMessage(c) {
+		if !isSubstantiveUserWireText(c) {
 			continue
 		}
 		return clipAnchor(c)

@@ -42,7 +42,7 @@ func (a *Agent) progressPromptBlock() string {
 		}
 	}
 
-	if total == 0 {
+	if total == 0 || pending == 0 {
 		return ""
 	}
 

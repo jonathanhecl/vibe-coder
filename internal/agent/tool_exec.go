@@ -152,13 +152,29 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 		}
 	}
 	if !cacheHit {
-		result = tool.Execute(tools.WithExecutor(ctx, a.executeDelegatedTool), toolParams)
+		execParams := toolParams
+		if !mode.skipSessionRecord && toolName == "TodoWrite" && a.isChecklistPaused() {
+			// Starting a checklist during a new turn replaces the paused list
+			// instead of merging with and resurrecting unfinished items from an
+			// earlier turn.
+			copied := make(map[string]any, len(toolParams)+1)
+			for k, v := range toolParams {
+				copied[k] = v
+			}
+			if merge, _ := copied["merge"].(bool); merge {
+				logger.Infof("TodoWrite: coercing merge=false while previous checklist is paused")
+			}
+			copied["merge"] = false
+			execParams = copied
+		}
+		result = tool.Execute(tools.WithExecutor(ctx, a.executeDelegatedTool), execParams)
 	}
 	if result.IsError && !strings.Contains(result.Output, "attempted args") {
 		if summary := tools.AttemptedArgsSummary(toolParams); summary != "" {
 			result.Output += "\n" + summary
 		}
 	}
+	editAdded, editRemoved := 0, 0
 	if toolName == "Write" || toolName == "Edit" {
 		var checkpointErr error
 		if result.IsError {
@@ -177,7 +193,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 		if !result.IsError {
 			// Count the change only after the tool succeeded: a rejected or
 			// failed edit never touched the file.
-			baseline.report(a.ui)
+			editAdded, editRemoved = baseline.report(a.ui)
 		}
 	}
 	logger.Infof("Tool %s Execute completed. is_error=%t, output_len=%d", toolName, result.IsError, len(result.Output))
@@ -213,7 +229,20 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 		a.setChecklistPaused(false)
 	}
 	if !mode.skipSessionRecord {
-		a.recordToolObservation(ctx, toolName, result.Output, result.HintsForModel, mode.structured)
+		obsOutput := result.Output
+		if !result.IsError {
+			if note := fileEditCompletionNote(toolName, toolParams); note != "" {
+				if editAdded > 0 || editRemoved > 0 {
+					note = strings.TrimSuffix(note, ".") + fmt.Sprintf(" (+%d -%d).", editAdded, editRemoved)
+				}
+				if strings.TrimSpace(obsOutput) == "" {
+					obsOutput = note
+				} else {
+					obsOutput = strings.TrimRight(obsOutput, "\n") + "\n" + note
+				}
+			}
+		}
+		a.recordToolObservation(ctx, toolName, obsOutput, result.HintsForModel, mode.structured)
 		a.vmemIngestToolResult(ctx, toolName, toolParams, result.Output, result.IsError)
 		if toolName == "Read" && !result.IsError && !cacheHit {
 			a.rememberReadResult(toolParams, result.Output, a.sess.MessageCount()-1)
@@ -242,15 +271,9 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 		}
 	}
 
-	if !mode.skipSessionRecord && !result.IsError {
-		if note := fileEditCompletionNote(toolName, toolParams); note != "" {
-			queueOrRun(func() {
-				a.sess.AddSystemNote(note)
-			})
-		}
-	}
 	if !result.IsError && (toolName == "Write" || toolName == "Edit") {
 		a.invalidateReadCache(asString(toolParams["file_path"]))
+		a.invalidateRunContextAfterEdit(asString(toolParams["file_path"]))
 		if w := a.getWatcher(); w != nil {
 			w.RefreshSnapshot()
 		}

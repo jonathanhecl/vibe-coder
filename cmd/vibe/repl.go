@@ -297,6 +297,8 @@ func autoContinueStopReason(ag *agent.Agent, err error) string {
 		return "the goal is paused waiting for your input"
 	case ag.StaleChecklist(time.Now()):
 		return "the checklist needs review before it can continue"
+	case ag.ChecklistPaused():
+		return "an earlier checklist is paused; press Enter to resume it"
 	case agent.IsTurnCancelledErr(err):
 		return "the turn was cancelled"
 	case err == nil && !ag.CanResume():
@@ -328,6 +330,11 @@ func autoContinueEligible(ag *agent.Agent, err error) bool {
 	// A leftover checklist from an earlier session needs review first, and the
 	// interactive path asks about it. An unattended loop must not bypass that.
 	if ag.StaleChecklist(time.Now()) {
+		return false
+	}
+	// A checklist paused by a newer user request must not be resumed
+	// automatically when that request finishes cleanly.
+	if ag.ChecklistPaused() {
 		return false
 	}
 	switch {

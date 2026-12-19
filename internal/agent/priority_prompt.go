@@ -1,6 +1,9 @@
 package agent
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // priorityPromptSource is implemented by a UI that can hand the agent a prompt
 // the user pushed with /push N. Kept local so alternate UIs and test fakes stay
@@ -20,7 +23,7 @@ type priorityPromptEchoer interface {
 // after a tool call or a thinking block closes and before the next model call.
 // A new user instruction also resets the per-turn anti-loop guards, because the
 // model is answering a different request now.
-func (a *Agent) injectPriorityPrompt() bool {
+func (a *Agent) injectPriorityPrompt(ctx context.Context) bool {
 	if a == nil || a.ui == nil || a.sess == nil {
 		return false
 	}
@@ -40,6 +43,26 @@ func (a *Agent) injectPriorityPrompt() bool {
 		echoer.EchoInjectedPrompt(text)
 	}
 	a.sess.AddUser(text)
+	a.vmemIngestUserTurn(ctx, text)
+	if !isContinuationMessage(text) {
+		a.mu.Lock()
+		a.currentGoal = text
+		a.runContextBlocks = nil
+		a.mu.Unlock()
+		if !a.MissionActive() {
+			if a.hasPendingTodos() {
+				a.setChecklistPaused(true)
+			} else {
+				a.setChecklistPaused(false)
+				if tw := a.todoWriteTool(); tw != nil && len(tw.Store().Snapshot()) > 0 {
+					tw.Store().Reset()
+					if a.ui != nil {
+						a.ui.ShowTodos(nil)
+					}
+				}
+			}
+		}
+	}
 	a.noProgress.reset()
 	a.replyRepeat.reset()
 	a.inspection.reset()

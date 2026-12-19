@@ -293,3 +293,25 @@ func TestAutoContinueStopReason(t *testing.T) {
 		t.Fatalf("hard error reason = %q", got)
 	}
 }
+
+func TestAutoContinueSkipsPausedChecklistAfterCleanTurn(t *testing.T) {
+	ag, tw, _, _, _ := newAutoContinueAgent(t, &textTurnClient{}, true)
+	seedPendingTodo(t, tw)
+
+	// Simulate a clean follow-up turn that pauses Turn 1's leftover TODOs.
+	if err := ag.Run(context.Background(), "remove the desktop shortcut"); err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if !ag.ChecklistPaused() {
+		t.Fatal("expected leftover checklist to be paused after a new user prompt")
+	}
+	if !ag.CanResume() {
+		t.Fatal("expected manual Enter resume to remain available")
+	}
+	if autoContinueEligible(ag, nil) {
+		t.Fatal("auto-continue must not resume a paused Turn-1 checklist after a clean turn")
+	}
+	if got := autoContinueStopReason(ag, nil); !strings.Contains(got, "paused") {
+		t.Fatalf("expected paused stop reason, got %q", got)
+	}
+}
