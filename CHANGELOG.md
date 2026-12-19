@@ -53,6 +53,8 @@ Release archives and generated notes are available on the
 
 ### Fixed
 
+- **Bound `decision` role now displays `[provider] model` instead of the provider endpoint URL.** `roleRow` previously overwrote the Decision row with `cfg.DecisionEndpoint` even when a provider and model were bound (because `syncLegacyFields` copies a named provider's endpoint into `DecisionEndpoint` for runtime requests). Both `/status` and the startup banner now render `[provider] model` consistently with every other role, while standalone endpoint-only System One servers still show their endpoint URL.
+
 - **Eliminated cross-turn TODO leaks, stale wire context, and edit-note role contradictions.**
   - Starting a fresh user turn now clears completed (`0 pending`) `TodoWrite` checklists, hides `# Work Progress (durable)` when nothing is pending, and coerces `TodoWrite(merge=true)` to full replacement while a previous turn's checklist is paused so old pending items cannot merge back in and block the new turn.
   - `/autocontinue` now respects `ChecklistPaused()`, preventing automatic resumption of an earlier paused checklist after a clean follow-up turn while keeping manual Enter resume intact.

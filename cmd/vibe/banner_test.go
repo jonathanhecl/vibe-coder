@@ -172,6 +172,40 @@ func TestBannerRowsDecisionEndpoint(t *testing.T) {
 	}
 }
 
+func TestBannerRowsBoundDecisionOnNamedProvider(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{
+		Model:       "llama3.2:3b",
+		AssistedYes: true,
+		OllamaHost:  "http://localhost:11434",
+	}
+	if err := cfg.AddProvider(config.Provider{
+		Name:     "local",
+		Kind:     config.ProviderOllama,
+		Endpoint: "http://127.0.0.1:11434",
+	}); err != nil {
+		t.Fatalf("AddProvider: %v", err)
+	}
+	if err := cfg.SetRoleModel(config.RoleDecision, "local", "d3:2b"); err != nil {
+		t.Fatalf("SetRoleModel: %v", err)
+	}
+
+	rows := bannerRows(cfg, "session-123", false)
+	if got := bannerRowPlain(t, rows, "Decision"); got != "[local] d3:2b (assisted enabled)" {
+		t.Fatalf("Decision row = %q, want %q", got, "[local] d3:2b (assisted enabled)")
+	}
+
+	st := tui.NewStyleForTest(true)
+	styled := startupBanner(cfg, "session-123", false, st, nil)
+	if !strings.Contains(styled, st.ProviderModel("local", "d3:2b")) {
+		t.Fatalf("expected styled [local] d3:2b in banner, got:\n%s", styled)
+	}
+	if strings.Contains(styled, "http://127.0.0.1:11434") {
+		t.Fatalf("did not expect raw endpoint in styled banner, got:\n%s", styled)
+	}
+}
+
 func TestBannerRowsNilConfig(t *testing.T) {
 	t.Parallel()
 

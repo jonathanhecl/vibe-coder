@@ -126,7 +126,10 @@ func roleRow(cfg *config.Config, role config.Role) Row {
 			return base(st) + "  " + st.CapabilityTag(config.CapabilityVision)
 		}
 	}
-	if role == config.RoleDecision && cfg != nil {
+	// Only show the raw endpoint when the decision role points at a standalone
+	// System One server without a bound model; a bound provider/model keeps its
+	// "[provider] model" shape like every other role.
+	if role == config.RoleDecision && cfg != nil && !status.Bound {
 		if endpoint := strings.TrimSpace(cfg.DecisionEndpoint); endpoint != "" {
 			row.Plain = endpoint
 			row.Render = func(st Style) string { return st.BrightWhite(endpoint) }

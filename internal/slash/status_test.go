@@ -204,3 +204,35 @@ func TestStatusShowsHiddenThinkingAndUI(t *testing.T) {
 		t.Fatalf("expected hidden-thinking line, got %q", rendered)
 	}
 }
+
+func TestStatusShowsBoundDecisionProviderAndModel(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		Model:         "llama3.2:3b",
+		ContextWindow: 32768,
+		Cwd:           tmp,
+		SessionsDir:   tmp,
+	}
+	if err := cfg.AddProvider(config.Provider{
+		Name:     "local",
+		Kind:     config.ProviderOllama,
+		Endpoint: "http://127.0.0.1:11434",
+	}); err != nil {
+		t.Fatalf("AddProvider: %v", err)
+	}
+	if err := cfg.SetRoleModel(config.RoleDecision, "local", "d3:2b"); err != nil {
+		t.Fatalf("SetRoleModel: %v", err)
+	}
+	s := session.New(cfg)
+	out := &bytes.Buffer{}
+	ctx := &Ctx{Cfg: cfg, Session: s, Agent: &fakePlanAgent{}, Out: out}
+
+	writeStatus(ctx, tui.NewStyleForTest(false))
+	rendered := out.String()
+	if !strings.Contains(rendered, "Decision: [local] d3:2b") {
+		t.Fatalf("expected bound decision provider and model in status, got %q", rendered)
+	}
+	if strings.Contains(rendered, "http://127.0.0.1:11434") {
+		t.Fatalf("did not expect raw decision endpoint in status, got %q", rendered)
+	}
+}
