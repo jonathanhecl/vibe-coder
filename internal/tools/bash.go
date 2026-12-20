@@ -120,6 +120,9 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) Result {
 		cmd = exec.CommandContext(cmdCtx, "sh", "-c", command)
 	}
 	cmd.Env = safety.CleanEnv()
+	configureProcessGroup(cmd)
+	// Bound Wait even if a surviving child keeps the output pipes open.
+	cmd.WaitDelay = 2 * time.Second
 	// stdout and stderr go to separate buffers: the tool needs to know whether
 	// the command printed usable output to stdout or only its own failure
 	// message to stderr. Two distinct writers also keep os/exec from copying

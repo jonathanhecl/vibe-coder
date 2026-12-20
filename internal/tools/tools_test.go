@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
@@ -62,6 +63,23 @@ func TestBashTool(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(res.Output), "hello") {
 		t.Fatalf("unexpected bash output: %s", res.Output)
+	}
+}
+
+func TestBashTimeoutKillsProcessGroup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process groups are unix-only")
+	}
+	start := time.Now()
+	res := NewBashTool().Execute(context.Background(), map[string]any{
+		"command": "sleep 30; echo done",
+		"timeout": 200,
+	})
+	if !res.IsError || !strings.Contains(res.Output, "timed out") {
+		t.Fatalf("expected timeout error, got %q", res.Output)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("timeout did not fire promptly: %v", elapsed)
 	}
 }
 
