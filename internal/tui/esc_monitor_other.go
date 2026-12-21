@@ -21,6 +21,15 @@ func (u *PlainUI) StartESCMonitor(interrupt func()) error {
 	if u.in == nil || !term.IsTerminal(int(u.in.Fd())) {
 		return nil
 	}
+	// Never leave two goroutines reading stdin: a leaked previous monitor
+	// would split keystrokes (and ESC pairs) between them, making the cancel
+	// gesture work only some of the time.
+	u.escMu.Lock()
+	alreadyRunning := u.escStop != nil
+	u.escMu.Unlock()
+	if alreadyRunning {
+		u.StopESCMonitor()
+	}
 	restore, ok := setNonCanonical(u.in)
 	if !ok {
 		logger.Errorf("prompt capture off: stdin cannot enter non-canonical mode")
@@ -80,6 +89,7 @@ func (u *PlainUI) escMonitorLoop(stop <-chan struct{}, done chan struct{}) {
 	defer close(done)
 	fd := int(u.in.Fd())
 	buf := make([]byte, 64)
+	reported := false
 
 	for {
 		select {
@@ -100,16 +110,22 @@ func (u *PlainUI) escMonitorLoop(stop <-chan struct{}, done chan struct{}) {
 		if err != nil || read <= 0 {
 			continue
 		}
-		if u.capture.handle(buf[:read]) {
-			fmt.Fprintln(u.out, "\n⏹  Agent stopped (press ESC twice).")
-			u.escMu.Lock()
-			cancelFn := u.escCancel
-			u.escMu.Unlock()
-			if cancelFn != nil {
-				cancelFn()
-			}
-			return
+		if !u.capture.handle(buf[:read]) {
+			continue
 		}
+		if !reported {
+			fmt.Fprintln(u.out, "\n⏹  Agent stopped (press ESC twice).")
+			reported = true
+		}
+		u.escMu.Lock()
+		cancelFn := u.escCancel
+		u.escMu.Unlock()
+		if cancelFn != nil {
+			cancelFn()
+		}
+		// Keep reading until StopESCMonitor: returning here left stdin
+		// unmonitored while the cancelled turn unwound, so further ESC presses
+		// did nothing until the run ended.
 	}
 }
 

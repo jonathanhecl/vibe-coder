@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strconv"
@@ -97,12 +98,21 @@ type promptCapture struct {
 
 	// parser state across reads: the monitor gets bytes in arbitrary chunks, so
 	// an escape sequence or a multi-byte rune can arrive split.
-	state   captureState
-	seq     []byte
-	paste   []byte
-	utf8buf []byte
-	escAt   time.Time
+	state        captureState
+	seq          []byte
+	paste        []byte
+	pastePending []byte
+	utf8buf      []byte
+	escAt        time.Time
+	// lastESC is the time of the last confirmed standalone ESC press waiting
+	// for its pair. It lives beside the parser state so an intervening normal
+	// key cannot erase the first press of a double-tap.
+	lastESC time.Time
 	oscEsc  bool
+	// stateAt and pasteAt bound how long a malformed sequence or an
+	// unterminated paste may keep swallowing input.
+	stateAt time.Time
+	pasteAt time.Time
 }
 
 type captureState int
@@ -117,12 +127,35 @@ const (
 	captureSS3
 )
 
-// captureESCWindow is how close two ESC presses must be to cancel the run.
-const captureESCWindow = 500 * time.Millisecond
+// captureESCWindow is how close two standalone ESC presses must be to cancel
+// the run. It is deliberately generous: slow double-taps and laggy terminals
+// (or SSH round-trips) easily exceed a half-second, and the old tight window
+// meant a user tapping ESC at their own rhythm could press it forever without
+// ever cancelling.
+const captureESCWindow = 1500 * time.Millisecond
+
+// captureSeqWindow is how long after an ESC byte a following '[' / ']' / 'O'
+// (or any other key) still counts as part of a terminal escape sequence or an
+// Alt+<key> chord rather than as a separate keystroke. Real terminal sequences
+// arrive as a burst in a single read.
+const captureSeqWindow = 80 * time.Millisecond
+
+// captureSeqTimeout abandons a CSI, SS3, OSC or UTF-8 sequence that never
+// completes. Without it a stray or truncated prefix kept the parser in a state
+// that swallowed every later ESC, so ESC stopped responding for the rest of the
+// turn while Ctrl+C (a signal) still worked.
+const captureSeqTimeout = 250 * time.Millisecond
+
+// capturePasteIdleTimeout abandons a bracketed paste whose end marker never
+// arrives, for the same reason: a stuck paste state swallows every key.
+const capturePasteIdleTimeout = 5 * time.Second
 
 // capturePasteLimit bounds a paste captured mid-run so a huge clipboard cannot
 // grow without bound.
 const capturePasteLimit = 64 * 1024
+
+// capturePasteEnd is the bracketed-paste end marker sent by the terminal.
+var capturePasteEnd = []byte("\x1b[201~")
 
 // setRaw installs the terminal writer the capture paints to. Without it the
 // capture still parses ESC (the cancel gesture) but stores nothing.
@@ -567,39 +600,96 @@ func (c *promptCapture) handle(p []byte) bool {
 	return cancelled
 }
 
+// confirmStandaloneESCLocked records a confirmed standalone ESC press at time
+// t and reports whether it pairs with the previous one inside the double-ESC
+// window. A lone press stays registered so an intervening keystroke does not
+// throw it away.
+func (c *promptCapture) confirmStandaloneESCLocked(t time.Time) bool {
+	if !c.lastESC.IsZero() && !t.Before(c.lastESC) && t.Sub(c.lastESC) <= captureESCWindow {
+		c.lastESC = time.Time{}
+		return true
+	}
+	c.lastESC = t
+	return false
+}
+
 // feedLocked advances the parser by one byte. It returns true when the byte
 // completes a double-ESC.
 func (c *promptCapture) feedLocked(b byte) bool {
+	// A truncated control sequence or an unfinished UTF-8 rune must never own
+	// the parser forever: after a short timeout the state is abandoned and the
+	// byte is handled again from scratch, so ESC stays responsive.
+	if c.state != captureNormal && c.state != captureEsc && c.state != capturePaste {
+		if !c.stateAt.IsZero() && time.Since(c.stateAt) > captureSeqTimeout {
+			c.abortSequenceLocked()
+		}
+	}
+	if c.state == capturePaste && !c.pasteAt.IsZero() && time.Since(c.pasteAt) > capturePasteIdleTimeout {
+		c.abortPasteLocked()
+	}
+
 	switch c.state {
 	case captureEsc:
 		if b == 0x1b {
-			if time.Since(c.escAt) < captureESCWindow {
+			// Two ESC bytes in a row: the first one is now known to be a
+			// standalone press. Register both and cancel when the pair falls
+			// inside the window (otherwise the newer one starts a fresh pair).
+			paired := c.confirmStandaloneESCLocked(c.escAt)
+			if c.confirmStandaloneESCLocked(time.Now()) {
+				paired = true
+			}
+			if paired {
 				c.resetParserLocked()
 				return true
 			}
 			c.escAt = time.Now()
 			return false
 		}
-		if b == '[' {
-			c.state = captureCSI
-			c.seq = c.seq[:0]
-			return false
+		elapsed := time.Since(c.escAt)
+		if b == '[' || b == ']' || b == 'O' {
+			if elapsed <= captureSeqWindow {
+				c.stateAt = time.Now()
+				switch b {
+				case '[':
+					c.state = captureCSI
+					c.seq = c.seq[:0]
+				case ']':
+					c.state = captureOSC
+					c.oscEsc = false
+				case 'O':
+					c.state = captureSS3
+				}
+				return false
+			}
+			// Too late to be a sequence prefix: the ESC was a real key press
+			// and this byte is ordinary input.
+			cancelled := c.confirmStandaloneESCLocked(c.escAt)
+			c.state = captureNormal
+			c.escAt = time.Time{}
+			return c.feedLocked(b) || cancelled
 		}
-		if b == ']' {
-			c.state = captureOSC
-			c.oscEsc = false
-			return false
+		if elapsed <= captureSeqWindow {
+			// Classic Alt+<key>: the ESC prefix is dropped and the key is
+			// handled as input, never counted as a standalone press.
+			c.state = captureNormal
+			c.escAt = time.Time{}
+			return c.feedLocked(b)
 		}
-		if b == 'O' {
-			c.state = captureSS3
-			return false
-		}
-		// A lone ESC followed by a normal key: the escape is dropped and the
-		// key is handled as input.
+		cancelled := c.confirmStandaloneESCLocked(c.escAt)
 		c.state = captureNormal
-		return c.feedLocked(b)
+		c.escAt = time.Time{}
+		return c.feedLocked(b) || cancelled
 
 	case captureCSI:
+		if b == 0x1b {
+			// An ESC inside a CSI aborts the sequence and starts a fresh ESC
+			// press, so a truncated sequence cannot swallow cancellation.
+			c.seq = c.seq[:0]
+			c.state = captureEsc
+			c.stateAt = time.Time{}
+			c.escAt = time.Now()
+			return false
+		}
 		c.seq = append(c.seq, b)
 		if b >= 0x40 && b <= 0x7e {
 			c.finishCSILocked()
@@ -607,6 +697,12 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		return false
 
 	case captureSS3:
+		c.stateAt = time.Time{}
+		if b == 0x1b {
+			c.state = captureEsc
+			c.escAt = time.Now()
+			return false
+		}
 		c.state = captureNormal
 		switch b {
 		case 'C':
@@ -627,52 +723,55 @@ func (c *promptCapture) feedLocked(b byte) bool {
 			c.oscEsc = false
 			if b == '\\' || b == 0x07 {
 				c.state = captureNormal
+				c.stateAt = time.Time{}
+				return false
+			}
+			if b == 0x1b {
+				// ESC ESC inside an OSC: drop the broken OSC and start a fresh
+				// ESC press.
+				c.state = captureEsc
+				c.stateAt = time.Time{}
+				c.escAt = time.Now()
+				return false
 			}
 			return false
 		}
 		switch b {
 		case 0x07:
 			c.state = captureNormal
+			c.stateAt = time.Time{}
 		case 0x1b:
 			c.oscEsc = true
 		}
 		return false
 
 	case capturePaste:
-		c.paste = append(c.paste, b)
-		// Check the end marker before clamping: a paste larger than the limit
-		// must still close instead of swallowing every later keystroke.
-		if strings.HasSuffix(string(c.paste), "\x1b[201~") {
-			body := c.paste[:len(c.paste)-len("\x1b[201~")]
-			c.paste = c.paste[:0]
-			c.state = captureNormal
-			text := strings.ReplaceAll(string(body), "\r\n", "\n")
-			text = strings.ReplaceAll(text, "\r", "\n")
-			// An empty paste is what a terminal sends when the clipboard holds
-			// an image instead of text, so it is the same gesture as Ctrl+V.
-			if strings.TrimSpace(text) == "" {
-				c.attachImageLocked()
-				return false
-			}
-			c.insertLocked(text)
-			return false
-		}
-		if len(c.paste) > capturePasteLimit {
-			c.paste = c.paste[:capturePasteLimit]
-		}
+		c.feedPasteLocked(b)
 		return false
 
 	case captureUTF8:
+		if b == 0x1b {
+			// A partial or malformed rune must not swallow the ESC: drop it
+			// and treat the ESC as a fresh press.
+			c.utf8buf = c.utf8buf[:0]
+			c.state = captureEsc
+			c.stateAt = time.Time{}
+			c.escAt = time.Now()
+			return false
+		}
 		c.utf8buf = append(c.utf8buf, b)
-		if r, size := utf8.DecodeRune(c.utf8buf); r != utf8.RuneError || size == len(c.utf8buf) {
+		if utf8.FullRune(c.utf8buf) {
+			r, _ := utf8.DecodeRune(c.utf8buf)
 			c.utf8buf = c.utf8buf[:0]
 			c.state = captureNormal
+			c.stateAt = time.Time{}
 			if r != utf8.RuneError {
 				c.insertLocked(string(r))
 			}
 		} else if len(c.utf8buf) >= utf8.UTFMax {
 			c.utf8buf = c.utf8buf[:0]
 			c.state = captureNormal
+			c.stateAt = time.Time{}
 		}
 		return false
 	}
@@ -705,9 +804,87 @@ func (c *promptCapture) feedLocked(b byte) bool {
 		c.insertLocked(string(rune(b)))
 	case b >= 0x80:
 		c.state = captureUTF8
+		c.stateAt = time.Now()
 		c.utf8buf = append(c.utf8buf[:0], b)
 	}
 	return false
+}
+
+// feedPasteLocked accumulates a bracketed paste and closes it when the end
+// marker arrives. The end marker is matched with a small pending prefix so a
+// paste larger than capturePasteLimit still closes (the old code truncated the
+// head after exceeding the cap, which discarded every later byte including the
+// marker and left the parser swallowing all input for the rest of the turn).
+func (c *promptCapture) feedPasteLocked(b byte) {
+	c.pasteAt = time.Now()
+	candidate := make([]byte, 0, len(c.pastePending)+1)
+	candidate = append(candidate, c.pastePending...)
+	candidate = append(candidate, b)
+	if bytes.HasPrefix(capturePasteEnd, candidate) {
+		if len(candidate) < len(capturePasteEnd) {
+			c.pastePending = candidate
+			return
+		}
+		// Complete end marker: the paste is over.
+		c.pastePending = c.pastePending[:0]
+		c.state = captureNormal
+		c.stateAt = time.Time{}
+		c.pasteAt = time.Time{}
+		body := append([]byte(nil), c.paste...)
+		c.paste = c.paste[:0]
+		text := strings.ReplaceAll(string(body), "\r\n", "\n")
+		text = strings.ReplaceAll(text, "\r", "\n")
+		// An empty paste is what a terminal sends when the clipboard holds an
+		// image instead of text, so it is the same gesture as Ctrl+V.
+		if strings.TrimSpace(text) == "" {
+			c.attachImageLocked()
+			return
+		}
+		c.insertLocked(text)
+		return
+	}
+	// The pending bytes were not a marker after all: flush them into the body
+	// and reconsider the current byte on its own.
+	if len(c.pastePending) > 0 {
+		c.appendPasteLocked(c.pastePending)
+		c.pastePending = c.pastePending[:0]
+	}
+	if b == capturePasteEnd[0] {
+		c.pastePending = append(c.pastePending, b)
+		return
+	}
+	c.appendPasteLocked([]byte{b})
+}
+
+// appendPasteLocked adds bytes to the stored paste body, capped at
+// capturePasteLimit. The marker scanner keeps running after the cap.
+func (c *promptCapture) appendPasteLocked(p []byte) {
+	if len(c.paste) >= capturePasteLimit || len(p) == 0 {
+		return
+	}
+	room := capturePasteLimit - len(c.paste)
+	if len(p) > room {
+		p = p[:room]
+	}
+	c.paste = append(c.paste, p...)
+}
+
+// abortSequenceLocked drops an unfinished CSI/SS3/OSC/UTF-8 sequence.
+func (c *promptCapture) abortSequenceLocked() {
+	c.state = captureNormal
+	c.seq = c.seq[:0]
+	c.utf8buf = c.utf8buf[:0]
+	c.oscEsc = false
+	c.stateAt = time.Time{}
+}
+
+// abortPasteLocked drops an unterminated bracketed paste.
+func (c *promptCapture) abortPasteLocked() {
+	c.state = captureNormal
+	c.paste = c.paste[:0]
+	c.pastePending = c.pastePending[:0]
+	c.stateAt = time.Time{}
+	c.pasteAt = time.Time{}
 }
 
 // finishCSILocked interprets a complete CSI sequence: paste markers open the
@@ -717,10 +894,14 @@ func (c *promptCapture) finishCSILocked() {
 	seq := string(c.seq)
 	c.seq = c.seq[:0]
 	c.state = captureNormal
+	c.stateAt = time.Time{}
 	switch seq {
 	case "200~":
 		c.state = capturePaste
 		c.paste = c.paste[:0]
+		c.pastePending = c.pastePending[:0]
+		c.pasteAt = time.Now()
+		c.stateAt = c.pasteAt
 	case "201~":
 		// Stray end marker: nothing to close.
 	case "C":
@@ -761,8 +942,14 @@ func (c *promptCapture) deleteAtCursorLocked() {
 func (c *promptCapture) resetParserLocked() {
 	c.state = captureNormal
 	c.seq = c.seq[:0]
+	c.paste = c.paste[:0]
+	c.pastePending = c.pastePending[:0]
 	c.utf8buf = c.utf8buf[:0]
 	c.oscEsc = false
+	c.escAt = time.Time{}
+	c.lastESC = time.Time{}
+	c.stateAt = time.Time{}
+	c.pasteAt = time.Time{}
 }
 
 func (c *promptCapture) insertLocked(s string) {

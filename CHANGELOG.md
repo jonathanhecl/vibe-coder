@@ -55,6 +55,8 @@ Release archives and generated notes are available on the
 
 ### Fixed
 
+- **Double-ESC cancellation is reliable again.** The run-time key parser could swallow ESC forever: a paste larger than the 64 KiB cap truncated its own tail every byte so the `\x1b[201~` end marker was never matched, and a truncated CSI/OSC/SS3 or partial UTF-8 sequence left the parser stuck ignoring every later ESC, while Ctrl+C (a signal) kept working. Sequences now abort on a short timeout or on a new ESC, a new ESC inside a sequence starts a fresh press, and pastes are scanned for the end marker independently of the stored body cap. The double-ESC window widened from 500 ms to 1.5 s so slow double-taps and laggy terminals cancel without repeated presses, the first press is remembered across intervening keys, and the ESC monitor keeps reading after it cancels a run (instead of exiting and leaving ESC dead while the turn unwinds). Starting a monitor no longer leaks a second reader when one is already running, which could split ESC pairs between goroutines.
+
 - **Bound `decision` role now displays `[provider] model` instead of the provider endpoint URL.** `roleRow` previously overwrote the Decision row with `cfg.DecisionEndpoint` even when a provider and model were bound (because `syncLegacyFields` copies a named provider's endpoint into `DecisionEndpoint` for runtime requests). Both `/status` and the startup banner now render `[provider] model` consistently with every other role, while standalone endpoint-only System One servers still show their endpoint URL.
 
 - **Eliminated cross-turn TODO leaks, stale wire context, and edit-note role contradictions.**

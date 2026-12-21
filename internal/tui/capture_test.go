@@ -129,6 +129,143 @@ func TestCaptureDoubleESC(t *testing.T) {
 	}
 }
 
+// A slow double-tap that exceeds the old 500 ms window must still cancel; the
+// second press restarts the pair when it arrives after the window.
+func TestCaptureDoubleESCAcceptsSlowDoubleTap(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	if c.handle([]byte{0x1b}) {
+		t.Fatal("a single ESC must not cancel")
+	}
+	c.mu.Lock()
+	c.escAt = time.Now().Add(-captureESCWindow + 200*time.Millisecond)
+	c.mu.Unlock()
+	if !c.handle([]byte{0x1b}) {
+		t.Fatal("two ESC presses inside the window must cancel")
+	}
+}
+
+// Presses outside the window must not cancel, and the newer press starts a
+// fresh pair so a following quick ESC completes it.
+func TestCaptureStaleDoubleESCStartsFreshPair(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	if c.handle([]byte{0x1b}) {
+		t.Fatal("a single ESC must not cancel")
+	}
+	c.mu.Lock()
+	c.escAt = time.Now().Add(-captureESCWindow - 500*time.Millisecond)
+	c.mu.Unlock()
+	if c.handle([]byte{0x1b}) {
+		t.Fatal("ESC presses outside the window must not cancel")
+	}
+	if !c.handle([]byte{0x1b}) {
+		t.Fatal("a quick ESC after a stale one must cancel")
+	}
+}
+
+// A truncated CSI sequence used to keep the parser in captureCSI forever,
+// swallowing every later ESC; pressing ESC twice must escape it and cancel.
+func TestCaptureTruncatedSequenceDoesNotSwallowESC(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("\x1b["))
+	if !c.handle([]byte{0x1b, 0x1b}) {
+		t.Fatalf("ESC twice after a truncated CSI must cancel (state=%v)", c.state)
+	}
+}
+
+// A partial or malformed UTF-8 rune must not swallow the ESC that follows it.
+func TestCapturePartialUTF8DoesNotSwallowESC(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte{0xc3})
+	if !c.handle([]byte{0x1b, 0x1b}) {
+		t.Fatalf("ESC twice after a split UTF-8 rune must cancel (state=%v)", c.state)
+	}
+}
+
+// Arrow keys are CSI sequences, not standalone ESC presses: two in a row must
+// never be mistaken for a double-ESC cancel.
+func TestCaptureArrowKeysDoNotCancel(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	if c.handle([]byte("\x1b[A\x1b[B\x1b[C\x1b[D")) {
+		t.Fatal("arrow keys must not trigger double-ESC cancellation")
+	}
+	if c.handle([]byte{0x1b}) {
+		t.Fatal("a lone ESC after arrow keys must not cancel")
+	}
+	if !c.handle([]byte{0x1b}) {
+		t.Fatal("a real double-ESC must still cancel after arrow keys")
+	}
+}
+
+// A paste larger than capturePasteLimit used to truncate the head on every
+// byte, discarding the end marker and leaving the parser stuck in capturePaste
+// (every later key, including ESC, swallowed). It must close and ESC must work.
+func TestCaptureLargePasteStillClosesAndEscCancels(t *testing.T) {
+	t.Parallel()
+	var c promptCapture
+	c.setEnabled(false)
+
+	in := make([]byte, 0, capturePasteLimit+2048)
+	in = append(in, []byte("\x1b[200~")...)
+	in = append(in, bytes.Repeat([]byte("a"), capturePasteLimit+1024)...)
+	in = append(in, []byte("\x1b[201~")...)
+	c.handle(in)
+
+	if c.state != captureNormal {
+		t.Fatalf("parser stuck in state %v after a large paste", c.state)
+	}
+	c.handle([]byte{0x1b})
+	if !c.handle([]byte{0x1b}) {
+		t.Fatal("ESC twice after a large paste must cancel")
+	}
+}
+
+// An unterminated bracketed paste must not trap the parser forever: after the
+// idle timeout the next bytes are handled normally and ESC works again.
+func TestCaptureUnterminatedPasteTimesOut(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("\x1b[200~some text without an end marker"))
+	c.mu.Lock()
+	c.pasteAt = time.Now().Add(-capturePasteIdleTimeout - time.Second)
+	c.mu.Unlock()
+	if !c.handle([]byte{0x1b, 0x1b}) {
+		t.Fatalf("ESC twice after a stuck paste must cancel (state=%v)", c.state)
+	}
+}
+
+// An OSC sequence that never terminates must time out instead of swallowing
+// every later keystroke, and ESC ESC inside it must eventually cancel.
+func TestCaptureStuckOSCRecovers(t *testing.T) {
+	t.Parallel()
+	var raw bytes.Buffer
+	c := newTestCapture(&raw)
+
+	c.handle([]byte("\x1b]0;window title"))
+	c.mu.Lock()
+	c.stateAt = time.Now().Add(-captureSeqTimeout - 100*time.Millisecond)
+	c.mu.Unlock()
+	if !c.handle([]byte{0x1b, 0x1b}) {
+		t.Fatalf("ESC twice after a stuck OSC must cancel (state=%v)", c.state)
+	}
+}
+
 // The draft line is erased before streamed content and repainted after, so it
 // never glues itself to the model's output.
 func TestCaptureDraftLineAroundStreamedWrite(t *testing.T) {
