@@ -30,6 +30,14 @@ const (
 	MaxToolsPerReply = 5
 )
 
+// Default waits before retrying a model that reports it is busy. The first
+// retry comes after 30 seconds; later retries repeat every minute until the
+// model answers or the user cancels the turn.
+const (
+	defaultBusyRetryFirstDelay = 30 * time.Second
+	defaultBusyRetryNextDelay  = 60 * time.Second
+)
+
 // turnStop is how the provider ended one streamed reply: its stop reason and
 // whether the stream was cut before the provider finished. It distinguishes a
 // tool call truncated mid-JSON from one the model genuinely malformed.
@@ -119,6 +127,11 @@ type Agent struct {
 	metrics *metrics.Recorder
 	// metricsSeq numbers the recorded entries within this agent.
 	metricsSeq int
+	// busyRetryFirst/busyRetryNext override how long chatOnce waits before
+	// retrying a model that reports it is busy (zero uses the defaults: 30s
+	// then 60s). Tests shorten them so the retry path runs without real sleeps.
+	busyRetryFirst time.Duration
+	busyRetryNext  time.Duration
 	// lastUsage holds the provider-reported token usage of the most recent
 	// chat stream (nil until the first done chunk with usage arrives).
 	lastUsage *ollama.Usage

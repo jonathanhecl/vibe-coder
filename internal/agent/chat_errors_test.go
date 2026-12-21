@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -56,12 +57,189 @@ func TestIsNonRetryableChatError(t *testing.T) {
 		// Overflow errors are handled by the compaction path, never here.
 		{errors.New("Context window exceeded"), false},
 		{errors.New("http 400: context window exceeded"), false},
+		// A busy provider is retried even when wrapped in a 4xx status.
+		{errors.New("http 400: Model is busy. Retry shortly."), false},
 		{errors.New("connection refused"), false},
 	}
 	for _, tc := range cases {
 		if got := isNonRetryableChatError(tc.err); got != tc.want {
 			t.Fatalf("isNonRetryableChatError(%v) = %v, want %v", tc.err, got, tc.want)
 		}
+	}
+}
+
+func TestIsModelBusyError(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		msg  string
+		want bool
+	}{
+		{"Model is busy. Retry shortly.", true},
+		{`openai chat failed (503 Service Unavailable): {"error":{"message":"Model is busy. Retry shortly."}}`, true},
+		{"http 503: service unavailable", true},
+		{"http 529: overloaded", true},
+		{"the model is overloaded, try again later", true},
+		{"resource exhausted: try again shortly", true},
+		{"http 400: invalid request", false},
+		{"http 500: internal error", false},
+		{"http 429: too many requests", false},
+		{"context window exceeded", false},
+		{"connection refused", false},
+	}
+	for _, tc := range cases {
+		if got := isModelBusyError(errors.New(tc.msg)); got != tc.want {
+			t.Fatalf("isModelBusyError(%q) = %v, want %v", tc.msg, got, tc.want)
+		}
+	}
+}
+
+// busyThenReplyClient reports the model as busy on the first call and streams a
+// normal reply afterwards, so tests can assert the automatic retry path.
+type busyThenReplyClient struct {
+	fakeClient
+	calls int32
+	err   error
+}
+
+func (c *busyThenReplyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+	n := atomic.AddInt32(&c.calls, 1)
+	if n == 1 {
+		return nil, c.err
+	}
+	ch := make(chan ollama.Chunk, 1)
+	ch <- ollama.Chunk{Delta: "back online", Done: true}
+	close(ch)
+	return ch, nil
+}
+
+// A busy error arriving as a streamed chunk must use the same automatic retry
+// as a dial/HTTP error.
+type busyStreamThenReplyClient struct {
+	fakeClient
+	calls int32
+}
+
+func (c *busyStreamThenReplyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+	n := atomic.AddInt32(&c.calls, 1)
+	ch := make(chan ollama.Chunk, 2)
+	if n == 1 {
+		ch <- ollama.Chunk{Err: errors.New("Model is busy. Retry shortly."), Done: true}
+	} else {
+		ch <- ollama.Chunk{Delta: "stream recovered", Done: true}
+	}
+	close(ch)
+	return ch, nil
+}
+
+func TestChatOnceRetriesBusyStreamError(t *testing.T) {
+	client := &busyStreamThenReplyClient{}
+	ag := newChatErrAgent(t, client, false)
+	ag.busyRetryFirst = time.Millisecond
+
+	reply, _, err := ag.chatOnce(context.Background())
+	if err != nil {
+		t.Fatalf("expected recovery after busy stream retry, got %v", err)
+	}
+	if !strings.Contains(reply, "stream recovered") {
+		t.Fatalf("unexpected reply %q", reply)
+	}
+	if calls := atomic.LoadInt32(&client.calls); calls != 2 {
+		t.Fatalf("expected exactly 2 Chat calls (busy stream + retry), got %d", calls)
+	}
+}
+
+// A "Model is busy. Retry shortly." error must not end the turn: chatOnce
+// keeps the same prompt, waits, and retries until the model answers.
+func TestChatOnceRetriesBusyModelAfterWait(t *testing.T) {
+	client := &busyThenReplyClient{err: errors.New(`openai chat failed (503 Service Unavailable): {"error":{"message":"Model is busy. Retry shortly."}}`)}
+	ag := newChatErrAgent(t, client, false)
+	ag.busyRetryFirst = time.Millisecond
+	ag.busyRetryNext = time.Millisecond
+
+	start := time.Now()
+	reply, _, err := ag.chatOnce(context.Background())
+	if err != nil {
+		t.Fatalf("expected recovery after busy retry, got %v", err)
+	}
+	if !strings.Contains(reply, "back online") {
+		t.Fatalf("unexpected reply %q", reply)
+	}
+	if calls := atomic.LoadInt32(&client.calls); calls != 2 {
+		t.Fatalf("expected exactly 2 Chat calls (busy + retry), got %d", calls)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("busy error burned the quick retry sleeps instead of waiting directly: %v", elapsed)
+	}
+}
+
+// ESC/Ctrl+C during the busy wait must stop the retry loop immediately and
+// report a cancelled turn, never keep sleeping or surface a hard error.
+func TestChatOnceBusyRetryStopsOnCancel(t *testing.T) {
+	client := &alwaysChatErrClient{err: errors.New("Model is busy. Retry shortly.")}
+	ag := newChatErrAgent(t, client, false)
+	ag.busyRetryFirst = time.Hour
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	reply, _, err := ag.chatOnce(ctx)
+	if err != nil {
+		t.Fatalf("cancelled busy wait must report a cancelled turn, got %v", err)
+	}
+	if reply != cancelledReply {
+		t.Fatalf("reply=%q, want cancelled marker %q", reply, cancelledReply)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("cancellation took too long: %v", elapsed)
+	}
+	if calls := atomic.LoadInt32(&client.calls); calls != 1 {
+		t.Fatalf("expected no retries after cancellation, got %d calls", calls)
+	}
+}
+
+// The user's prompt must reach the session file before the model call, so a
+// long busy retry, a crash or a kill cannot lose the task.
+func TestPrepareRunContextPersistsPromptImmediately(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		Model:         "test-model",
+		ContextWindow: 4096,
+		MaxTokens:     128,
+		Cwd:           tmp,
+		SessionsDir:   filepath.Join(tmp, "sessions"),
+	}
+	reg := tools.NewRegistry()
+	reg.RegisterDefaults()
+	perm := permissions.NewManager(&config.Config{YesMode: true})
+	sess := session.New(cfg)
+	ag := New(cfg, fakeClient{}, reg, perm, sess, &fakeUI{})
+
+	ag.prepareRunContext(context.Background(), "keep my task saved", "keep my task saved", true, nil)
+
+	entries, err := os.ReadDir(cfg.SessionsDir)
+	if err != nil {
+		t.Fatalf("read sessions dir: %v", err)
+	}
+	found := false
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(cfg.SessionsDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read session file: %v", err)
+		}
+		if strings.Contains(string(data), "keep my task saved") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("user prompt was not saved to the session before the model call")
 	}
 }
 

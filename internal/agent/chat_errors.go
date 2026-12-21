@@ -82,12 +82,56 @@ func isContextOverflowError(err error) bool {
 // (OpenAI-compatible).
 var chatStatusRe = regexp.MustCompile(`(?i)(?:http |failed \()(4\d\d)\b`)
 
+// modelBusyNeedles are provider error phrasings that mean the model is
+// temporarily busy, overloaded or restarting rather than the request being
+// wrong. They get an automatic long retry (chatOnce) because a busy provider
+// usually recovers in tens of seconds.
+var modelBusyNeedles = []string{
+	"model is busy",
+	"server is busy",
+	"retry shortly",
+	"try again shortly",
+	"please retry",
+	"try again later",
+	"model is overloaded",
+	"model overloaded",
+	"currently overloaded",
+	"temporarily unavailable",
+	"service unavailable",
+	"resource exhausted",
+	"at capacity",
+	"over capacity",
+	"capacity reached",
+}
+
+// busyHTTPStatusRe matches transient server-side statuses that signal a busy
+// or overloaded backend (503 Service Unavailable, 529 Overloaded).
+var busyHTTPStatusRe = regexp.MustCompile(`(?i)(?:http |failed \()(503|529)\b`)
+
+// isModelBusyError reports whether err means the provider is temporarily
+// unavailable because the model is busy or overloaded. Repeating the exact
+// same request after a pause is the recovery, so chatOnce keeps the prompt and
+// retries automatically instead of ending the turn with an error.
+func isModelBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range modelBusyNeedles {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return busyHTTPStatusRe.MatchString(msg)
+}
+
 // isNonRetryableChatError reports whether err is a 4xx response that retrying
 // cannot fix (bad request, auth, not found). 408 and 429 stay retryable:
 // they are transient by definition. Context-overflow errors are handled
-// separately and always return false here.
+// separately and always return false here. A busy/overloaded message is
+// retryable even if a provider wraps it in a 4xx status.
 func isNonRetryableChatError(err error) bool {
-	if err == nil || isContextOverflowError(err) {
+	if err == nil || isContextOverflowError(err) || isModelBusyError(err) {
 		return false
 	}
 	m := chatStatusRe.FindStringSubmatch(err.Error())

@@ -95,6 +95,7 @@ func (s *Session) CompactTo(ctx context.Context, keepTailTokens int) error {
 	if !hasSubstantiveUserMessage(recent) {
 		lastUserIdx = s.lastSubstantiveUserMessageIndexBeforeLocked(cut)
 	}
+	preservedUserIdx := s.preservedUserPromptIndexesBeforeLocked(cut)
 	confirmedChoices := filterChoicesNotInRecent(extractConfirmedUserChoices(old), recent)
 	revision := s.revision
 	s.mu.RUnlock()
@@ -164,6 +165,31 @@ func (s *Session) CompactTo(ctx context.Context, keepTailTokens int) error {
 			cand.Anchor = true
 			newMsgs = append(newMsgs, cand)
 		}
+	}
+	// Keep every dangling user prompt (a turn that never got an assistant or
+	// tool response, plus anchors from earlier compactions) verbatim, so a
+	// failed/busy turn's task cannot be summarized away.
+	seenAnchors := make(map[string]bool)
+	for _, m := range newMsgs {
+		if m.Role == "user" && isSubstantiveUserMessage(m, false) {
+			seenAnchors[strings.TrimSpace(m.Content)] = true
+		}
+	}
+	for _, idx := range preservedUserIdx {
+		if idx < 0 || idx >= cut || idx == firstUserIdx || idx == lastUserIdx {
+			continue
+		}
+		cand := s.messages[idx]
+		if !isSubstantiveUserMessage(cand, false) {
+			continue
+		}
+		key := strings.TrimSpace(cand.Content)
+		if seenAnchors[key] {
+			continue
+		}
+		seenAnchors[key] = true
+		cand.Anchor = true
+		newMsgs = append(newMsgs, cand)
 	}
 	if len(confirmedChoices) > 0 {
 		newMsgs = append(newMsgs, Message{

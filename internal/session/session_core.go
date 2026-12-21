@@ -687,6 +687,63 @@ func (s *Session) lastSubstantiveUserMessageIndexBeforeLocked(cut int) int {
 	return -1
 }
 
+// preservedUserPromptIndexesBeforeLocked returns indexes of substantive user
+// messages before cut that must survive compaction verbatim: anchors already
+// preserved by an earlier compaction, and user prompts whose turn never got an
+// assistant/tool response before the next user prompt (for example a prompt
+// left unanswered by a busy model or a failed request). Without this they
+// would be replaced by the summary — or by the static fallback summary when
+// the summarizer itself is busy — and the user's task would disappear.
+// Caller must hold s.mu.
+// maxUnansweredPromptAnchors bounds how many dangling prompts are re-anchored
+// per compaction so a session full of test-like one-message turns still
+// compacts instead of carrying every prompt forever.
+const maxUnansweredPromptAnchors = 4
+
+func (s *Session) preservedUserPromptIndexesBeforeLocked(cut int) []int {
+	if cut > len(s.messages) {
+		cut = len(s.messages)
+	}
+	var anchors, dangling []int
+	for i := 0; i < cut; i++ {
+		m := s.messages[i]
+		if !isSubstantiveUserMessage(m, false) {
+			continue
+		}
+		if m.Anchor {
+			anchors = append(anchors, i)
+			continue
+		}
+		resolved := false
+		for j := i + 1; j < len(s.messages); j++ {
+			n := s.messages[j]
+			if n.Role == "user" {
+				if isSubstantiveUserMessage(n, false) {
+					break
+				}
+				continue
+			}
+			if n.Role == "tool" {
+				resolved = true
+				break
+			}
+			if n.Role == "assistant" {
+				if len(n.ToolCalls) > 0 || !strings.HasPrefix(strings.TrimSpace(n.Content), "[runtime]") {
+					resolved = true
+					break
+				}
+			}
+		}
+		if !resolved {
+			dangling = append(dangling, i)
+		}
+	}
+	if len(dangling) > maxUnansweredPromptAnchors {
+		dangling = dangling[len(dangling)-maxUnansweredPromptAnchors:]
+	}
+	return append(anchors, dangling...)
+}
+
 // isSyntheticContextEnvelope reports whether a message body is an injected
 // runtime or retrieval block rather than a substantive user turn.
 func isSyntheticContextEnvelope(content string) bool {

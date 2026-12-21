@@ -353,6 +353,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 	thinkingLoopRetries := 0
 	notedEmptyReply := false
 	overflowCompacted := false
+	busyRetries := 0
 
 	for {
 		for attempt := 0; attempt <= MaxRetries; attempt++ {
@@ -447,6 +448,11 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				}
 			}
 			cancel()
+			if isModelBusyError(lastErr) {
+				// A busy model needs a pause of tens of seconds, not three
+				// rapid retries a second apart; hand it to the outer busy wait.
+				break
+			}
 			if attempt < MaxRetries {
 				// Empty assistant replies only get 1 retry inside chatOnce so
 				// outer recovery does not stack 3x3 rounds on a wedged turn.
@@ -489,12 +495,67 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			}
 			continue
 		}
+		if isModelBusyError(lastErr) {
+			busyRetries++
+			delay := a.busyRetryDelay(busyRetries)
+			logger.Infof("model busy; waiting %s before retry %d: %v", delay, busyRetries, lastErr)
+			a.ui.ShowToolResult("RECOVERY", fmt.Sprintf(
+				"model is busy — retrying in %ds (retry %d; ESC twice or Ctrl+C cancels)",
+				busyDelaySeconds(delay), busyRetries), false, nil)
+			if !a.waitBusyRetry(rootCtx, delay) {
+				if rootCtx.Err() != nil {
+					return cancelledReply, nil, nil
+				}
+				return "", nil, lastErr
+			}
+			lastErr = nil
+			continue
+		}
 		break
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("empty assistant response")
 	}
 	return "", nil, lastErr
+}
+
+// busyRetryDelay returns the pause before the next retry of a busy model: 30
+// seconds for the first retry and one minute for the following ones.
+func (a *Agent) busyRetryDelay(attempt int) time.Duration {
+	if attempt <= 1 {
+		if a.busyRetryFirst > 0 {
+			return a.busyRetryFirst
+		}
+		return defaultBusyRetryFirstDelay
+	}
+	if a.busyRetryNext > 0 {
+		return a.busyRetryNext
+	}
+	return defaultBusyRetryNextDelay
+}
+
+func busyDelaySeconds(delay time.Duration) int {
+	secs := int((delay + time.Second - 1) / time.Second)
+	if secs < 1 {
+		return 1
+	}
+	return secs
+}
+
+// waitBusyRetry pauses before re-asking a model that reported it is busy. It
+// keeps the waiting indicator alive and reports false when the turn context is
+// cancelled while waiting, so ESC/Ctrl+C still stop the retry loop at once.
+func (a *Agent) waitBusyRetry(ctx context.Context, delay time.Duration) bool {
+	a.ui.StartWaiting("waiting for model to be free…")
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		a.ui.StopWaiting()
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // trySidecarAsMain sends the current turn to the sidecar model as a temporary

@@ -11,6 +11,53 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
+// A user prompt whose turn never got an assistant/tool response (the model
+// answered "busy", the request failed, or the user moved on) must survive
+// compaction verbatim even when it is neither the first nor the latest prompt,
+// so the task is not lost into a summary or the static fallback summary.
+func TestCompactPreservesUnansweredUserPrompt(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Cwd:           t.TempDir(),
+		SessionsDir:   t.TempDir(),
+		ContextWindow: 8192,
+		SidecarModel:  "sidecar",
+	}
+	s := New(cfg)
+	s.SetClient(sidecarClient{})
+
+	s.AddUser("first task")
+	s.AddAssistant("done")
+	s.AddUser("busy task alpha")
+	// No assistant/tool response: the next user message follows the failure.
+	s.AddUser("follow-up task")
+	s.AddAssistant("ok")
+	for i := 0; i < 20; i++ {
+		s.AddAssistantToolCalls("", []ollama.MessageToolCall{{
+			Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "x.txt"}},
+		}})
+		s.AddToolResult("Read", strings.Repeat("r", 300))
+	}
+
+	if err := s.CompactTo(context.Background(), 250); err != nil {
+		t.Fatalf("compact failed: %v", err)
+	}
+
+	found := false
+	for _, m := range s.Messages() {
+		if m.Archived {
+			continue
+		}
+		if m.Role == "user" && m.Content == "busy task alpha" && m.Anchor {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("unanswered prompt was not preserved as an anchor: %#v", s.Messages())
+	}
+}
+
 // TestCompactPreservesFirstUserMessage verifies that the original user task
 // is never summarized away — it must survive compaction verbatim so the agent
 // never loses its goal.

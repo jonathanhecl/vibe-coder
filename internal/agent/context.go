@@ -29,6 +29,12 @@ func (a *Agent) prepareRunContext(ctx context.Context, userInput, goal string, s
 	if storeUser {
 		a.sess.AddUser(userInput)
 		a.vmemIngestUserTurn(ctx, userInput)
+		// Flush the prompt to the session file immediately: a long model-busy
+		// retry, a crash or a kill must not leave the user's task unsaved.
+		// Best effort; the turn's normal save still runs when it finishes.
+		if err := a.sess.Save(); err != nil {
+			logger.Infof("session save after user prompt: %v", err)
+		}
 	}
 	// Compact before computing the wire window or recalling memory when the
 	// incoming transcript already exceeds the compaction threshold (e.g. a
