@@ -28,8 +28,9 @@ func toolEnvelopeByteIndex(s string) int {
 			}
 			continue
 		}
-		// <|tool_call>invoke alternate opening (case-insensitive)
-		if asciiPrefixFold(s[i:], pipeInvokePrefix) {
+		// Raw provider tool-call token openings: <|tool_call>invoke and
+		// <|tool_call>call:Name{...} / <|tool_call|>... variants.
+		if i+11 <= n && asciiPrefixFold(s[i:], "<|tool_call") {
 			if best < 0 || i < best {
 				best = i
 			}
@@ -65,7 +66,7 @@ func HasPotentialToolStart(s string) (int, bool) {
 	}
 	suffix := s[idx:]
 	low := strings.ToLower(suffix)
-	if strings.HasPrefix("<invoke", low) || strings.HasPrefix("<tool_call", low) || strings.HasPrefix(pipeInvokePrefix, low) {
+	if strings.HasPrefix("<invoke", low) || strings.HasPrefix("<tool_call", low) || strings.HasPrefix("<|tool_call", low) {
 		return idx, true
 	}
 	return -1, false
@@ -92,6 +93,11 @@ func asciiPrefixFold(p, prefixLower string) bool {
 // assistantTextAfterFirstClosedTool returns prose after the first complete tool envelope
 // (e.g. text after </invoke>) so it can be shown even though the XML was hidden while streaming.
 func assistantTextAfterFirstClosedTool(s string) string {
+	// Raw provider token format: <|tool_call>call:Name{...}<|/tool_call|>.
+	// Its end is the balanced argument object rather than a closing tag.
+	if _, _, _, end, ok := firstPipeToolCall(s); ok {
+		return strings.TrimLeftFunc(s[end:], unicode.IsSpace)
+	}
 	t := s
 	low := strings.ToLower(t)
 	idx := strings.Index(low, "<invoke")

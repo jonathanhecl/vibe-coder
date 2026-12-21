@@ -1,10 +1,56 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
+
+// Some large models leak their native tool-call token format into the text
+// content: <|tool_call>call:Bash{command:<|"|>...<|"|>}. The parser must
+// recover the call instead of treating it as a final answer.
+func TestParseXMLFallbackPipeToolCall(t *testing.T) {
+	in := `<|tool_call>call:Bash{command:<|"|>cd /tmp && python3 - <<'EOF'
+from ftplib import FTP
+data = {"a": 1}
+print("ok")
+EOF<|"|>}<|/tool_call|>`
+	name, params, ok := parseXMLFallback(in)
+	if !ok || name != "Bash" {
+		t.Fatalf("expected pipe tool call parse, got ok=%t name=%q params=%#v", ok, name, params)
+	}
+	cmd, _ := params["command"].(string)
+	for _, want := range []string{"cd /tmp", `python3 - <<'EOF'`, `data = {"a": 1}`, `print("ok")`} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("command missing %q: %q", want, cmd)
+		}
+	}
+}
+
+func TestParseXMLFallbackPipeToolCallVariants(t *testing.T) {
+	in := `<|tool_call|>call:Read{file_path:<|"|>a.go<|"|>, limit:20, allow_writes:true}`
+	name, params, ok := parseXMLFallback(in)
+	if !ok || name != "Read" {
+		t.Fatalf("expected variant parse, got ok=%t name=%q", ok, name)
+	}
+	if params["file_path"] != "a.go" {
+		t.Fatalf("file_path = %#v", params["file_path"])
+	}
+	if got, ok := params["limit"].(float64); !ok || got != 20 {
+		t.Fatalf("limit = %#v", params["limit"])
+	}
+	if got, ok := params["allow_writes"].(bool); !ok || !got {
+		t.Fatalf("allow_writes = %#v", params["allow_writes"])
+	}
+
+	calls := parseXMLFallbackAll(
+		`<|tool_call>call:Glob{pattern:<|"|>*.go<|"|>}<|/tool_call|><|tool_call>call:Read{file_path:<|"|>x.go<|"|>}`,
+		5)
+	if len(calls) != 2 || calls[0].Name != "Glob" || calls[1].Name != "Read" {
+		t.Fatalf("expected two pipe calls in order, got %#v", calls)
+	}
+}
 
 func TestParseXMLFallbackInvoke(t *testing.T) {
 	name, params, ok := parseXMLFallback(`<invoke name="Glob">{"pattern":"*.go","path":"./internal"}</invoke>`)

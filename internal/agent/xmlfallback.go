@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -11,10 +12,27 @@ import (
 // pipeInvokePrefix is an alternate opening emitted as assistant text by some models.
 const pipeInvokePrefix = "<|tool_call>invoke"
 
+// pipeQuote is the string delimiter used by the raw tool-call token format of
+// some large models, e.g.:
+//
+//	<|tool_call>call:Bash{command:<|"|>echo hi<|"|>}
+const pipeQuote = `<|"|>`
+
 var (
 	openInvokeRe   = regexp.MustCompile(`(?is)(?:<invoke|` + regexp.QuoteMeta(pipeInvokePrefix) + `\b)[^>]*name=["']([A-Za-z0-9_:-]+)["'][^>]*>`)
 	openToolCallRe = regexp.MustCompile(`(?is)<tool_call[^>]*name=["']([A-Za-z0-9_:-]+)["'][^>]*>`)
 	toolTagOpenRe  = regexp.MustCompile(`(?s)<([A-Z][A-Z0-9_]*)>`)
+	// pipeToolCallRe matches a raw provider tool-call token leaked as text:
+	// <|tool_call>call:Bash{...}, also accepting <|tool_call|> and a missing
+	// `call:` prefix. The trailing '{' is consumed so parsing starts at the
+	// argument object.
+	pipeToolCallRe = regexp.MustCompile(`(?is)<\|tool_call\|?>\s*(?:call:)?([A-Za-z_][A-Za-z0-9_.:-]*)\s*\{`)
+	// pipeToolCallTailTokens are closing markers a model may append after the
+	// argument object; they are hidden along with the call itself.
+	pipeToolCallTailTokens = []string{
+		"<|/tool_call|>", "<|/tool_call>", "<|tool_call_end|>", "<|tool_call_end>",
+		"</tool_call>", "</invoke>",
+	}
 )
 
 // ToolCall is one parsed XML tool invocation from a model reply.
@@ -58,7 +76,9 @@ func parseXMLFallbackAll(text string, maxCalls int) []ToolCall {
 		return nil
 	}
 	clean := text
-	if !containsFold(clean, "</") {
+	// The legacy envelopes close with a tag ("</"), while the raw pipe token
+	// format may end at the argument object's closing brace with no tag.
+	if !containsFold(clean, "</") && !containsFold(clean, "<|tool_call") {
 		return nil
 	}
 	type candidate struct {
@@ -108,6 +128,22 @@ func parseXMLFallbackAll(text string, maxCalls int) []ToolCall {
 	}
 	collectNamed(openInvokeRe, "</invoke>")
 	collectNamed(openToolCallRe, "</tool_call>")
+	for _, loc := range pipeToolCallRe.FindAllStringSubmatchIndex(clean, -1) {
+		if len(loc) < 4 {
+			continue
+		}
+		name := strings.TrimSpace(clean[loc[2]:loc[3]])
+		if name == "" {
+			continue
+		}
+		// The regex consumes up to and including '{'.
+		open := loc[1] - 1
+		params, _, ok := parsePipeToolCallArgs(clean, open)
+		if !ok {
+			continue
+		}
+		out = append(out, candidate{start: loc[0], call: ToolCall{Name: name, Params: params}})
+	}
 	for _, loc := range toolTagOpenRe.FindAllStringSubmatchIndex(clean, -1) {
 		if len(loc) < 4 {
 			continue
@@ -144,6 +180,218 @@ func parseXMLFallbackAll(text string, maxCalls int) []ToolCall {
 		}
 	}
 	return calls
+}
+
+// firstPipeToolCall parses the first raw <|tool_call>call:Name{...} in s and
+// returns the span end just past the argument object and any closing token.
+func firstPipeToolCall(s string) (name string, params map[string]any, start, end int, ok bool) {
+	loc := pipeToolCallRe.FindStringSubmatchIndex(s)
+	if loc == nil || len(loc) < 4 {
+		return "", nil, 0, 0, false
+	}
+	name = strings.TrimSpace(s[loc[2]:loc[3]])
+	if name == "" {
+		return "", nil, 0, 0, false
+	}
+	params, end, ok = parsePipeToolCallArgs(s, loc[1]-1)
+	if !ok {
+		return "", nil, 0, 0, false
+	}
+	end = skipPipeToolCallTail(s, end)
+	return name, params, loc[0], end, true
+}
+
+func skipPipeToolCallTail(s string, end int) int {
+	for {
+		advanced := false
+		i := end
+		for i < len(s) && isJSONSpace(s[i]) {
+			i++
+		}
+		rest := strings.ToLower(s[i:])
+		for _, tok := range pipeToolCallTailTokens {
+			if strings.HasPrefix(rest, tok) {
+				end = i + len(tok)
+				advanced = true
+				break
+			}
+		}
+		if !advanced {
+			return end
+		}
+	}
+}
+
+// parsePipeToolCallArgs parses the argument object of a raw pipe-style tool
+// call. Keys are bare (or quoted), values use <|"|> as the string delimiter
+// and may contain newlines, braces, quotes or commas; JSON scalars, arrays and
+// objects are also accepted. It returns the parsed params and the index just
+// past the closing '}'.
+func parsePipeToolCallArgs(s string, open int) (map[string]any, int, bool) {
+	if open < 0 || open >= len(s) || s[open] != '{' {
+		return nil, open, false
+	}
+	params := make(map[string]any)
+	i := open + 1
+	for {
+		for i < len(s) && (isJSONSpace(s[i]) || s[i] == ',') {
+			i++
+		}
+		if i >= len(s) {
+			return nil, i, false
+		}
+		if s[i] == '}' {
+			return params, i + 1, true
+		}
+		key, next, ok := parsePipeKey(s, i)
+		if !ok || key == "" {
+			return nil, i, false
+		}
+		i = next
+		for i < len(s) && isJSONSpace(s[i]) {
+			i++
+		}
+		if i >= len(s) || s[i] != ':' {
+			return nil, i, false
+		}
+		i++
+		for i < len(s) && isJSONSpace(s[i]) {
+			i++
+		}
+		val, next, ok := parsePipeValue(s, i)
+		if !ok {
+			return nil, i, false
+		}
+		params[key] = val
+		i = next
+	}
+}
+
+func parsePipeKey(s string, i int) (string, int, bool) {
+	if strings.HasPrefix(s[i:], pipeQuote) {
+		start := i + len(pipeQuote)
+		rel := strings.Index(s[start:], pipeQuote)
+		if rel < 0 {
+			return "", i, false
+		}
+		return s[start : start+rel], start + rel + len(pipeQuote), true
+	}
+	if s[i] == '"' || s[i] == '\'' {
+		q := s[i]
+		var b strings.Builder
+		j := i + 1
+		for j < len(s) {
+			if s[j] == '\\' && j+1 < len(s) {
+				b.WriteByte(s[j+1])
+				j += 2
+				continue
+			}
+			if s[j] == q {
+				return b.String(), j + 1, true
+			}
+			b.WriteByte(s[j])
+			j++
+		}
+		return "", i, false
+	}
+	start := i
+	for i < len(s) && s[i] != ':' && s[i] != '}' && !isJSONSpace(s[i]) {
+		i++
+	}
+	key := strings.TrimSpace(s[start:i])
+	if key == "" {
+		return "", i, false
+	}
+	return key, i, true
+}
+
+func parsePipeValue(s string, i int) (any, int, bool) {
+	if i >= len(s) {
+		return nil, i, false
+	}
+	if strings.HasPrefix(s[i:], pipeQuote) {
+		start := i + len(pipeQuote)
+		rel := strings.Index(s[start:], pipeQuote)
+		if rel < 0 {
+			return nil, i, false
+		}
+		end := start + rel
+		return s[start:end], end + len(pipeQuote), true
+	}
+	start := i
+	brace, bracket := 0, 0
+	inStr := false
+	var quote byte
+	escaped := false
+	for i < len(s) {
+		c := s[i]
+		if inStr {
+			if escaped {
+				escaped = false
+				i++
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case quote:
+				inStr = false
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(s[i:], pipeQuote) {
+			rel := strings.Index(s[i+len(pipeQuote):], pipeQuote)
+			if rel < 0 {
+				return nil, i, false
+			}
+			i += len(pipeQuote) + rel + len(pipeQuote)
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			inStr = true
+			quote = c
+			i++
+			continue
+		case '{':
+			brace++
+		case '[':
+			bracket++
+		case '}':
+			if brace == 0 && bracket == 0 {
+				return decodePipeScalar(strings.TrimSpace(s[start:i])), i, true
+			}
+			brace--
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case ',':
+			if brace == 0 && bracket == 0 {
+				return decodePipeScalar(strings.TrimSpace(s[start:i])), i, true
+			}
+		}
+		i++
+	}
+	return nil, i, false
+}
+
+func decodePipeScalar(raw string) any {
+	if raw == "" {
+		return ""
+	}
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err == nil {
+		return v
+	}
+	if len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'' {
+		inner := raw[1 : len(raw)-1]
+		inner = strings.ReplaceAll(inner, `\'`, `'`)
+		inner = strings.ReplaceAll(inner, `\\`, `\`)
+		return inner
+	}
+	return raw
 }
 
 func parseNamedEnvelope(s string, openRe *regexp.Regexp, closeTag string) (string, map[string]any, bool) {

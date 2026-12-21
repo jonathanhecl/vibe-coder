@@ -19,6 +19,9 @@ func TestToolEnvelopeByteIndex(t *testing.T) {
 	if i := toolEnvelopeByteIndex("<INVOKE name=\"Glob\">"); i != 0 {
 		t.Fatalf("case-fold invoke: got %d", i)
 	}
+	if i := toolEnvelopeByteIndex(`<|tool_call>call:Bash{command:<|"|>ls<|"|>}`); i != 0 {
+		t.Fatalf("expected raw pipe tool-call index 0, got %d", i)
+	}
 }
 
 // TestToolEnvelopeIncrementalScan simulates streaming chunks: only the suffix
@@ -75,6 +78,14 @@ Thanks for reading.`
 	if assistantTextAfterFirstClosedTool(`<invoke name="X">{}</invoke>`) != "" {
 		t.Fatal("expected empty tail")
 	}
+	pipe := `<|tool_call>call:Bash{command:<|"|>ls<|"|>}<|/tool_call|> Listo.`
+	if got := assistantTextAfterFirstClosedTool(pipe); got != "Listo." {
+		t.Fatalf("pipe tail got %q", got)
+	}
+	pipeTail := "<|tool_call>call:Bash{command:<|" + `"` + "|>ls<|" + `"` + "|>}\n<|tool_call_end|>\nListo."
+	if got := assistantTextAfterFirstClosedTool(pipeTail); got != "Listo." {
+		t.Fatalf("pipe tail with end token got %q", got)
+	}
 }
 
 func TestAssistantVisibleTextStripsThinking(t *testing.T) {
@@ -88,6 +99,8 @@ func TestAssistantVisibleTextStripsThinking(t *testing.T) {
 		{in: "A <think>x</think> B", want: "A  B"},
 		{in: "<invoke name=\"Read\">{\"file_path\":\"a.go\"}</invoke>", want: ""},
 		{in: "Texto <invoke name=\"Read\">{\"file_path\":\"a.go\"}</invoke>", want: "Texto"},
+		{in: `<|tool_call>call:Bash{command:<|"|>ls<|"|>}`, want: ""},
+		{in: "Voy a revisar.\n" + `<|tool_call>call:Read{file_path:<|"|>a.go<|"|>}`, want: "Voy a revisar."},
 	}
 	for _, tc := range cases {
 		if got := assistantVisibleText(tc.in); got != tc.want {
@@ -114,6 +127,9 @@ func TestHasPotentialToolStart(t *testing.T) {
 		{"Hello <t", 6, true},
 		{"Hello <tool_ca", 6, true},
 		{"Hello <tool_call", 6, true},
+		{"Hello <|tool_call", 6, true},
+		{"Hello <|tool_ca", 6, true},
+		{"Hello <|t", 6, true},
 		{"Hello <invalid", -1, false},
 		{"Hello <a", -1, false},
 		{"Hello <tool_call_invalid", -1, false},

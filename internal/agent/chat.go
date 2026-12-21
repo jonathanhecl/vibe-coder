@@ -755,6 +755,9 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 		if next := indexFold(tail, pipeInvokePrefix); next >= 0 {
 			tail = tail[:next]
 		}
+		if next := indexFold(tail, "<|tool_call"); next >= 0 {
+			tail = tail[:next]
+		}
 		if strings.TrimSpace(tail) != "" {
 			a.ui.StreamAssistant(tail)
 		}
