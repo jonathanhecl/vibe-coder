@@ -5,7 +5,7 @@
 <h1 align="center">vibe-coder</h1>
 
 <p align="center">
-  <strong>A local-first coding agent for <a href="https://ollama.com">Ollama</a>, written in Go.</strong>
+  <strong>A local-first coding agent for <a href="https://ollama.com">Ollama</a> and OpenAI-compatible servers, written in Go.</strong>
 </p>
 
 <p align="center">
@@ -26,8 +26,25 @@
   <img src="demo.png" alt="vibe-coder interactive session" width="820">
 </p>
 
+## Highlights
+
+- **Local-first, single binary** — one static `vibe` binary (Linux, macOS, Windows) with no runtime dependencies. Talks to Ollama or any OpenAI-compatible server (llama.cpp, vLLM, LM Studio, ...).
+- **Interactive TUI and one-shot mode** — streaming chat with a live status bar, inline diffs, to-do panel and slash autocomplete, plus `-p` for scripts. Classic `cli` prompt is one flag away. See [TUI](#tui).
+- **Rich tool system** — `Read`/`Write`/`Edit`, `Glob`/`Grep`, shell (`Bash`, `InteractiveBash`, background runs), `WebFetch`/`WebSearch`, `HTTPRequest`, git status/diff/undo, notebooks, sub-agents and more. See [Tools](#tools-exposed-to-the-model).
+- **Autonomous goals** — `/goal <objective>` (or `--goal`) runs unattended across turns until the checklist is done, with durable checkpoints, anti-loop guards and a redacted run log. See [Autonomous goals](#autonomous-goals).
+- **Sessions that survive** — project-aware auto-resume, append-only JSONL, compaction with sidecar summaries, and durable work state restored on `--resume`. See [Session management](#session-management).
+- **Safe by default** — the experimental prompt-injection guard on web content (`WebFetch`, `WebSearch`, `HTTPRequest`) is **ON by default**; command-gravity classification, mandatory catastrophic-command confirmation, workspace domain boundaries, plan/review modes and permission tiers with a timeout. See [Safety and permissions](#safety-and-permissions).
+- **Decision model** — bind a small text-only decision model (System One protocol or an Ollama `decision`-capable model) to review actions before prompting in assisted mode, disambiguate paths, classify failures and commits, and detect thinking loops. See [Decision model](#decision-model).
+- **Offline mode** — `--offline` or `/offline` blocks network tools and external network shell commands (`curl`, `wget`, `git clone`, `npm install`, ...) while still allowing loopback, for safe local testing. See [Safety and permissions](#safety-and-permissions).
+- **Ephemeral and isolated sessions** — `--temporal` leaves no trace on disk; `--isolated` keeps transcript, media, RAG index and permissions inside the project folder.
+- **MCP and Skills** — stdio MCP client that discovers and wraps external tools, plus on-demand `SKILL.md` loading. See [Integrations](#integrations).
+- **Optional RAG** — SQLite index with incremental re-indexing and hybrid lexical + embedding retrieval (`-tags rag`). See [RAG Usage](#rag-usage).
+- **Vision** — screenshots, clipboard images and image input, with borrowed-vision fallback when the main model is text-only. See [Vision](#vision).
+- **Editor-grade feedback** — language-server diagnostics after edits, auto-test runs, file checkpoints and `GitUndo`. See [Integrations](#integrations).
+
 ## Contents
 
+- [Highlights](#highlights)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install](#install)
