@@ -50,6 +50,7 @@ func newStaleReviewAgent(t *testing.T) (*agent.Agent, *session.Session, *config.
 	sess.SetWorkState(raw)
 	ag.RestoreWorkState(raw)
 	sess.AddUser("keep transcript")
+	sess.AddAssistant("earlier answer")
 	if err := sess.Save(); err != nil {
 		t.Fatalf("seed session save: %v", err)
 	}
@@ -138,10 +139,10 @@ func TestReviewStaleChecklistDiscardClearsWorkState(t *testing.T) {
 	if len(reloaded.WorkState()) != 0 {
 		t.Fatalf("reloaded work state = %s, want empty after discard", reloaded.WorkState())
 	}
-	if got := reloaded.MessageCount(); got != 1 {
-		t.Fatalf("reloaded transcript messages = %d, want 1", got)
+	if got := reloaded.MessageCount(); got != 2 {
+		t.Fatalf("reloaded transcript messages = %d, want 2", got)
 	}
-	if msgs := reloaded.MessagesReadOnly(); len(msgs) != 1 || msgs[0].Content != "keep transcript" {
-		t.Fatalf("reloaded transcript = %+v, want the user prompt kept", msgs)
+	if msgs := reloaded.MessagesReadOnly(); len(msgs) != 2 || msgs[0].Content != "keep transcript" {
+		t.Fatalf("reloaded transcript = %+v, want the user prompt and answer kept", msgs)
 	}
 }

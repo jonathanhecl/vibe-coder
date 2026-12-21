@@ -61,6 +61,9 @@ func shouldSkipForGoalExtraction(c string) bool {
 	if strings.HasPrefix(c, "[System Note]") {
 		return true
 	}
+	if strings.HasPrefix(c, session.ConfirmedChoicesAnchorPrefix) {
+		return true
+	}
 	if strings.HasPrefix(c, session.RuntimeReminderPrefix) {
 		return true
 	}
@@ -74,6 +77,36 @@ func shouldSkipForGoalExtraction(c string) bool {
 		return true
 	}
 	return false
+}
+
+// pendingUserPrompt returns the newest substantive user request when it has
+// not been answered yet: no real assistant/tool message follows it, ignoring
+// synthetic [runtime] notes. It is what lets Enter retry a prompt whose turn
+// ended on a model error or was closed before the model answered, without
+// duplicating the user message in the session.
+func pendingUserPrompt(sess *session.Session) string {
+	if sess == nil {
+		return ""
+	}
+	msgs := sess.MessagesReadOnly()
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		switch m.Role {
+		case "assistant":
+			if len(m.ToolCalls) > 0 || !strings.HasPrefix(strings.TrimSpace(m.Content), "[runtime]") {
+				return ""
+			}
+		case "tool":
+			return ""
+		case "user":
+			c := strings.TrimSpace(m.Content)
+			if shouldSkipForGoalExtraction(c) {
+				continue
+			}
+			return c
+		}
+	}
+	return ""
 }
 
 // extractPriorGoal returns the most-recent substantive user request from the

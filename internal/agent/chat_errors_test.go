@@ -277,6 +277,74 @@ func TestRunPersistsPromptWhenModelErrors(t *testing.T) {
 	}
 }
 
+// A prompt whose turn failed must remain resumable after a full close/reopen:
+// loading the session restores its checkpoint, Enter (RunContinuation) answers
+// the same prompt without adding a duplicate user message, and a successful
+// continuation clears the checkpoint.
+func TestFailedPromptResumesAfterReopen(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		Model:         "test-model",
+		ContextWindow: 4096,
+		MaxTokens:     128,
+		Cwd:           tmp,
+		SessionsDir:   filepath.Join(tmp, "sessions"),
+	}
+	reg := tools.NewRegistry()
+	reg.RegisterDefaults()
+	perm := permissions.NewManager(&config.Config{YesMode: true})
+	sess := session.New(cfg)
+	client := &alwaysChatErrClient{err: errors.New("http 400: invalid request")}
+	ag := New(cfg, client, reg, perm, sess, &fakeUI{})
+
+	if err := ag.Run(context.Background(), "resume this task after reopen"); err == nil {
+		t.Fatal("expected the model error to end the turn")
+	}
+	if !ag.CanResume() {
+		t.Fatal("a failed prompt must stay resumable for Enter")
+	}
+	if summary := ag.PendingWorkSummary(); !strings.Contains(summary, "Press Enter") {
+		t.Fatalf("pending work summary must point at Enter, got %q", summary)
+	}
+
+	// Simulate closing and reopening the app: reload the session from disk.
+	reloaded := session.New(cfg)
+	if err := reloaded.Load(sess.ID()); err != nil {
+		t.Fatalf("load session: %v", err)
+	}
+	// Even a hard kill during the retry (no work-state saved) must keep the
+	// unanswered transcript prompt resumable on Enter.
+	agKilled := New(cfg, fakeClient{}, reg, perm, reloaded, &fakeUI{})
+	agKilled.ResetWorkState()
+	if !agKilled.CanResume() {
+		t.Fatal("an unanswered transcript prompt must be resumable without saved work state")
+	}
+	ag2 := New(cfg, fakeClient{}, reg, perm, reloaded, &fakeUI{})
+	ag2.RestoreWorkState(reloaded.WorkState())
+	if !ag2.CanResume() {
+		t.Fatal("reloaded session lost the resumable prompt")
+	}
+	if summary := ag2.PendingWorkSummary(); !strings.Contains(summary, "Press Enter") {
+		t.Fatalf("reloaded pending summary must point at Enter, got %q", summary)
+	}
+
+	if err := ag2.RunContinuation(context.Background()); err != nil {
+		t.Fatalf("continuation after reopen failed: %v", err)
+	}
+	userCount := 0
+	for _, m := range reloaded.Messages() {
+		if m.Role == "user" && m.Content == "resume this task after reopen" {
+			userCount++
+		}
+	}
+	if userCount != 1 {
+		t.Fatalf("prompt must not be duplicated on resume, found %d copies", userCount)
+	}
+	if ag2.CanResume() {
+		t.Fatal("a successful continuation must clear the resume checkpoint")
+	}
+}
+
 // The user's prompt must reach the session file before the model call, so a
 // long busy retry, a crash or a kill cannot lose the task.
 func TestPrepareRunContextPersistsPromptImmediately(t *testing.T) {

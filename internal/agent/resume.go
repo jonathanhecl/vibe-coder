@@ -62,6 +62,20 @@ func (a *Agent) buildResumeCheckpoint() *resumeCheckpoint {
 	a.mu.RUnlock()
 
 	if next == "" && !missionResumable {
+		// An unanswered user prompt is resumable on its own: a model error, a
+		// cancelled request or closing the app after the prompt was saved used
+		// to leave the prompt in the transcript with no way to run it again.
+		// Pressing Enter continues it without duplicating the user message.
+		if prompt := pendingUserPrompt(a.sess); prompt != "" {
+			cp := &resumeCheckpoint{
+				Goal:       prompt,
+				NextAction: "Answer the pending user request left unanswered by the previous turn; continue from the transcript and do not ask the user to repeat it.",
+			}
+			if current != nil && current.Goal == prompt && strings.TrimSpace(current.StopReason) != "" {
+				cp.StopReason = current.StopReason
+			}
+			return cp
+		}
 		// A turn stopped by its step budget may have no checklist at all. The
 		// explicit interrupted checkpoint is the only trustworthy signal that
 		// this goal still needs work; a normal completed turn cleared it.

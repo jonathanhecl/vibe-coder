@@ -109,6 +109,7 @@ func TestResolveStaleChecklistDiscardClearsWorkKeepsNotesAndTranscript(t *testin
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
 	ag.RestoreWorkState(staleWorkStateJSON(t, 3, &stamp, tools.MissionStatusBlocked))
 	ag.sess.AddUser("keep transcript")
+	ag.sess.AddAssistant("earlier answer")
 
 	if !ag.ResolveStaleChecklist(now, true) {
 		t.Fatal("expected discard to resolve the stale checklist")
@@ -122,8 +123,8 @@ func TestResolveStaleChecklistDiscardClearsWorkKeepsNotesAndTranscript(t *testin
 	if m := ag.MissionSnapshot(); m.Status == tools.MissionStatusActive || m.Status == tools.MissionStatusBlocked {
 		t.Fatalf("active/blocked mission should be cleared, got %+v", m)
 	}
-	if got := ag.sess.MessageCount(); got != 1 {
-		t.Fatalf("transcript messages = %d, want the user prompt kept", got)
+	if got := ag.sess.MessageCount(); got != 2 {
+		t.Fatalf("transcript messages = %d, want the user prompt and answer kept", got)
 	}
 
 	restored, _, _ := newTurnAgent(t, &fakeClient{})

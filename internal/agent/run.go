@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/logger"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/terminal"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -92,6 +93,14 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	defer func() {
 		a.finishRunCheckpoint(err)
 		a.PersistWorkState()
+		// Persist the resume checkpoint together with the transcript while it
+		// is fresh: a failed turn followed by a close/reopen must still know
+		// which prompt was left unanswered.
+		if a.sess != nil {
+			if saveErr := a.sess.Save(); saveErr != nil {
+				logger.Infof("session save after run: %v", saveErr)
+			}
+		}
 		a.vmemTriggerConsolidation()
 	}()
 	// Notes belong to one session id: drop them when the session changed
