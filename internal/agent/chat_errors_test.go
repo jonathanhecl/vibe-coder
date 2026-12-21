@@ -75,6 +75,9 @@ func TestIsModelBusyError(t *testing.T) {
 		want bool
 	}{
 		{"Model is busy. Retry shortly.", true},
+		{"The model is unavailable.", true},
+		{"model unavailable", true},
+		{"the model is not available right now", true},
 		{`openai chat failed (503 Service Unavailable): {"error":{"message":"Model is busy. Retry shortly."}}`, true},
 		{"http 503: service unavailable", true},
 		{"http 529: overloaded", true},
@@ -148,6 +151,25 @@ func TestChatOnceRetriesBusyStreamError(t *testing.T) {
 	}
 }
 
+// "The model is unavailable." must use the same automatic retry as a busy
+// model, keeping the same prompt until the provider answers.
+func TestChatOnceRetriesUnavailableModel(t *testing.T) {
+	client := &busyThenReplyClient{err: errors.New("The model is unavailable.")}
+	ag := newChatErrAgent(t, client, false)
+	ag.busyRetryFirst = time.Millisecond
+
+	reply, _, err := ag.chatOnce(context.Background())
+	if err != nil {
+		t.Fatalf("expected recovery after unavailable retry, got %v", err)
+	}
+	if !strings.Contains(reply, "back online") {
+		t.Fatalf("unexpected reply %q", reply)
+	}
+	if calls := atomic.LoadInt32(&client.calls); calls != 2 {
+		t.Fatalf("expected exactly 2 Chat calls (unavailable + retry), got %d", calls)
+	}
+}
+
 // A "Model is busy. Retry shortly." error must not end the turn: chatOnce
 // keeps the same prompt, waits, and retries until the model answers.
 func TestChatOnceRetriesBusyModelAfterWait(t *testing.T) {
@@ -198,6 +220,60 @@ func TestChatOnceBusyRetryStopsOnCancel(t *testing.T) {
 	}
 	if calls := atomic.LoadInt32(&client.calls); calls != 1 {
 		t.Fatalf("expected no retries after cancellation, got %d calls", calls)
+	}
+}
+
+// Even a hard, non-retryable model error must leave the user's prompt in the
+// current session, so the task can be retried or continued later.
+func TestRunPersistsPromptWhenModelErrors(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := &config.Config{
+		Model:         "test-model",
+		ContextWindow: 4096,
+		MaxTokens:     128,
+		Cwd:           tmp,
+		SessionsDir:   filepath.Join(tmp, "sessions"),
+	}
+	reg := tools.NewRegistry()
+	reg.RegisterDefaults()
+	perm := permissions.NewManager(&config.Config{YesMode: true})
+	sess := session.New(cfg)
+	client := &alwaysChatErrClient{err: errors.New("http 400: invalid request")}
+	ag := New(cfg, client, reg, perm, sess, &fakeUI{})
+
+	if err := ag.Run(context.Background(), "keep this prompt on failure"); err == nil {
+		t.Fatal("expected the model error to end the turn")
+	}
+	found := false
+	for _, m := range sess.Messages() {
+		if m.Role == "user" && strings.Contains(m.Content, "keep this prompt on failure") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("prompt missing from the session after a failed turn: %#v", sess.Messages())
+	}
+	entries, err := os.ReadDir(cfg.SessionsDir)
+	if err != nil {
+		t.Fatalf("read sessions dir: %v", err)
+	}
+	foundOnDisk := false
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(cfg.SessionsDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("read session file: %v", err)
+		}
+		if strings.Contains(string(data), "keep this prompt on failure") {
+			foundOnDisk = true
+			break
+		}
+	}
+	if !foundOnDisk {
+		t.Fatal("prompt was not persisted to the session file after the failed turn")
 	}
 }
 

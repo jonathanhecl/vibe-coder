@@ -500,7 +500,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			delay := a.busyRetryDelay(busyRetries)
 			logger.Infof("model busy; waiting %s before retry %d: %v", delay, busyRetries, lastErr)
 			a.ui.ShowToolResult("RECOVERY", fmt.Sprintf(
-				"model is busy — retrying in %ds (retry %d; ESC twice or Ctrl+C cancels)",
+				"model is busy/unavailable — retrying in %ds (retry %d; ESC twice or Ctrl+C cancels)",
 				busyDelaySeconds(delay), busyRetries), false, nil)
 			if !a.waitBusyRetry(rootCtx, delay) {
 				if rootCtx.Err() != nil {

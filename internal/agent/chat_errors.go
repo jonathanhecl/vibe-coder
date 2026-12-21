@@ -96,8 +96,15 @@ var modelBusyNeedles = []string{
 	"model is overloaded",
 	"model overloaded",
 	"currently overloaded",
+	"model is unavailable",
+	"model unavailable",
+	"model is not available",
+	"model not available",
+	"no model available",
 	"temporarily unavailable",
 	"service unavailable",
+	"is unavailable",
+	"unavailable",
 	"resource exhausted",
 	"at capacity",
 	"over capacity",
@@ -109,9 +116,11 @@ var modelBusyNeedles = []string{
 var busyHTTPStatusRe = regexp.MustCompile(`(?i)(?:http |failed \()(503|529)\b`)
 
 // isModelBusyError reports whether err means the provider is temporarily
-// unavailable because the model is busy or overloaded. Repeating the exact
-// same request after a pause is the recovery, so chatOnce keeps the prompt and
-// retries automatically instead of ending the turn with an error.
+// unable to serve the request because the model is busy, overloaded or
+// unavailable (e.g. "Model is busy. Retry shortly." or "The model is
+// unavailable."). Repeating the exact same request after a pause is the
+// recovery, so chatOnce keeps the prompt and retries automatically instead of
+// ending the turn with an error.
 func isModelBusyError(err error) bool {
 	if err == nil {
 		return false
