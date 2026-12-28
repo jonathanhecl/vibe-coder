@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -104,13 +104,13 @@ type busyThenReplyClient struct {
 	err   error
 }
 
-func (c *busyThenReplyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *busyThenReplyClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	n := atomic.AddInt32(&c.calls, 1)
 	if n == 1 {
 		return nil, c.err
 	}
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: "back online", Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: "back online", Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -122,13 +122,13 @@ type busyStreamThenReplyClient struct {
 	calls int32
 }
 
-func (c *busyStreamThenReplyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *busyStreamThenReplyClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	n := atomic.AddInt32(&c.calls, 1)
-	ch := make(chan ollama.Chunk, 2)
+	ch := make(chan llm.Chunk, 2)
 	if n == 1 {
-		ch <- ollama.Chunk{Err: errors.New("Model is busy. Retry shortly."), Done: true}
+		ch <- llm.Chunk{Err: errors.New("Model is busy. Retry shortly."), Done: true}
 	} else {
-		ch <- ollama.Chunk{Delta: "stream recovered", Done: true}
+		ch <- llm.Chunk{Delta: "stream recovered", Done: true}
 	}
 	close(ch)
 	return ch, nil
@@ -395,7 +395,7 @@ type alwaysChatErrClient struct {
 	calls int32
 }
 
-func (c *alwaysChatErrClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *alwaysChatErrClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	atomic.AddInt32(&c.calls, 1)
 	return nil, c.err
 }
@@ -408,13 +408,13 @@ type overflowThenReplyClient struct {
 	calls int32
 }
 
-func (c *overflowThenReplyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *overflowThenReplyClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	n := atomic.AddInt32(&c.calls, 1)
 	if n == 1 {
 		return nil, errors.New("Context window exceeded")
 	}
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: "recovered answer", Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: "recovered answer", Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -427,13 +427,13 @@ type overflowThenStreamErrClient struct {
 	calls int32
 }
 
-func (c *overflowThenStreamErrClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *overflowThenStreamErrClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	n := atomic.AddInt32(&c.calls, 1)
-	ch := make(chan ollama.Chunk, 2)
+	ch := make(chan llm.Chunk, 2)
 	if n == 1 {
-		ch <- ollama.Chunk{Err: errors.New("Context window exceeded")}
+		ch <- llm.Chunk{Err: errors.New("Context window exceeded")}
 	} else {
-		ch <- ollama.Chunk{Delta: "recovered answer", Done: true}
+		ch <- llm.Chunk{Delta: "recovered answer", Done: true}
 	}
 	close(ch)
 	return ch, nil
@@ -442,7 +442,7 @@ func (c *overflowThenStreamErrClient) Chat(context.Context, ollama.ChatRequest) 
 // newChatErrAgent builds an agent whose session is pre-filled with enough
 // history that CompactNow actually rewrites the transcript (generation
 // advances) instead of no-oping on a tiny conversation.
-func newChatErrAgent(t *testing.T, client ollama.Client, fillHistory bool) *Agent {
+func newChatErrAgent(t *testing.T, client llm.Client, fillHistory bool) *Agent {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{

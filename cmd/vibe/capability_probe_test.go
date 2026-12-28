@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/openai"
 )
@@ -19,16 +20,16 @@ type probingClient struct {
 	showErr  error
 }
 
-func (c probingClient) Tags(context.Context) ([]ollama.Model, error) {
-	return []ollama.Model{{
+func (c probingClient) Tags(context.Context) ([]llm.Model, error) {
+	return []llm.Model{{
 		Name:              "probe:latest",
 		Capabilities:      c.tagCaps,
 		CapabilitiesKnown: len(c.tagCaps) > 0,
 	}}, nil
 }
 
-func (c probingClient) Show(context.Context, string) (ollama.Model, error) {
-	return ollama.Model{
+func (c probingClient) Show(context.Context, string) (llm.Model, error) {
+	return llm.Model{
 		Name:              "probe:latest",
 		Capabilities:      c.showCaps,
 		CapabilitiesKnown: len(c.showCaps) > 0,

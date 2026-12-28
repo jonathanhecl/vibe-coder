@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -29,7 +29,7 @@ func (u *decisionUI) AskPermission(tool string, _ map[string]any) tui.Decision {
 	return u.decision
 }
 
-func newPermissionAgent(t *testing.T, client ollama.Client, decision tui.Decision) (*Agent, *decisionUI) {
+func newPermissionAgent(t *testing.T, client llm.Client, decision tui.Decision) (*Agent, *decisionUI) {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{
@@ -114,10 +114,10 @@ func TestCancelEndsTheRunWithoutAnotherModelTurn(t *testing.T) {
 // the user never refused still run, and the batch hands its results back.
 func TestNativeBatchDenialKeepsOtherCalls(t *testing.T) {
 	readable := "note.txt"
-	client := &nativeSequenceClient{turns: []ollama.Chunk{
-		{ToolCalls: []ollama.MessageToolCall{
-			{Function: ollama.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "blocked.txt", "contents": "x"}}},
-			{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": readable}}},
+	client := &nativeSequenceClient{turns: []llm.Chunk{
+		{ToolCalls: []llm.MessageToolCall{
+			{Function: llm.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "blocked.txt", "contents": "x"}}},
+			{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": readable}}},
 		}, Done: true},
 		{Delta: "done", Done: true},
 	}}
@@ -148,10 +148,10 @@ func TestNativeBatchDenialKeepsOtherCalls(t *testing.T) {
 // Cancelling inside a native batch stops the batch and the run: the calls left
 // in it are recorded as skipped, not executed.
 func TestNativeBatchCancelSkipsRemainingCalls(t *testing.T) {
-	client := &nativeSequenceClient{turns: []ollama.Chunk{
-		{ToolCalls: []ollama.MessageToolCall{
-			{Function: ollama.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "first.txt", "contents": "x"}}},
-			{Function: ollama.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "second.txt", "contents": "y"}}},
+	client := &nativeSequenceClient{turns: []llm.Chunk{
+		{ToolCalls: []llm.MessageToolCall{
+			{Function: llm.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "first.txt", "contents": "x"}}},
+			{Function: llm.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "second.txt", "contents": "y"}}},
 		}, Done: true},
 		{Delta: "this reply must never be requested", Done: true},
 	}}

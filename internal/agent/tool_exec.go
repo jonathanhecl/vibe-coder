@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -766,25 +766,25 @@ func (a *Agent) tryRepairToolParams(ctx context.Context, tool tools.Tool, toolPa
 	if numPredict > 4096 {
 		numPredict = 4096
 	}
-	numCtx := ollama.NumCtxFor(len(systemPrompt)+len(userPrompt), numPredict, ollama.NumCtxCap(a.cfg.ContextWindow))
+	numCtx := llm.NumCtxFor(len(systemPrompt)+len(userPrompt), numPredict, llm.NumCtxCap(a.cfg.ContextWindow))
 
 	repairCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	a.ui.StartWaiting(fmt.Sprintf("repairing %s arguments with schema…", tool.Name()))
-	resp, err := cli.ChatSync(repairCtx, ollama.ChatRequest{
+	resp, err := cli.ChatSync(repairCtx, llm.ChatRequest{
 		Model: a.cfg.Model,
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userPrompt},
 		},
-		Think: ollama.ThinkOff(),
-		Format: &ollama.ResponseFormat{
+		Think: llm.ThinkOff(),
+		Format: &llm.ResponseFormat{
 			Name:   tool.Name() + "_arguments",
 			Schema: schemaParams,
 		},
 		KeepAlive: a.cfg.KeepAliveFor(config.RoleMain),
-		Options: ollama.ChatOptions{
+		Options: llm.ChatOptions{
 			NumCtx:      numCtx,
 			NumPredict:  numPredict,
 			Temperature: 0,
@@ -796,7 +796,7 @@ func (a *Agent) tryRepairToolParams(ctx context.Context, tool tools.Tool, toolPa
 		return false
 	}
 
-	repaired, err := ollama.ParseToolArguments(resp.Content)
+	repaired, err := llm.ParseToolArguments(resp.Content)
 	if err != nil || len(repaired) == 0 {
 		logger.Infof("Constrained schema repair returned invalid JSON for %s: %v", tool.Name(), err)
 		return false

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
@@ -71,7 +71,7 @@ func TestFitWireBudgetLeavesSystemOverageToProvider(t *testing.T) {
 func TestFitWireBudgetDropsImagesWhenTheyDoNotFit(t *testing.T) {
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
 	budget := contextBudget{Window: 4096, OutputReserve: 128}
-	out := []ollama.Message{
+	out := []llm.Message{
 		{Role: "system", Content: "SYS"},
 		{Role: "user", Content: "hola", Images: []string{strings.Repeat("A", 100_000)}},
 	}
@@ -92,14 +92,14 @@ func TestFitWireBudgetDropsImagesWhenTheyDoNotFit(t *testing.T) {
 func TestFitWireBudgetTrimsOversizedToolCallArguments(t *testing.T) {
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
 	budget := contextBudget{Window: 4096, OutputReserve: 128}
-	out := []ollama.Message{
+	out := []llm.Message{
 		{Role: "system", Content: "SYS"},
 		{Role: "user", Content: "write a huge file"},
 		{
 			Role:    "assistant",
 			Content: "writing",
-			ToolCalls: []ollama.MessageToolCall{{
-				Function: ollama.MessageToolCallFunction{
+			ToolCalls: []llm.MessageToolCall{{
+				Function: llm.MessageToolCallFunction{
 					Name: "Write",
 					Arguments: map[string]any{
 						"file_path": "big.txt",

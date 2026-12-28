@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
@@ -77,8 +78,8 @@ func initTestRegistry(cfg *config.Config) {
 
 // providerTestModels mirrors real Ollama capability tags, including the
 // completion capability every chat-capable model reports.
-func providerTestModels() []ollama.Model {
-	return []ollama.Model{
+func providerTestModels() []llm.Model {
+	return []llm.Model{
 		{Name: "qwen3.5:4b", Capabilities: []string{"completion", "tools", "thinking"}, CapabilitiesKnown: true},
 		{Name: "llama3.2:3b", Capabilities: []string{"completion", "tools"}, CapabilitiesKnown: true},
 		{Name: "moondream", Capabilities: []string{"completion", "vision"}, CapabilitiesKnown: true},
@@ -381,7 +382,7 @@ func TestSetModelPickerKeepsCurrent(t *testing.T) {
 func TestSetModelEmbeddingRoleIsStoredAndValidated(t *testing.T) {
 	ctx, cfg, out := newProviderTestCtx(t)
 	ctx.Models = &fakeModelLister{models: append(providerTestModels(),
-		ollama.Model{Name: "nomic-embed-text", Capabilities: []string{"embedding"}, CapabilitiesKnown: true},
+		llm.Model{Name: "nomic-embed-text", Capabilities: []string{"embedding"}, CapabilitiesKnown: true},
 	)}
 
 	// A model without the embedding capability is refused, and nothing changes.
@@ -411,10 +412,10 @@ func TestSetModelEmbeddingRoleIsStoredAndValidated(t *testing.T) {
 func TestModelsCommandDefaultProviderUsesOnlyDefaultLister(t *testing.T) {
 	t.Parallel()
 	ctx, _, out := newProviderTestCtx(t)
-	ctx.DefaultLister = &fakeModelLister{models: []ollama.Model{
+	ctx.DefaultLister = &fakeModelLister{models: []llm.Model{
 		{Name: "mac-mini-model", Capabilities: []string{"completion"}, CapabilitiesKnown: true},
 	}}
-	ctx.Models = &fakeModelLister{models: []ollama.Model{
+	ctx.Models = &fakeModelLister{models: []llm.Model{
 		{Name: "refuseless-main-model", Capabilities: []string{"completion"}, CapabilitiesKnown: true},
 	}}
 
@@ -434,7 +435,7 @@ func TestModelsCommandDefaultProviderReportsListerError(t *testing.T) {
 	t.Parallel()
 	ctx, _, out := newProviderTestCtx(t)
 	ctx.DefaultLister = &fakeModelLister{err: errors.New("lookup mac-mini.local: no such host")}
-	ctx.Models = &fakeModelLister{models: []ollama.Model{
+	ctx.Models = &fakeModelLister{models: []llm.Model{
 		{Name: "refuseless-main-model", Capabilities: []string{"completion"}, CapabilitiesKnown: true},
 	}}
 
@@ -568,11 +569,11 @@ type fakeShowSpy struct {
 	onShow func()
 }
 
-func (f *fakeShowSpy) Show(context.Context, string) (ollama.Model, error) {
+func (f *fakeShowSpy) Show(context.Context, string) (llm.Model, error) {
 	if f.onShow != nil {
 		f.onShow()
 	}
-	return ollama.Model{}, errors.New("should not be called")
+	return llm.Model{}, errors.New("should not be called")
 }
 
 func TestPersistHintsRespectIsolatedMode(t *testing.T) {

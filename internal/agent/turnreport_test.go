@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -16,7 +16,7 @@ import (
 
 // newTurnAgent builds an agent with the default tool registry over a temp dir,
 // which is enough to seed a checklist and register a probe tool.
-func newTurnAgent(t *testing.T, client ollama.Client) (*Agent, *fakeUI, *tools.Registry) {
+func newTurnAgent(t *testing.T, client llm.Client) (*Agent, *fakeUI, *tools.Registry) {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{

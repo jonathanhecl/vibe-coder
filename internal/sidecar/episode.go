@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 const episodeSummarySystem = "You summarize a coding-agent conversation episode into compact JSON. " +
@@ -25,7 +25,7 @@ func (p *Pool) SummarizeEpisode(ctx context.Context, transcript string) (string,
 	if trimmed == "" {
 		return "", nil
 	}
-	excerpt := clipExcerptToContextCap(trimmed, ollama.NumCtxCap(p.cfg.ContextWindow))
+	excerpt := clipExcerptToContextCap(trimmed, llm.NumCtxCap(p.cfg.ContextWindow))
 	if len(excerpt) > maxSummaryInputBytes {
 		excerpt = excerpt[:maxSummaryInputBytes]
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/screenshot"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
@@ -24,7 +24,7 @@ type ScreenshotTool struct {
 	capture func(context.Context, screenshot.Request) (image.Image, error)
 }
 
-func NewScreenshotTool(cfg *config.Config, client ollama.Client, pool *sidecar.Pool) *ScreenshotTool {
+func NewScreenshotTool(cfg *config.Config, client llm.Client, pool *sidecar.Pool) *ScreenshotTool {
 	return &ScreenshotTool{
 		router:  visionRouter{cfg: cfg, client: client, pool: pool},
 		capture: screenshot.Capture,
@@ -39,7 +39,7 @@ func (t *ScreenshotTool) SetVisionRole(d *visionrole.Describer) *ScreenshotTool 
 }
 
 // Rewire swaps the live vision-routing clients after a provider or role change.
-func (t *ScreenshotTool) Rewire(client ollama.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
+func (t *ScreenshotTool) Rewire(client llm.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
 	t.router.rewire(client, pool, visionRole)
 }
 

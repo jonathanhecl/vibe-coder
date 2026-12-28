@@ -1,4 +1,4 @@
-package ollama
+package llm
 
 import (
 	"encoding/json"
@@ -19,10 +19,6 @@ const (
 // (stripping markdown code fences, escaping raw control characters and invalid
 // backslash escapes inside string literals, and removing trailing commas before
 // existing closing delimiters).
-//
-// Truncated JSON payloads (missing closing quotes or braces) are intentionally
-// NOT auto-closed so upstream truncation can be detected and repaired via
-// schema-constrained decoding or reported as a parse error.
 func ParseToolArguments(raw string) (map[string]any, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -78,10 +74,6 @@ func stripMarkdownCodeFence(s string) string {
 	return trimmed
 }
 
-// repairJSONStringLiterals escapes raw control characters (\n, \r, \t, etc.) and
-// invalid backslash escapes (such as Windows paths like "C:\Users\...") inside
-// JSON string literals while leaving valid escapes and bytes outside strings
-// untouched.
 func repairJSONStringLiterals(raw string) string {
 	var b strings.Builder
 	b.Grow(len(raw) + 16)
@@ -138,8 +130,6 @@ func repairJSONStringLiterals(raw string) string {
 	return b.String()
 }
 
-// stripTrailingCommas removes commas that are followed only by JSON whitespace
-// and a closing '}' or ']' outside string literals.
 func stripTrailingCommas(raw string) string {
 	var b strings.Builder
 	b.Grow(len(raw))

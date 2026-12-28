@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -31,8 +31,8 @@ func newWireTestAgent(t *testing.T, ctxWindow, keepResults int) (*Agent, *sessio
 
 // addNativeToolTurn appends one assistant tool-call turn plus a tool result.
 func addNativeToolTurn(sess *session.Session, output string) {
-	sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{}},
+	sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{}},
 	}})
 	sess.AddToolResult("Read", output)
 }
@@ -412,7 +412,7 @@ func TestRecordChatAttemptIncludesToolSchemaInCalibration(t *testing.T) {
 		t.Fatal("expected positive toolSchemaTokens with default tools registered")
 	}
 	// Provider reports exact 1:1 token usage including system + tool schemas + transcript.
-	ag.lastUsage = &ollama.Usage{
+	ag.lastUsage = &llm.Usage{
 		PromptTokens:     sysEst + schemaEst + wstats.TranscriptTokensEst,
 		CompletionTokens: 16,
 	}
@@ -460,8 +460,8 @@ func TestMaskStubIncludesToolTargetArgument(t *testing.T) {
 	hist := []session.Message{
 		{
 			Role: "assistant",
-			ToolCalls: []ollama.MessageToolCall{{
-				Function: ollama.MessageToolCallFunction{
+			ToolCalls: []llm.MessageToolCall{{
+				Function: llm.MessageToolCallFunction{
 					Name:      "Read",
 					Arguments: map[string]any{"file_path": "internal/agent/chat.go"},
 				},
@@ -485,8 +485,8 @@ func TestMaskElidesSupersededReadImmediately(t *testing.T) {
 	hist := []session.Message{
 		{
 			Role: "assistant",
-			ToolCalls: []ollama.MessageToolCall{{
-				Function: ollama.MessageToolCallFunction{
+			ToolCalls: []llm.MessageToolCall{{
+				Function: llm.MessageToolCallFunction{
 					Name:      "Read",
 					Arguments: map[string]any{"file_path": "src/app.go"},
 				},
@@ -496,8 +496,8 @@ func TestMaskElidesSupersededReadImmediately(t *testing.T) {
 		{Role: "assistant", Content: "[runtime] File updated: src/app.go."},
 		{
 			Role: "assistant",
-			ToolCalls: []ollama.MessageToolCall{{
-				Function: ollama.MessageToolCallFunction{
+			ToolCalls: []llm.MessageToolCall{{
+				Function: llm.MessageToolCallFunction{
 					Name:      "Read",
 					Arguments: map[string]any{"file_path": "src/app.go"},
 				},
@@ -527,8 +527,8 @@ func TestMaskSkipsElisionUnderLowContextPressure(t *testing.T) {
 	// of the ~25k transcript budget. None of them should be elided.
 	for i := 0; i < 15; i++ {
 		path := fmt.Sprintf("file-%02d.go", i)
-		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": path}},
+		sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": path}},
 		}})
 		sess.AddToolResult("Read", fmt.Sprintf("package p%d\n%s", i, strings.Repeat("a", 900)))
 	}
@@ -543,8 +543,8 @@ func TestMaskExcludesBookkeepingTurns(t *testing.T) {
 	_, sess := newWireTestAgent(t, 32768, 2)
 	// Two real Read turns, followed by 8 TodoWrite/SessionNotes bookkeeping turns.
 	for i := 0; i < 2; i++ {
-		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": fmt.Sprintf("f%d.go", i)}},
+		sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": fmt.Sprintf("f%d.go", i)}},
 		}})
 		sess.AddToolResult("Read", strings.Repeat("r", 900))
 	}
@@ -553,8 +553,8 @@ func TestMaskExcludesBookkeepingTurns(t *testing.T) {
 		if i%2 == 1 {
 			name = "SessionNotes"
 		}
-		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: name, Arguments: map[string]any{}},
+		sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: name, Arguments: map[string]any{}},
 		}})
 		sess.AddToolResult(name, strings.Repeat("n", 900))
 	}

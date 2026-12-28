@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // A user prompt whose turn never got an assistant/tool response (the model
@@ -33,8 +33,8 @@ func TestCompactPreservesUnansweredUserPrompt(t *testing.T) {
 	s.AddUser("follow-up task")
 	s.AddAssistant("ok")
 	for i := 0; i < 20; i++ {
-		s.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "x.txt"}},
+		s.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "x.txt"}},
 		}})
 		s.AddToolResult("Read", strings.Repeat("r", 300))
 	}
@@ -166,8 +166,8 @@ func TestCompactKeepsValidToolResultPair(t *testing.T) {
 		s.AddUser(strings.Repeat("x", 40))
 	}
 
-	calls := []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{
+	calls := []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{
 			Name:      "Read",
 			Arguments: map[string]any{"path": "/tmp/test.go"},
 		},
@@ -244,7 +244,7 @@ func TestCompactSummaryPromptPreservesTask(t *testing.T) {
 	var capturedSystemPrompt string
 	capturingClient := capturingSidecarClient{
 		summary: "test summary",
-		onChat:  func(req ollama.ChatRequest) { capturedSystemPrompt = req.Messages[0].Content },
+		onChat:  func(req llm.ChatRequest) { capturedSystemPrompt = req.Messages[0].Content },
 	}
 	s.SetClient(capturingClient)
 
@@ -278,7 +278,7 @@ func TestCompactFallsBackToMainModelWhenSidecarUnset(t *testing.T) {
 	var capturedModel string
 	client := capturingSidecarClient{
 		summary: "summary from main model",
-		onChat: func(req ollama.ChatRequest) {
+		onChat: func(req llm.ChatRequest) {
 			capturedModel = req.Model
 		},
 	}
@@ -302,28 +302,28 @@ func TestCompactFallsBackToMainModelWhenSidecarUnset(t *testing.T) {
 type capturingSidecarClient struct {
 	summary string
 	err     error
-	onChat  func(ollama.ChatRequest)
+	onChat  func(llm.ChatRequest)
 }
 
-func (c capturingSidecarClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (c capturingSidecarClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (c capturingSidecarClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (c capturingSidecarClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (c capturingSidecarClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (c capturingSidecarClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
-func (c capturingSidecarClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Done: true}
+func (c capturingSidecarClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Done: true}
 	close(ch)
 	return ch, nil
 }
-func (c capturingSidecarClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (c capturingSidecarClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	if c.onChat != nil {
 		c.onChat(req)
 	}
 	if c.err != nil {
-		return ollama.ChatResponse{}, c.err
+		return llm.ChatResponse{}, c.err
 	}
-	return ollama.ChatResponse{Content: c.summary}, nil
+	return llm.ChatResponse{Content: c.summary}, nil
 }
 
 // TestCompactToSelectsTailByTokens verifies the kept tail is chosen by
@@ -394,8 +394,8 @@ func TestCompactToKeepsAssistantForBoundaryTool(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		s.AddUser(strings.Repeat("x", 400))
 	}
-	s.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{}},
+	s.AddAssistantToolCalls("", []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{}},
 	}})
 	s.AddToolResult("Read", strings.Repeat("r", 400))
 	for i := 0; i < 4; i++ {
@@ -508,10 +508,10 @@ func TestCompactKeepsMultiToolBatchResults(t *testing.T) {
 		s.AddUser(strings.Repeat("x", 200))
 	}
 
-	calls := []ollama.MessageToolCall{
-		{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}},
-		{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.go"}}},
-		{Function: ollama.MessageToolCallFunction{Name: "Grep", Arguments: map[string]any{"pattern": "foo"}}},
+	calls := []llm.MessageToolCall{
+		{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}},
+		{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.go"}}},
+		{Function: llm.MessageToolCallFunction{Name: "Grep", Arguments: map[string]any{"pattern": "foo"}}},
 	}
 	s.AddAssistantToolCalls("", calls)
 	s.AddToolResult("Read", "content of a.go")
@@ -552,11 +552,11 @@ func TestCompactUsesDedicatedSidecarClientWhenSet(t *testing.T) {
 	sideCalled := false
 	s.SetClient(capturingSidecarClient{
 		summary: "from-main",
-		onChat:  func(ollama.ChatRequest) { mainCalled = true },
+		onChat:  func(llm.ChatRequest) { mainCalled = true },
 	})
 	s.SetSidecarClient(capturingSidecarClient{
 		summary: "from-dedicated-sidecar",
-		onChat:  func(ollama.ChatRequest) { sideCalled = true },
+		onChat:  func(llm.ChatRequest) { sideCalled = true },
 	})
 
 	for i := 0; i < 40; i++ {
@@ -587,7 +587,7 @@ func TestCompactFallsBackToMainWhenSidecarFails(t *testing.T) {
 	var mainModel string
 	s.SetClient(capturingSidecarClient{
 		summary: "summary from main",
-		onChat: func(req ollama.ChatRequest) {
+		onChat: func(req llm.ChatRequest) {
 			mainCalled = true
 			mainModel = req.Model
 		},
@@ -627,7 +627,7 @@ func TestCompactFallsBackToMainWhenSidecarReplyIsBlank(t *testing.T) {
 	mainCalled := false
 	s.SetClient(capturingSidecarClient{
 		summary: "summary from main",
-		onChat:  func(ollama.ChatRequest) { mainCalled = true },
+		onChat:  func(llm.ChatRequest) { mainCalled = true },
 	})
 	s.SetSidecarClient(capturingSidecarClient{summary: "   "})
 
@@ -725,10 +725,10 @@ func TestCompactRequestCarriesNumCtx(t *testing.T) {
 		SidecarModel:  "sidecar",
 	}
 	s := New(cfg)
-	var captured ollama.ChatRequest
+	var captured llm.ChatRequest
 	s.SetClient(capturingSidecarClient{
 		summary: "summary",
-		onChat:  func(req ollama.ChatRequest) { captured = req },
+		onChat:  func(req llm.ChatRequest) { captured = req },
 	})
 
 	for i := 0; i < 80; i++ {
@@ -740,9 +740,9 @@ func TestCompactRequestCarriesNumCtx(t *testing.T) {
 	if captured.Options.NumCtx <= 0 {
 		t.Fatalf("expected NumCtx > 0 on the compaction request, got %+v", captured.Options)
 	}
-	capTokens := ollama.NumCtxCap(cfg.ContextWindow)
+	capTokens := llm.NumCtxCap(cfg.ContextWindow)
 	totalChars := len(captured.Messages[0].Content) + len(captured.Messages[1].Content)
-	want := ollama.NumCtxFor(totalChars, 1024, capTokens)
+	want := llm.NumCtxFor(totalChars, 1024, capTokens)
 	if captured.Options.NumCtx != want {
 		t.Fatalf("NumCtx = %d, want %d (chars=%d cap=%d)", captured.Options.NumCtx, want, totalChars, capTokens)
 	}
@@ -751,7 +751,7 @@ func TestCompactRequestCarriesNumCtx(t *testing.T) {
 	}
 	// The rendered input must fit under the cap uncapped, otherwise Ollama
 	// would truncate it even with num_ctx set.
-	if uncapped := ollama.NumCtxFor(totalChars, 1024, 0); uncapped > capTokens {
+	if uncapped := llm.NumCtxFor(totalChars, 1024, 0); uncapped > capTokens {
 		t.Fatalf("compaction input needs %d tokens but cap is %d", uncapped, capTokens)
 	}
 }
@@ -794,13 +794,13 @@ func TestSecondCompactionRequestFitsContextCap(t *testing.T) {
 		ContextWindow: 4096,
 		SidecarModel:  "sidecar",
 	}
-	var captured ollama.ChatRequest
+	var captured llm.ChatRequest
 	s := New(cfg)
 	s.SetClient(capturingSidecarClient{
 		// A multi-byte summary makes the next compaction's prior-context
 		// prefix the expensive case.
 		summary: strings.Repeat("\u6458", 4000),
-		onChat:  func(req ollama.ChatRequest) { captured = req },
+		onChat:  func(req llm.ChatRequest) { captured = req },
 	})
 
 	for i := 0; i < 80; i++ {
@@ -826,8 +826,8 @@ func TestSecondCompactionRequestFitsContextCap(t *testing.T) {
 	if got := (len(sys)+len(user))/3 + 1024 + 256; got > cfg.ContextWindow {
 		t.Fatalf("compaction input needs ~%d tokens, exceeds context window %d (user prompt %d bytes)", got, cfg.ContextWindow, len(user))
 	}
-	if uncapped := ollama.NumCtxFor(len(sys)+len(user), 1024, 0); uncapped > ollama.NumCtxCap(cfg.ContextWindow) {
-		t.Fatalf("NumCtxFor uncapped = %d exceeds cap %d", uncapped, ollama.NumCtxCap(cfg.ContextWindow))
+	if uncapped := llm.NumCtxFor(len(sys)+len(user), 1024, 0); uncapped > llm.NumCtxCap(cfg.ContextWindow) {
+		t.Fatalf("NumCtxFor uncapped = %d exceeds cap %d", uncapped, llm.NumCtxCap(cfg.ContextWindow))
 	}
 }
 
@@ -845,8 +845,8 @@ func TestCompactPreservesLatestUserChoiceAndAskUserAnswers(t *testing.T) {
 	s.AddUser("download dataset X")
 	s.AddAssistant("I found three options: mirror A, mirror B, mirror C. How would you like to download it?")
 	s.AddUser("I want option B saved in ./data")
-	s.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{
+	s.AddAssistantToolCalls("", []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{
 			Name:      "AskUserQuestion",
 			Arguments: map[string]any{"prompt": "Archive format?"},
 		},
@@ -854,8 +854,8 @@ func TestCompactPreservesLatestUserChoiceAndAskUserAnswers(t *testing.T) {
 	s.AddToolResult("AskUserQuestion", "{\"q1\":\"2\"}\n\n[assistant-hints]\nUser confirmed choice (do not re-ask):\n- Archive format?: [2] TAR.GZ\n[/assistant-hints]")
 
 	for i := 0; i < 16; i++ {
-		s.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "step.txt"}},
+		s.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "step.txt"}},
 		}})
 		s.AddToolResult("Read", strings.Repeat("r", 300))
 	}
@@ -902,8 +902,8 @@ func TestCompactPreservesLatestUserChoiceAndAskUserAnswers(t *testing.T) {
 	// Append more tool-only turns and compact a second time; anchors must stay
 	// intact and never be archived twice.
 	for i := 0; i < 16; i++ {
-		reloaded.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "more.txt"}},
+		reloaded.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "more.txt"}},
 		}})
 		reloaded.AddToolResult("Read", strings.Repeat("y", 300))
 	}

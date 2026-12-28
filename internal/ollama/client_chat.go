@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
 )
 
@@ -49,7 +50,7 @@ func isFormatUnsupportedBody(body string) bool {
 }
 
 // thinkForLog renders the think setting for diagnostics.
-func thinkForLog(t *ThinkSetting) string {
+func thinkForLog(t *llm.ThinkSetting) string {
 	if t == nil {
 		return "unset"
 	}
@@ -65,7 +66,7 @@ func thinkForLog(t *ThinkSetting) string {
 // postChat calls /api/chat; on 400 "does not support thinking" it retries
 // once with think disabled, and on 400 tool errors it retries once without
 // tools (marking the model in-process so later turns skip the doomed trip).
-func (c *HTTPClient) postChat(ctx context.Context, req ChatRequest) (*http.Response, error) {
+func (c *HTTPClient) postChat(ctx context.Context, req llm.ChatRequest) (*http.Response, error) {
 	attempt := req
 	for {
 		payload, err := json.Marshal(attempt)
@@ -96,7 +97,7 @@ func (c *HTTPClient) postChat(ctx context.Context, req ChatRequest) (*http.Respo
 		if resp.StatusCode == http.StatusBadRequest && attempt.Think.IsActive() && isThinkingUnsupportedBody(bodyStr) {
 			logger.Infof("Model doesn't support thinking, retrying with think disabled")
 			c.markThinkUnsupported(attempt.Model)
-			attempt.Think = ThinkOff()
+			attempt.Think = llm.ThinkOff()
 			continue
 		}
 		if resp.StatusCode == http.StatusBadRequest && len(attempt.Tools) > 0 && isToolsUnsupportedBody(bodyStr) {
@@ -108,7 +109,7 @@ func (c *HTTPClient) postChat(ctx context.Context, req ChatRequest) (*http.Respo
 		if resp.StatusCode == http.StatusBadRequest && attempt.Format != nil && isFormatUnsupportedBody(bodyStr) {
 			if len(attempt.Format.Schema) > 0 {
 				logger.Infof("Model/server rejected JSON schema format, retrying with plain json format")
-				attempt.Format = &ResponseFormat{}
+				attempt.Format = &llm.ResponseFormat{}
 			} else {
 				logger.Infof("Model/server rejected json format, retrying without format")
 				attempt.Format = nil
@@ -119,7 +120,7 @@ func (c *HTTPClient) postChat(ctx context.Context, req ChatRequest) (*http.Respo
 	}
 }
 
-func (c *HTTPClient) Chat(ctx context.Context, req ChatRequest) (<-chan Chunk, error) {
+func (c *HTTPClient) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat model is required")
 	}
@@ -149,7 +150,7 @@ func (c *HTTPClient) Chat(ctx context.Context, req ChatRequest) (<-chan Chunk, e
 	return streamChatResponse(ctx, resp.Body), nil
 }
 
-func decodeSingleChatResponse(body io.ReadCloser) (<-chan Chunk, error) {
+func decodeSingleChatResponse(body io.ReadCloser) (<-chan llm.Chunk, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, 32*1024*1024))
 	_ = body.Close()
 	if err != nil {
@@ -159,8 +160,8 @@ func decodeSingleChatResponse(body io.ReadCloser) (<-chan Chunk, error) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("decode chat response: %w", err)
 	}
-	ch := make(chan Chunk, 1)
-	ch <- Chunk{Delta: parsed.Message.Content, Thinking: parsed.Message.Thinking, ToolCalls: parsed.Message.ToolCalls, Done: true, Usage: parsed.usage(), StopReason: parsed.DoneReason}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: parsed.Message.Content, Thinking: parsed.Message.Thinking, ToolCalls: parsed.Message.ToolCalls, Done: true, Usage: parsed.usage(), StopReason: parsed.DoneReason}
 	close(ch)
 	return ch, nil
 }
@@ -171,8 +172,8 @@ func decodeSingleChatResponse(body io.ReadCloser) (<-chan Chunk, error) {
 // 15-minute chat timeout with no progress feedback.
 var streamStallTimeout = 5 * time.Minute
 
-func streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan Chunk {
-	ch := make(chan Chunk, 8)
+func streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan llm.Chunk {
+	ch := make(chan llm.Chunk, 8)
 	go func() {
 		defer close(ch)
 		defer body.Close()
@@ -221,24 +222,24 @@ func streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan Chunk {
 			select {
 			case <-ctx.Done():
 				logger.Errorf("Ollama chat stream context cancelled: %v", ctx.Err())
-				ch <- Chunk{Err: ctx.Err(), Done: true}
+				ch <- llm.Chunk{Err: ctx.Err(), Done: true}
 				return
 			case <-stall.C:
 				logger.Errorf("Ollama chat stream stalled: no data for %s", streamStallTimeout)
 				_ = body.Close()
-				ch <- Chunk{Err: fmt.Errorf("ollama stream stalled: no data for %s (model may be overloaded; retry with --no-think)", streamStallTimeout), Done: true}
+				ch <- llm.Chunk{Err: fmt.Errorf("ollama stream stalled: no data for %s (model may be overloaded; retry with --no-think)", streamStallTimeout), Done: true}
 				return
 			case line, ok := <-lines:
 				if !ok {
 					err := <-scanDone
 					if err != nil {
 						logger.Errorf("Ollama chat stream scanner failed: %v", err)
-						ch <- Chunk{Err: fmt.Errorf("read chat stream: %w", err), Done: true}
+						ch <- llm.Chunk{Err: fmt.Errorf("read chat stream: %w", err), Done: true}
 					} else {
 						// The body closed without a done line: the turn was cut
 						// mid-generation, so whatever arrived is incomplete.
 						logger.Errorf("Ollama chat stream ended without a done event: chunk_count=%d", chunkCount)
-						ch <- Chunk{Done: true, Interrupted: true}
+						ch <- llm.Chunk{Done: true, Interrupted: true}
 					}
 					return
 				}
@@ -250,19 +251,19 @@ func streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan Chunk {
 				var parsed chatResponseLine
 				if err := json.Unmarshal([]byte(line), &parsed); err != nil {
 					logger.Errorf("Ollama chat stream unmarshal failed: %v, raw line: %q", err, line)
-					ch <- Chunk{Err: fmt.Errorf("decode chat stream line: %w", err), Done: true}
+					ch <- llm.Chunk{Err: fmt.Errorf("decode chat stream line: %w", err), Done: true}
 					return
 				}
 				if parsed.Error != "" {
 					logger.Errorf("Ollama chat stream error: %s", parsed.Error)
-					ch <- Chunk{Err: errors.New(parsed.Error), Done: true}
+					ch <- llm.Chunk{Err: errors.New(parsed.Error), Done: true}
 					return
 				}
 				chunkCount++
 				// Ollama streams content deltas per line and delivers the complete
 				// tool_calls list on the final (done) message. Forward them as-is;
 				// the consumer keeps the last non-empty set.
-				ch <- Chunk{Delta: parsed.Message.Content, Thinking: parsed.Message.Thinking, ToolCalls: parsed.Message.ToolCalls, Done: parsed.Done, Usage: parsed.usage(), StopReason: parsed.DoneReason}
+				ch <- llm.Chunk{Delta: parsed.Message.Content, Thinking: parsed.Message.Thinking, ToolCalls: parsed.Message.ToolCalls, Done: parsed.Done, Usage: parsed.usage(), StopReason: parsed.DoneReason}
 				if parsed.Done {
 					logger.Infof("Ollama chat stream done: chunk_count=%d", chunkCount)
 					return
@@ -273,15 +274,15 @@ func streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan Chunk {
 	return ch
 }
 
-func (c *HTTPClient) ChatSync(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+func (c *HTTPClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	req.Stream = false
 	stream, err := c.Chat(ctx, req)
 	if err != nil {
-		return ChatResponse{}, err
+		return llm.ChatResponse{}, err
 	}
 	content, thinking, toolCalls, streamErr := drainStream(stream)
 	if streamErr != nil {
-		return ChatResponse{}, streamErr
+		return llm.ChatResponse{}, streamErr
 	}
 	// Some models (e.g. moondream builds) return an empty body on the
 	// non-streaming path while streaming the same turn fine. Retry once via
@@ -293,26 +294,21 @@ func (c *HTTPClient) ChatSync(ctx context.Context, req ChatRequest) (ChatRespons
 		sreq.Stream = true
 		stream, err := c.Chat(ctx, sreq)
 		if err != nil {
-			return ChatResponse{}, err
+			return llm.ChatResponse{}, err
 		}
 		content, thinking, toolCalls, streamErr = drainStream(stream)
 		if streamErr != nil {
-			return ChatResponse{}, streamErr
+			return llm.ChatResponse{}, streamErr
 		}
 	}
 	out := stripThinkBlocks(content.String())
-	return ChatResponse{Content: out, Thinking: strings.TrimSpace(thinking.String()), ToolCalls: toolCalls}, nil
+	return llm.ChatResponse{Content: out, Thinking: strings.TrimSpace(thinking.String()), ToolCalls: toolCalls}, nil
 }
-
-// ErrStreamInterrupted reports a chat stream that closed before the provider
-// said the turn was over: the content and tool calls collected so far are cut
-// off, not final.
-var ErrStreamInterrupted = errors.New("chat stream ended before the provider finished the turn")
 
 // drainStream collects a chat channel, stopping at the first error or Done.
 // Tool calls can arrive split across several chunks, so they are
 // accumulated (with duplicate suppression) instead of last-write-wins.
-func drainStream(stream <-chan Chunk) (content, thinking strings.Builder, toolCalls []MessageToolCall, err error) {
+func drainStream(stream <-chan llm.Chunk) (content, thinking strings.Builder, toolCalls []llm.MessageToolCall, err error) {
 	interrupted := false
 	for chunk := range stream {
 		if chunk.Err != nil {
@@ -320,7 +316,7 @@ func drainStream(stream <-chan Chunk) (content, thinking strings.Builder, toolCa
 		}
 		content.WriteString(chunk.Delta)
 		thinking.WriteString(chunk.Thinking)
-		toolCalls = MergeToolCalls(toolCalls, chunk.ToolCalls)
+		toolCalls = llm.MergeToolCalls(toolCalls, chunk.ToolCalls)
 		if chunk.Interrupted {
 			interrupted = true
 		}
@@ -329,7 +325,7 @@ func drainStream(stream <-chan Chunk) (content, thinking strings.Builder, toolCa
 		}
 	}
 	if interrupted {
-		return content, thinking, toolCalls, ErrStreamInterrupted
+		return content, thinking, toolCalls, llm.ErrStreamInterrupted
 	}
 	return content, thinking, toolCalls, nil
 }

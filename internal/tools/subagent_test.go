@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 type sequenceSubClient struct {
@@ -16,24 +16,24 @@ type sequenceSubClient struct {
 	calls   int
 }
 
-func (c *sequenceSubClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (sequenceSubClient) Version(context.Context) (string, error)         { return "0.0.0", nil }
-func (sequenceSubClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: "summary"}, nil
+func (c *sequenceSubClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (sequenceSubClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
+func (sequenceSubClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: "summary"}, nil
 }
-func (sequenceSubClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (sequenceSubClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
 
-func (c *sequenceSubClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *sequenceSubClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	reply := "done"
 	if c.calls < len(c.replies) {
 		// Support reply templates referencing the last user observation.
 		reply = c.replies[c.calls]
 	}
 	c.calls++
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: reply, Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: reply, Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -106,29 +106,29 @@ func TestParseSubAgentInvokes(t *testing.T) {
 }
 
 type nativeSubClient struct {
-	turns   []ollama.Chunk
+	turns   []llm.Chunk
 	calls   int
-	lastReq ollama.ChatRequest
+	lastReq llm.ChatRequest
 }
 
-func (c *nativeSubClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (c *nativeSubClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (c *nativeSubClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: "summary"}, nil
+func (c *nativeSubClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (c *nativeSubClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (c *nativeSubClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: "summary"}, nil
 }
-func (c *nativeSubClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (c *nativeSubClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
-func (c *nativeSubClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *nativeSubClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	c.lastReq = req
-	var chunk ollama.Chunk
+	var chunk llm.Chunk
 	if c.calls < len(c.turns) {
 		chunk = c.turns[c.calls]
 	} else {
-		chunk = ollama.Chunk{Delta: "done", Done: true}
+		chunk = llm.Chunk{Delta: "done", Done: true}
 	}
 	c.calls++
-	ch := make(chan ollama.Chunk, 1)
+	ch := make(chan llm.Chunk, 1)
 	ch <- chunk
 	close(ch)
 	return ch, nil
@@ -149,10 +149,10 @@ func TestSubAgentRunsNativeToolCalls(t *testing.T) {
 		ToolsSupported: true,
 	}
 	client := &nativeSubClient{
-		turns: []ollama.Chunk{
+		turns: []llm.Chunk{
 			{
-				ToolCalls: []ollama.MessageToolCall{{
-					Function: ollama.MessageToolCallFunction{
+				ToolCalls: []llm.MessageToolCall{{
+					Function: llm.MessageToolCallFunction{
 						Name:      "Read",
 						Arguments: map[string]any{"file_path": filepath.ToSlash(target)},
 					},

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
@@ -20,16 +20,16 @@ type fallbackMainClient struct {
 	err   error
 }
 
-func (f *fallbackMainClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (f *fallbackMainClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
 	f.calls++
 	return nil, f.err
 }
-func (f *fallbackMainClient) ChatSync(_ context.Context, _ ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, nil
+func (f *fallbackMainClient) ChatSync(_ context.Context, _ llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, nil
 }
-func (f *fallbackMainClient) Tags(_ context.Context) ([]ollama.Model, error) { return nil, nil }
-func (f *fallbackMainClient) Version(_ context.Context) (string, error)      { return "", nil }
-func (f *fallbackMainClient) Pull(_ context.Context, _ string, _ func(ollama.PullEvent)) error {
+func (f *fallbackMainClient) Tags(_ context.Context) ([]llm.Model, error) { return nil, nil }
+func (f *fallbackMainClient) Version(_ context.Context) (string, error)   { return "", nil }
+func (f *fallbackMainClient) Pull(_ context.Context, _ string, _ func(llm.PullEvent)) error {
 	return nil
 }
 
@@ -39,26 +39,26 @@ type fallbackSidecarClient struct {
 	err   error
 }
 
-func (s *fallbackSidecarClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (s *fallbackSidecarClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
 	s.calls++
 	if s.err != nil {
 		return nil, s.err
 	}
-	ch := make(chan ollama.Chunk, 2)
-	ch <- ollama.Chunk{Delta: s.reply, Done: true}
+	ch := make(chan llm.Chunk, 2)
+	ch <- llm.Chunk{Delta: s.reply, Done: true}
 	close(ch)
 	return ch, nil
 }
-func (s *fallbackSidecarClient) ChatSync(_ context.Context, _ ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: s.reply}, nil
+func (s *fallbackSidecarClient) ChatSync(_ context.Context, _ llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: s.reply}, nil
 }
-func (s *fallbackSidecarClient) Tags(_ context.Context) ([]ollama.Model, error) { return nil, nil }
-func (s *fallbackSidecarClient) Version(_ context.Context) (string, error)      { return "", nil }
-func (s *fallbackSidecarClient) Pull(_ context.Context, _ string, _ func(ollama.PullEvent)) error {
+func (s *fallbackSidecarClient) Tags(_ context.Context) ([]llm.Model, error) { return nil, nil }
+func (s *fallbackSidecarClient) Version(_ context.Context) (string, error)   { return "", nil }
+func (s *fallbackSidecarClient) Pull(_ context.Context, _ string, _ func(llm.PullEvent)) error {
 	return nil
 }
 
-func newFallbackAgent(t *testing.T, mainClient, sideClient ollama.Client) *Agent {
+func newFallbackAgent(t *testing.T, mainClient, sideClient llm.Client) *Agent {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{

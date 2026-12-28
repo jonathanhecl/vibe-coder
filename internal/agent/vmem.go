@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -30,7 +30,7 @@ type vmemRuntime struct {
 	worker              *vmem.Worker
 	sessionID           string
 	dbPath              string
-	embedClient         ollama.Client
+	embedClient         llm.Client
 	lastUserNodeID      string
 	lastAssistantNodeID string
 
@@ -79,7 +79,7 @@ func stripJSONCodeFence(raw string) string {
 
 // SetEmbeddingClient sets the client used to embed paged context nodes and
 // queries (typically resolved via embeddingClientFor).
-func (a *Agent) SetEmbeddingClient(cli ollama.Client) {
+func (a *Agent) SetEmbeddingClient(cli llm.Client) {
 	if a == nil {
 		return
 	}

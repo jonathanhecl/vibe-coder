@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
@@ -27,23 +27,23 @@ type stubClient struct {
 	err   error
 }
 
-func (s *stubClient) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (s *stubClient) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	return nil, errors.New("not used")
 }
-func (s *stubClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (s *stubClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	atomic.AddInt32(&s.calls, 1)
 	if s.err != nil {
-		return ollama.ChatResponse{}, s.err
+		return llm.ChatResponse{}, s.err
 	}
-	return ollama.ChatResponse{Content: s.reply}, nil
+	return llm.ChatResponse{Content: s.reply}, nil
 }
-func (s *stubClient) Tags(ctx context.Context) ([]ollama.Model, error) {
+func (s *stubClient) Tags(ctx context.Context) ([]llm.Model, error) {
 	return nil, errors.New("not used")
 }
 func (s *stubClient) Version(ctx context.Context) (string, error) {
 	return "", errors.New("not used")
 }
-func (s *stubClient) Pull(ctx context.Context, model string, p func(ollama.PullEvent)) error {
+func (s *stubClient) Pull(ctx context.Context, model string, p func(llm.PullEvent)) error {
 	return errors.New("not used")
 }
 
@@ -76,7 +76,7 @@ func (r *recordingUI) GetInput(string) (string, error) { return "", nil }
 func (r *recordingUI) Stop()                           {}
 func (r *recordingUI) CollapseAssistantOutput()        {}
 
-func newTestAgent(t *testing.T, sideModel string, client ollama.Client) (*Agent, *recordingUI) {
+func newTestAgent(t *testing.T, sideModel string, client llm.Client) (*Agent, *recordingUI) {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{
@@ -220,7 +220,8 @@ func TestCondenseLimitTokensShrinksAsTranscriptFills(t *testing.T) {
 	}
 }
 
-func TestRecordToolObservationKeepsLargeReadOutputVerbatim(t *testing.T) {	t.Parallel()
+func TestRecordToolObservationKeepsLargeReadOutputVerbatim(t *testing.T) {
+	t.Parallel()
 	sc := &stubClient{reply: "should not be used"}
 	a, _ := newTestAgent(t, "qwen3.5:9b", sc)
 	a.SetSidecar(sidecar.New(a.cfg, sc, sidecar.WithSummariseThreshold(10)))

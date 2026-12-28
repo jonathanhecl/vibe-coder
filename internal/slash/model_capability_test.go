@@ -8,25 +8,25 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // fakeModelInspector lists models and answers /api/show, so the live
 // capability probe can be exercised without a network.
 type fakeModelInspector struct {
-	models []ollama.Model
-	shown  map[string]ollama.Model
+	models []llm.Model
+	shown  map[string]llm.Model
 }
 
-func (f *fakeModelInspector) Tags(context.Context) ([]ollama.Model, error) {
+func (f *fakeModelInspector) Tags(context.Context) ([]llm.Model, error) {
 	return f.models, nil
 }
 
-func (f *fakeModelInspector) Show(_ context.Context, name string) (ollama.Model, error) {
+func (f *fakeModelInspector) Show(_ context.Context, name string) (llm.Model, error) {
 	if m, ok := f.shown[name]; ok {
 		return m, nil
 	}
-	return ollama.Model{}, errors.New("model not found")
+	return llm.Model{}, errors.New("model not found")
 }
 
 // TestModelSwitchProbesCapabilitiesLive covers the reported case: the exact
@@ -53,10 +53,10 @@ func TestModelSwitchProbesCapabilitiesLive(t *testing.T) {
 		Cfg: cfg,
 		Out: out,
 		Models: &fakeModelInspector{
-			models: []ollama.Model{
+			models: []llm.Model{
 				{Name: "gemma:q4_k_m", Capabilities: []string{"tools", "completion"}, CapabilitiesKnown: true},
 			},
-			shown: map[string]ollama.Model{
+			shown: map[string]llm.Model{
 				"gemma:fixed": {Name: "gemma:fixed", Capabilities: []string{"completion", "vision", "audio", "tools", "thinking"}, CapabilitiesKnown: true},
 			},
 		},
@@ -102,10 +102,10 @@ func TestModelSwitchFallsBackWhenProbeFails(t *testing.T) {
 		Cfg: cfg,
 		Out: out,
 		Models: &fakeModelInspector{
-			models: []ollama.Model{
+			models: []llm.Model{
 				{Name: "gemma:q4_k_m", Capabilities: []string{"tools", "completion"}, CapabilitiesKnown: true},
 			},
-			shown: map[string]ollama.Model{}, // every Show fails
+			shown: map[string]llm.Model{}, // every Show fails
 		},
 	}
 

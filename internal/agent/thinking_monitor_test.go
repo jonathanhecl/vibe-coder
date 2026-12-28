@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -68,11 +68,11 @@ func TestThinkingLoopDetectionStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	stream := make(chan ollama.Chunk)
+	stream := make(chan llm.Chunk)
 	go func() {
 		// Emit thinking chunks slowly so interval fires
 		for i := 0; i < 5; i++ {
-			stream <- ollama.Chunk{Thinking: "Thinking paragraph repeated\n\n"}
+			stream <- llm.Chunk{Thinking: "Thinking paragraph repeated\n\n"}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
@@ -95,10 +95,10 @@ func TestThinkingNoDecisionTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	stream := make(chan ollama.Chunk)
+	stream := make(chan llm.Chunk)
 	go func() {
 		for i := 0; i < 10; i++ {
-			stream <- ollama.Chunk{Thinking: "Still thinking without a decision model...\n"}
+			stream <- llm.Chunk{Thinking: "Still thinking without a decision model...\n"}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
@@ -114,36 +114,36 @@ type loopTestClient struct {
 	loopAttemptsTill int32 // will loop if calls <= loopAttemptsTill
 }
 
-func (c *loopTestClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *loopTestClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
 	num := atomic.AddInt32(&c.calls, 1)
-	ch := make(chan ollama.Chunk, 10)
+	ch := make(chan llm.Chunk, 10)
 	go func() {
 		if num <= atomic.LoadInt32(&c.loopAttemptsTill) {
 			// Emit thinking chunks then delay so interval triggers loop
 			for i := 0; i < 5; i++ {
-				ch <- ollama.Chunk{Thinking: "Looping thought\n\n"}
+				ch <- llm.Chunk{Thinking: "Looping thought\n\n"}
 				time.Sleep(10 * time.Millisecond)
 			}
 		} else {
 			// Normal answer
-			ch <- ollama.Chunk{Thinking: "Valid thought\n\n"}
+			ch <- llm.Chunk{Thinking: "Valid thought\n\n"}
 			time.Sleep(5 * time.Millisecond)
-			ch <- ollama.Chunk{Delta: "Hello world!", Done: true}
+			ch <- llm.Chunk{Delta: "Hello world!", Done: true}
 			close(ch)
 		}
 	}()
 	return ch, nil
 }
-func (c *loopTestClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, nil
+func (c *loopTestClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, nil
 }
-func (c *loopTestClient) Tags(context.Context) ([]ollama.Model, error) {
+func (c *loopTestClient) Tags(context.Context) ([]llm.Model, error) {
 	return nil, nil
 }
 func (c *loopTestClient) Version(context.Context) (string, error) {
 	return "", nil
 }
-func (c *loopTestClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (c *loopTestClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
 

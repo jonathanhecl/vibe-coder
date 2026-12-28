@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/openai"
 )
@@ -65,7 +66,7 @@ func (c serverChoice) protocol() string {
 
 // selectProvider picks and connects a model server: a numbered preset, the
 // local Ollama on Enter, or any pasted URL.
-func (w *wizard) selectProvider(ctx context.Context) (serverChoice, ollama.Client, []ollama.Model, error) {
+func (w *wizard) selectProvider(ctx context.Context) (serverChoice, llm.Client, []llm.Model, error) {
 	for {
 		w.section(1, 2, "Connect a model server")
 		w.providerTable(w.serverRows())
@@ -189,7 +190,7 @@ func customChoice(raw string) serverChoice {
 
 // connect probes the server, asking for an API key when it answers 401/403 and
 // switching protocol when a pasted URL speaks the other API.
-func (w *wizard) connect(ctx context.Context, choice serverChoice) (serverChoice, ollama.Client, []ollama.Model, error) {
+func (w *wizard) connect(ctx context.Context, choice serverChoice) (serverChoice, llm.Client, []llm.Model, error) {
 	authTried := false
 	for {
 		client := w.clientFor(choice)
@@ -244,7 +245,7 @@ func (w *wizard) connect(ctx context.Context, choice serverChoice) (serverChoice
 
 // detectOtherProtocol retries a pasted URL against the API it was not guessed
 // to speak, which makes "localhost:8000" work for both Ollama and vLLM/oMLX.
-func (w *wizard) detectOtherProtocol(ctx context.Context, choice serverChoice) (serverChoice, ollama.Client, []ollama.Model, bool) {
+func (w *wizard) detectOtherProtocol(ctx context.Context, choice serverChoice) (serverChoice, llm.Client, []llm.Model, bool) {
 	if !choice.Custom {
 		return serverChoice{}, nil, nil, false
 	}
@@ -286,7 +287,7 @@ func endpointForKind(endpoint string, kind config.ProviderKind) string {
 	return trimmed
 }
 
-func (w *wizard) clientFor(choice serverChoice) ollama.Client {
+func (w *wizard) clientFor(choice serverChoice) llm.Client {
 	if choice.native() {
 		return ollama.NewHTTPWithAPIKey(ollama.NormalizeURL(choice.Endpoint), choice.APIKey)
 	}
@@ -297,7 +298,7 @@ func (w *wizard) clientFor(choice serverChoice) ollama.Client {
 	return openai.New(choice.Endpoint, opts...)
 }
 
-func (w *wizard) probeServer(ctx context.Context, client ollama.Client) (string, []ollama.Model, error) {
+func (w *wizard) probeServer(ctx context.Context, client llm.Client) (string, []llm.Model, error) {
 	versionCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	version, err := client.Version(versionCtx)
 	cancel()

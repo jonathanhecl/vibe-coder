@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/prompt"
 	"github.com/jonathanhecl/vibe-coder/internal/skills"
 )
@@ -32,14 +32,14 @@ var subAgentInvokeRe = regexp.MustCompile(`(?is)<invoke[^>]*name=["']([A-Za-z0-9
 type SubAgentTool struct {
 	mu         sync.RWMutex
 	cfg        *config.Config
-	client     ollama.Client
-	fastClient ollama.Client
+	client     llm.Client
+	fastClient llm.Client
 	fastModel  string
 }
 
 // SetClient replaces the sub-agent's main LLM client in-place (used when the
 // main provider or role changes during a session).
-func (t *SubAgentTool) SetClient(c ollama.Client) {
+func (t *SubAgentTool) SetClient(c llm.Client) {
 	if t == nil {
 		return
 	}
@@ -52,7 +52,7 @@ func (t *SubAgentTool) SetClient(c ollama.Client) {
 // retrieval (read-only sub-agents). A nil client or an empty model keeps the
 // sub-agent's own client and model, which is what an unbound fast role resolves
 // to; callers pass the sidecar here when the rabbit role is not bound.
-func (t *SubAgentTool) SetFastClient(c ollama.Client, model string) {
+func (t *SubAgentTool) SetFastClient(c llm.Client, model string) {
 	if t == nil {
 		return
 	}
@@ -66,7 +66,7 @@ type ParallelAgentsTool struct {
 	sub *SubAgentTool
 }
 
-func NewSubAgentTool(cfg *config.Config, client ollama.Client) *SubAgentTool {
+func NewSubAgentTool(cfg *config.Config, client llm.Client) *SubAgentTool {
 	return &SubAgentTool{cfg: cfg, client: client}
 }
 
@@ -148,7 +148,7 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 			}
 		}
 	}
-	messages := []ollama.Message{
+	messages := []llm.Message{
 		{Role: "system", Content: buildSubAgentPrompt(t.cfg, allowWrites, allowed)},
 		{Role: "user", Content: userPrompt},
 	}
@@ -164,16 +164,16 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 			if len(nativeCalls) > maxSubAgentInvokesPerTurn {
 				nativeCalls = nativeCalls[:maxSubAgentInvokesPerTurn]
 			}
-			wireCalls := make([]ollama.MessageToolCall, 0, len(nativeCalls))
+			wireCalls := make([]llm.MessageToolCall, 0, len(nativeCalls))
 			for _, c := range nativeCalls {
-				wireCalls = append(wireCalls, ollama.MessageToolCall{
-					Function: ollama.MessageToolCallFunction{
+				wireCalls = append(wireCalls, llm.MessageToolCall{
+					Function: llm.MessageToolCallFunction{
 						Name:      c.name,
 						Arguments: c.params,
 					},
 				})
 			}
-			messages = append(messages, ollama.Message{
+			messages = append(messages, llm.Message{
 				Role:      "assistant",
 				Content:   reply,
 				ToolCalls: wireCalls,
@@ -181,7 +181,7 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 			for _, c := range nativeCalls {
 				tool, ok := allowed[c.name]
 				if !ok {
-					messages = append(messages, ollama.Message{
+					messages = append(messages, llm.Message{
 						Role:     "tool",
 						ToolName: c.name,
 						Content:  fmt.Sprintf("Error: tool %q is not allowed in this sub-agent.", c.name),
@@ -208,7 +208,7 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 				if strings.TrimSpace(out) == "" {
 					out = "(no output)"
 				}
-				messages = append(messages, ollama.Message{
+				messages = append(messages, llm.Message{
 					Role:     "tool",
 					ToolName: c.name,
 					Content:  out,
@@ -216,7 +216,7 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 			}
 			continue
 		}
-		messages = append(messages, ollama.Message{Role: "assistant", Content: reply})
+		messages = append(messages, llm.Message{Role: "assistant", Content: reply})
 		calls := parseSubAgentInvokes(reply, maxSubAgentInvokesPerTurn)
 		if len(calls) == 0 {
 			return reply, nil
@@ -254,7 +254,7 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 		if note == "" {
 			note = "(no tool output)"
 		}
-		messages = append(messages, ollama.Message{Role: "user", Content: note})
+		messages = append(messages, llm.Message{Role: "user", Content: note})
 	}
 	if strings.TrimSpace(lastReply) == "" {
 		return "", fmt.Errorf("sub-agent produced no answer in %d turns", turns)
@@ -268,7 +268,7 @@ func (t *SubAgentTool) runOneTurn(root context.Context, userPrompt string) (stri
 	return t.runLoop(root, userPrompt, 1, false)
 }
 
-func (t *SubAgentTool) chat(ctx context.Context, messages []ollama.Message, readOnly bool, chatTools []ollama.ChatTool) (string, []subAgentCall, error) {
+func (t *SubAgentTool) chat(ctx context.Context, messages []llm.Message, readOnly bool, chatTools []llm.ChatTool) (string, []subAgentCall, error) {
 	t.mu.RLock()
 	client := t.client
 	fastClient := t.fastClient
@@ -279,16 +279,16 @@ func (t *SubAgentTool) chat(ctx context.Context, messages []ollama.Message, read
 		client = fastClient
 		model = fastModel
 	}
-	if u, ok := client.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(model) {
+	if u, ok := client.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(model) {
 		chatTools = nil
 	}
-	stream, err := client.Chat(ctx, ollama.ChatRequest{
+	stream, err := client.Chat(ctx, llm.ChatRequest{
 		Model:     model,
 		Messages:  messages,
 		Stream:    true,
 		Tools:     chatTools,
 		KeepAlive: t.cfg.KeepAliveFor(config.RoleMain),
-		Options: ollama.ChatOptions{
+		Options: llm.ChatOptions{
 			NumCtx:      numCtx,
 			NumPredict:  numPredict,
 			Temperature: temperature,
@@ -298,12 +298,12 @@ func (t *SubAgentTool) chat(ctx context.Context, messages []ollama.Message, read
 		return "", nil, err
 	}
 	var b strings.Builder
-	var rawCalls []ollama.MessageToolCall
+	var rawCalls []llm.MessageToolCall
 	for chunk := range stream {
 		if chunk.Err != nil {
 			return "", nil, chunk.Err
 		}
-		rawCalls = ollama.MergeToolCalls(rawCalls, chunk.ToolCalls)
+		rawCalls = llm.MergeToolCalls(rawCalls, chunk.ToolCalls)
 		b.WriteString(chunk.Delta)
 		if chunk.Done {
 			break
@@ -324,7 +324,7 @@ func (t *SubAgentTool) chat(ctx context.Context, messages []ollama.Message, read
 	return b.String(), calls, nil
 }
 
-func buildSubAgentChatTools(cfg *config.Config, allowed map[string]Tool) []ollama.ChatTool {
+func buildSubAgentChatTools(cfg *config.Config, allowed map[string]Tool) []llm.ChatTool {
 	if cfg != nil && cfg.ToolsKnown && !cfg.ToolsSupported {
 		return nil
 	}
@@ -337,12 +337,12 @@ func buildSubAgentChatTools(cfg *config.Config, allowed map[string]Tool) []ollam
 			names[j], names[j-1] = names[j-1], names[j]
 		}
 	}
-	out := make([]ollama.ChatTool, 0, len(names))
+	out := make([]llm.ChatTool, 0, len(names))
 	for _, name := range names {
 		s := allowed[name].Schema()
-		out = append(out, ollama.ChatTool{
+		out = append(out, llm.ChatTool{
 			Type: "function",
-			Function: ollama.ChatToolFunction{
+			Function: llm.ChatToolFunction{
 				Name:        s.Function.Name,
 				Description: s.Function.Description,
 				Parameters:  s.Function.Parameters,
@@ -437,7 +437,7 @@ func parseSubAgentInvokes(reply string, maxCalls int) []subAgentCall {
 		if !ok {
 			continue
 		}
-		params, err := ollama.ParseToolArguments(body)
+		params, err := llm.ParseToolArguments(body)
 		if err != nil {
 			continue
 		}

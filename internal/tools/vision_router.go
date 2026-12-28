@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 	"github.com/jonathanhecl/vibe-coder/internal/visionrole"
@@ -29,12 +29,12 @@ type visionInput struct {
 type visionRouter struct {
 	mu         sync.RWMutex
 	cfg        *config.Config
-	client     ollama.Client
+	client     llm.Client
 	pool       *sidecar.Pool
 	visionRole *visionrole.Describer
 }
 
-func (r *visionRouter) rewire(client ollama.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
+func (r *visionRouter) rewire(client llm.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
 	r.mu.Lock()
 	r.client = client
 	r.pool = pool
@@ -48,7 +48,7 @@ func (r *visionRouter) setVisionRole(d *visionrole.Describer) {
 	r.mu.Unlock()
 }
 
-func (r *visionRouter) snapshot() (ollama.Client, *sidecar.Pool, *visionrole.Describer) {
+func (r *visionRouter) snapshot() (llm.Client, *sidecar.Pool, *visionrole.Describer) {
 	r.mu.RLock()
 	client, pool, vr := r.client, r.pool, r.visionRole
 	r.mu.RUnlock()
@@ -127,7 +127,7 @@ func (r *visionRouter) sidecarMaySeePool(pool *sidecar.Pool) bool {
 	return r.cfg.SidecarVisionAvailable || !r.cfg.SidecarVisionKnown
 }
 
-func (r *visionRouter) mainMaySeeClient(client ollama.Client) bool {
+func (r *visionRouter) mainMaySeeClient(client llm.Client) bool {
 	if r == nil || r.cfg == nil || client == nil {
 		return false
 	}
@@ -136,7 +136,7 @@ func (r *visionRouter) mainMaySeeClient(client ollama.Client) bool {
 
 // describeWithMainClient is the fallback when the sidecar cannot see: the main
 // model looks itself. Timeouts mirror the sidecar call budget.
-func (r *visionRouter) describeWithMainClient(ctx context.Context, client ollama.Client, in visionInput, question string) (string, error) {
+func (r *visionRouter) describeWithMainClient(ctx context.Context, client llm.Client, in visionInput, question string) (string, error) {
 	payload := in.payload
 	if in.path != "" {
 		encoded, err := vision.EncodeFile(in.path)
@@ -147,9 +147,9 @@ func (r *visionRouter) describeWithMainClient(ctx context.Context, client ollama
 	}
 	callCtx, cancel := context.WithTimeout(ctx, sidecar.CallTimeout)
 	defer cancel()
-	resp, err := client.ChatSync(callCtx, ollama.ChatRequest{
+	resp, err := client.ChatSync(callCtx, llm.ChatRequest{
 		Model: r.cfg.Model,
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "system", Content: sidecar.VisualSystemFor(question)},
 			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, in.label), Images: []string{payload}},
 		},
@@ -157,9 +157,9 @@ func (r *visionRouter) describeWithMainClient(ctx context.Context, client ollama
 		// on capable models. OpenAI-compatible servers ignore this flag, so the
 		// budget is generous and ExtractAnswer recovers the observations from
 		// reasoning output when Content comes back empty.
-		Think:     ollama.ThinkOff(),
+		Think:     llm.ThinkOff(),
 		KeepAlive: r.cfg.KeepAliveFor(config.RoleMain),
-		Options:   ollama.ChatOptions{Temperature: 0, NumPredict: sidecar.DescribeNumPredict},
+		Options:   llm.ChatOptions{Temperature: 0, NumPredict: sidecar.DescribeNumPredict},
 	})
 	if err != nil {
 		return "", err

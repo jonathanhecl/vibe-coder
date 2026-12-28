@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // startupConnectionFailed reports whether err is a transport-level failure:
@@ -27,12 +27,12 @@ func startupConnectionFailed(err error) bool {
 // decision role is judged by its own startup Check result instead. The result
 // only feeds the banner's "(offline)" marker: it is advisory, never persisted
 // and never changes routing.
-func startupOfflineModels(ctx context.Context, cfg *config.Config, main, side ollama.Client, checks map[ollama.Client]error, decisionErr error) map[config.Role]bool {
+func startupOfflineModels(ctx context.Context, cfg *config.Config, main, side llm.Client, checks map[llm.Client]error, decisionErr error) map[config.Role]bool {
 	offline := make(map[config.Role]bool)
 	if startupConnectionFailed(decisionErr) {
 		offline[config.RoleDecision] = true
 	}
-	providers := map[string]ollama.Client{
+	providers := map[string]llm.Client{
 		cfg.RoleBinding(config.RoleMain).Provider: main,
 	}
 	if name := cfg.RoleBinding(config.RoleSidecar).Provider; name != "" {
@@ -40,12 +40,12 @@ func startupOfflineModels(ctx context.Context, cfg *config.Config, main, side ol
 			providers[name] = side
 		}
 	}
-	pending := make(map[ollama.Client][]config.Role)
+	pending := make(map[llm.Client][]config.Role)
 	for _, role := range []config.Role{config.RoleMain, config.RoleSidecar, config.RoleRabbit, config.RoleVision, config.RoleEmbedding} {
 		if !cfg.RoleStatus(role).Bound {
 			continue
 		}
-		var client ollama.Client
+		var client llm.Client
 		switch role {
 		case config.RoleMain:
 			client = main
@@ -87,7 +87,7 @@ func startupOfflineModels(ctx context.Context, cfg *config.Config, main, side ol
 	}
 	results := make(chan result, len(pending))
 	for client, roles := range pending {
-		go func(client ollama.Client, roles []config.Role) {
+		go func(client llm.Client, roles []config.Role) {
 			_, err := client.Version(ctx)
 			results <- result{roles: roles, err: err}
 		}(client, roles)

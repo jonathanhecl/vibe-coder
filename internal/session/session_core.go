@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -23,8 +23,8 @@ type Message struct {
 	// Structured native-tool fields: assistant turns can replay ToolCalls,
 	// and role "tool" messages carry ToolName. They persist alongside the
 	// text content so the wire history matches /api/chat's native schema.
-	ToolCalls []ollama.MessageToolCall `json:"tool_calls,omitempty"`
-	ToolName  string                   `json:"tool_name,omitempty"`
+	ToolCalls []llm.MessageToolCall `json:"tool_calls,omitempty"`
+	ToolName  string                `json:"tool_name,omitempty"`
 	// Archived marks a message that compaction moved out of the working
 	// view into the on-disk archive. It never reaches the model wire.
 	Archived bool `json:"archived,omitempty"`
@@ -48,8 +48,8 @@ type Session struct {
 	// Persistence merges them with working messages by timestamp, preserving
 	// the full transcript without expanding the model's context.
 	archive       []Message
-	client        ollama.Client
-	sideClient    ollama.Client
+	client        llm.Client
+	sideClient    llm.Client
 	tokenEstimate int
 	revision      uint64
 	// generation increments whenever messages is replaced or truncated
@@ -233,7 +233,7 @@ func (s *Session) UserPrompts() []string {
 	return out
 }
 
-func (s *Session) SetClient(client ollama.Client) {
+func (s *Session) SetClient(client llm.Client) {
 	s.mu.Lock()
 	s.client = client
 	mem := s.mem
@@ -251,7 +251,7 @@ func (s *Session) SetClient(client ollama.Client) {
 // SetSidecarClient sets the optional dedicated client for the sidecar role so
 // compaction summaries route to the sidecar's provider when it differs from
 // the main model's provider. When nil, compaction falls back to the main client.
-func (s *Session) SetSidecarClient(client ollama.Client) {
+func (s *Session) SetSidecarClient(client llm.Client) {
 	if s == nil {
 		return
 	}
@@ -381,7 +381,7 @@ func (s *Session) AddToolObservation(toolName, output string) {
 // AddAssistantToolCalls stores a native tool-call assistant turn with the
 // exact calls the model issued (not just their names). The XML fallback
 // path stores its envelopes in Content instead and does not use this.
-func (s *Session) AddAssistantToolCalls(content string, calls []ollama.MessageToolCall) {
+func (s *Session) AddAssistantToolCalls(content string, calls []llm.MessageToolCall) {
 	s.addMessage(Message{
 		Role:      "assistant",
 		Content:   content,
@@ -440,7 +440,7 @@ func MessageCost(m Message) int {
 
 // ToolCallsCost prices the serialized arguments of native tool calls, which is
 // what the provider receives on the wire.
-func ToolCallsCost(calls []ollama.MessageToolCall) int {
+func ToolCallsCost(calls []llm.MessageToolCall) int {
 	if len(calls) == 0 {
 		return 0
 	}

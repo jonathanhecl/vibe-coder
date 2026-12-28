@@ -1261,8 +1261,11 @@ packages:
 5. **TUI** (`internal/tui`) abstracts rendering behind a `UI` interface.
    `HybridUI` is the default (a Bubble Tea + Lipgloss composer over the plain
    transcript); `PlainUI` alone is the classic prompt, selected with `--cli`.
-6. **Ollama client** (`internal/ollama`) handles streaming NDJSON chat,
-   model tags, version, and pull progress.
+6. **LLM port & provider adapters** (`internal/llm`, `internal/ollama`,
+   `internal/openai`) define provider-neutral interfaces (`Client`, `Embedder`,
+   `ModelInspector`, `ToolSupportChecker`) and shared domain types in
+   `internal/llm`, while `internal/ollama` (native NDJSON) and
+   `internal/openai` (`/v1` SSE) act as pure backend adapters.
 7. **Safety & OS sandbox** (`internal/safety`, `internal/sandbox`) enforce a
    strict environment allowlist (`CleanEnv`) and native OS isolation
    (macOS Seatbelt, Linux `bwrap`) across shell tools and auto-tests.

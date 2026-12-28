@@ -11,7 +11,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 const (
@@ -209,7 +209,7 @@ func (w *wizard) summaryBox(title string, rows []kvRow) {
 
 // pullProgress redraws a single progress line for streamed downloads. It only
 // runs on an interactive terminal; plain output keeps the status lines.
-func (w *wizard) pullProgress(model string, ev ollama.PullEvent) {
+func (w *wizard) pullProgress(model string, ev llm.PullEvent) {
 	if !w.style.Enabled() || ev.Total <= 0 {
 		return
 	}

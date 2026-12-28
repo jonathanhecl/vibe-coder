@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -17,27 +17,27 @@ import (
 type captureClient struct {
 	fakeClient
 	mu       sync.Mutex
-	requests []ollama.ChatRequest
+	requests []llm.ChatRequest
 	sent     bool
 	readPath string
 }
 
-func (c *captureClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *captureClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	c.mu.Lock()
 	c.requests = append(c.requests, req)
 	sent := c.sent
 	c.sent = true
 	c.mu.Unlock()
-	ch := make(chan ollama.Chunk, 2)
+	ch := make(chan llm.Chunk, 2)
 	if !sent {
-		ch <- ollama.Chunk{ToolCalls: []ollama.MessageToolCall{{Function: ollama.MessageToolCallFunction{
+		ch <- llm.Chunk{ToolCalls: []llm.MessageToolCall{{Function: llm.MessageToolCallFunction{
 			Name: "Read", Arguments: map[string]any{"file_path": c.readPath},
 		}}}}
-		ch <- ollama.Chunk{ToolCalls: []ollama.MessageToolCall{{Function: ollama.MessageToolCallFunction{
+		ch <- llm.Chunk{ToolCalls: []llm.MessageToolCall{{Function: llm.MessageToolCallFunction{
 			Name: "Grep", Arguments: map[string]any{"pattern": "hello", "path": c.readPath},
 		}}}, Done: true}
 	} else {
-		ch <- ollama.Chunk{Delta: "all done", Done: true}
+		ch <- llm.Chunk{Delta: "all done", Done: true}
 	}
 	close(ch)
 	return ch, nil
@@ -70,7 +70,7 @@ func TestNativeTurnReplaysStructuredHistory(t *testing.T) {
 	if len(client.requests) != 2 {
 		t.Fatalf("expected two chat turns, got %d", len(client.requests))
 	}
-	var assistant *ollama.Message
+	var assistant *llm.Message
 	toolNames := map[string]bool{}
 	for i := range client.requests[1].Messages {
 		m := &client.requests[1].Messages[i]
@@ -102,7 +102,7 @@ func TestStructuredFieldsSurviveSessionPersistence(t *testing.T) {
 	tmp := t.TempDir()
 	cfg := &config.Config{Cwd: tmp, SessionsDir: filepath.Join(tmp, "sessions")}
 	s := session.New(cfg)
-	s.AddAssistantToolCalls("", []ollama.MessageToolCall{{Function: ollama.MessageToolCallFunction{
+	s.AddAssistantToolCalls("", []llm.MessageToolCall{{Function: llm.MessageToolCallFunction{
 		Name: "Read", Arguments: map[string]any{"file_path": "a.txt"},
 	}}})
 	s.AddToolResult("Read", "hello")
@@ -128,34 +128,34 @@ func TestStructuredFieldsSurviveSessionPersistence(t *testing.T) {
 type captureBatchClient struct {
 	fakeClient
 	mu        sync.Mutex
-	requests  []ollama.ChatRequest
+	requests  []llm.ChatRequest
 	sent      bool
 	writePath string
 	readPath  string
 	denied    bool
 }
 
-func (c *captureBatchClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *captureBatchClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	c.mu.Lock()
 	c.requests = append(c.requests, req)
 	sent := c.sent
 	c.sent = true
 	c.mu.Unlock()
-	ch := make(chan ollama.Chunk, 3)
+	ch := make(chan llm.Chunk, 3)
 	if !sent {
 		if c.denied {
-			ch <- ollama.Chunk{ToolCalls: []ollama.MessageToolCall{
-				{Function: ollama.MessageToolCallFunction{Name: "Bash", Arguments: map[string]any{"command": "echo secret"}}},
-				{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": c.readPath}}},
+			ch <- llm.Chunk{ToolCalls: []llm.MessageToolCall{
+				{Function: llm.MessageToolCallFunction{Name: "Bash", Arguments: map[string]any{"command": "echo secret"}}},
+				{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": c.readPath}}},
 			}, Done: true}
 		} else {
-			ch <- ollama.Chunk{ToolCalls: []ollama.MessageToolCall{
-				{Function: ollama.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": c.writePath, "contents": "hello world"}}},
-				{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": c.readPath}}},
+			ch <- llm.Chunk{ToolCalls: []llm.MessageToolCall{
+				{Function: llm.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": c.writePath, "contents": "hello world"}}},
+				{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": c.readPath}}},
 			}, Done: true}
 		}
 	} else {
-		ch <- ollama.Chunk{Delta: "finished", Done: true}
+		ch <- llm.Chunk{Delta: "finished", Done: true}
 	}
 	close(ch)
 	return ch, nil
@@ -263,4 +263,3 @@ func TestNativeBatchDeniedToolAnswersRemainingCalls(t *testing.T) {
 		t.Fatalf("expected %d tool results answering all declared calls, got %d", len(assistantMsg.ToolCalls), toolResults)
 	}
 }
-

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
@@ -23,7 +23,7 @@ func promptBudgetFor(budget contextBudget) int {
 // wireCost prices the actual request, including the system prompt, native tool
 // schema, images and the additive context appended after the transcript budget
 // (RAG, recalled memory, runtime state) was computed.
-func (a *Agent) wireCost(msgs []ollama.Message) int {
+func (a *Agent) wireCost(msgs []llm.Message) int {
 	if len(msgs) == 0 {
 		return 0
 	}
@@ -74,7 +74,7 @@ func wireFitLimit(maxPrompt int) int {
 	return maxPrompt + tolerance
 }
 
-func (a *Agent) fitWireBudget(out []ollama.Message, budget contextBudget, stats *windowStats) []ollama.Message {
+func (a *Agent) fitWireBudget(out []llm.Message, budget contextBudget, stats *windowStats) []llm.Message {
 	maxPrompt := promptBudgetFor(budget)
 	if len(out) == 0 || maxPrompt <= 0 {
 		return out
@@ -148,7 +148,7 @@ func (a *Agent) fitWireBudget(out []ollama.Message, budget contextBudget, stats 
 	return out
 }
 
-func largestContentIndex(msgs []ollama.Message) int {
+func largestContentIndex(msgs []llm.Message) int {
 	idx := -1
 	max := 0
 	for i := 1; i < len(msgs); i++ {
@@ -162,7 +162,7 @@ func largestContentIndex(msgs []ollama.Message) int {
 
 // dropOneImage removes the oldest attached image and leaves a note where it
 // was: pixels are the most expensive per-request content.
-func dropOneImage(msgs []ollama.Message) bool {
+func dropOneImage(msgs []llm.Message) bool {
 	for i := 1; i < len(msgs); i++ {
 		if len(msgs[i].Images) == 0 {
 			continue
@@ -177,11 +177,11 @@ func dropOneImage(msgs []ollama.Message) bool {
 // trimLargestToolCall replaces the arguments of the biggest native tool call
 // with a short note. A Write with a huge payload already executed; replaying
 // its arguments is not worth overflowing the request.
-func trimLargestToolCall(msgs []ollama.Message) bool {
+func trimLargestToolCall(msgs []llm.Message) bool {
 	bestI, bestJ, bestCost := -1, -1, 0
 	for i := 1; i < len(msgs); i++ {
 		for j, call := range msgs[i].ToolCalls {
-			cost := session.ToolCallsCost([]ollama.MessageToolCall{call})
+			cost := session.ToolCallsCost([]llm.MessageToolCall{call})
 			if cost > bestCost {
 				bestI, bestJ, bestCost = i, j, cost
 			}

@@ -9,21 +9,21 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 )
 
 type fakeModelLister struct {
-	models []ollama.Model
+	models []llm.Model
 	err    error
 }
 
-func (f *fakeModelLister) Tags(context.Context) ([]ollama.Model, error) {
+func (f *fakeModelLister) Tags(context.Context) ([]llm.Model, error) {
 	return f.models, f.err
 }
 
-func pickerTestModels() []ollama.Model {
-	return []ollama.Model{
+func pickerTestModels() []llm.Model {
+	return []llm.Model{
 		{Name: "qwen3.5:4b", Capabilities: []string{"tools", "thinking"}, CapabilitiesKnown: true},
 		{Name: "llama3.2:3b", Capabilities: []string{"tools"}, CapabilitiesKnown: true},
 		{Name: "moondream", Capabilities: []string{"vision"}, CapabilitiesKnown: true},

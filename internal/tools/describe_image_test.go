@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/visionrole"
 )
@@ -23,27 +23,27 @@ type visionFakeClient struct {
 	reply    string
 	thinking string
 	err      error
-	last     ollama.ChatRequest
+	last     llm.ChatRequest
 }
 
-func (f *visionFakeClient) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (f *visionFakeClient) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	return nil, errors.New("not used")
 }
-func (f *visionFakeClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (f *visionFakeClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	atomic.AddInt32(&f.calls, 1)
 	f.last = req
 	if f.err != nil {
-		return ollama.ChatResponse{}, f.err
+		return llm.ChatResponse{}, f.err
 	}
-	return ollama.ChatResponse{Content: f.reply, Thinking: f.thinking}, nil
+	return llm.ChatResponse{Content: f.reply, Thinking: f.thinking}, nil
 }
-func (f *visionFakeClient) Tags(ctx context.Context) ([]ollama.Model, error) {
+func (f *visionFakeClient) Tags(ctx context.Context) ([]llm.Model, error) {
 	return nil, errors.New("not used")
 }
 func (f *visionFakeClient) Version(ctx context.Context) (string, error) {
 	return "", errors.New("not used")
 }
-func (f *visionFakeClient) Pull(ctx context.Context, model string, p func(ollama.PullEvent)) error {
+func (f *visionFakeClient) Pull(ctx context.Context, model string, p func(llm.PullEvent)) error {
 	return errors.New("not used")
 }
 
@@ -268,18 +268,18 @@ type mockRoutingVisionClient struct {
 	mainReply  string
 }
 
-func (m *mockRoutingVisionClient) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (m *mockRoutingVisionClient) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	return nil, errors.New("not used")
 }
-func (m *mockRoutingVisionClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (m *mockRoutingVisionClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	if req.Model == "moondream" {
-		return ollama.ChatResponse{}, m.sidecarErr
+		return llm.ChatResponse{}, m.sidecarErr
 	}
-	return ollama.ChatResponse{Content: m.mainReply}, nil
+	return llm.ChatResponse{Content: m.mainReply}, nil
 }
-func (m *mockRoutingVisionClient) Tags(ctx context.Context) ([]ollama.Model, error) { return nil, nil }
-func (m *mockRoutingVisionClient) Version(ctx context.Context) (string, error)      { return "", nil }
-func (m *mockRoutingVisionClient) Pull(ctx context.Context, model string, p func(ollama.PullEvent)) error {
+func (m *mockRoutingVisionClient) Tags(ctx context.Context) ([]llm.Model, error) { return nil, nil }
+func (m *mockRoutingVisionClient) Version(ctx context.Context) (string, error)   { return "", nil }
+func (m *mockRoutingVisionClient) Pull(ctx context.Context, model string, p func(llm.PullEvent)) error {
 	return errors.New("not used")
 }
 

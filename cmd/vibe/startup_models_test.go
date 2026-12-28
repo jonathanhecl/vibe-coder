@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
@@ -107,7 +108,7 @@ func TestStartupOfflineModels(t *testing.T) {
 		URL: "http://side.local/api/tags",
 		Err: errors.New("connection refused"),
 	})
-	checks := map[ollama.Client]error{
+	checks := map[llm.Client]error{
 		mainClient: nil,
 		sideClient: transportErr,
 	}
@@ -159,7 +160,7 @@ func TestStartupOfflineModelsSkipsInactiveSidecar(t *testing.T) {
 			SidecarModel:    "helper-model",
 			SidecarDisabled: true,
 		}
-		checks := map[ollama.Client]error{
+		checks := map[llm.Client]error{
 			mainClient: nil,
 			sideClient: transportErr,
 		}
@@ -173,7 +174,7 @@ func TestStartupOfflineModelsSkipsInactiveSidecar(t *testing.T) {
 		mainClient := ollama.NewHTTP("http://127.0.0.1:9")
 		sideClient := ollama.NewHTTP("http://127.0.0.1:9")
 		cfg := &config.Config{Model: "main-model"}
-		checks := map[ollama.Client]error{mainClient: nil}
+		checks := map[llm.Client]error{mainClient: nil}
 		offline := startupOfflineModels(context.Background(), cfg, mainClient, sideClient, checks, nil)
 		if len(offline) != 0 {
 			t.Fatalf("expected no offline roles for an unbound sidecar, got %v", offline)

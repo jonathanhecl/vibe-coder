@@ -8,8 +8,8 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/contextfiles"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/mcp"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 )
@@ -61,9 +61,9 @@ type LSPReporter interface {
 	Resolved() map[string]string
 }
 
-// ModelLister lists the installed models. ollama.Client satisfies it.
+// ModelLister lists the installed models. llm.Client satisfies it.
 type ModelLister interface {
-	Tags(ctx context.Context) ([]ollama.Model, error)
+	Tags(ctx context.Context) ([]llm.Model, error)
 }
 
 // InputPrompter reads one line of user input. It mirrors tui.UI.GetInput
@@ -82,7 +82,7 @@ type planModeAgent interface {
 }
 
 type commitClient interface {
-	ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error)
+	ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error)
 }
 
 func Dispatch(c *Ctx, line string) (bool, bool, error) {

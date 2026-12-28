@@ -12,8 +12,8 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/contextfiles"
 	"github.com/jonathanhecl/vibe-coder/internal/decision"
 	gitx "github.com/jonathanhecl/vibe-coder/internal/git"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/metrics"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
@@ -49,7 +49,7 @@ type turnStop struct {
 
 // truncated reports a reply the provider cut at its output limit.
 func (t turnStop) truncated() bool {
-	return strings.EqualFold(strings.TrimSpace(t.Reason), ollama.StopReasonLength)
+	return strings.EqualFold(strings.TrimSpace(t.Reason), llm.StopReasonLength)
 }
 
 // LastStopReason reports how the provider ended the last streamed reply ("" when
@@ -63,7 +63,7 @@ func (a *Agent) LastStopReason() string {
 
 type Agent struct {
 	cfg    *config.Config
-	client ollama.Client
+	client llm.Client
 	reg    *tools.Registry
 	perm   *permissions.Manager
 	sess   *session.Session
@@ -135,7 +135,7 @@ type Agent struct {
 	busyRetryNext  time.Duration
 	// lastUsage holds the provider-reported token usage of the most recent
 	// chat stream (nil until the first done chunk with usage arrives).
-	lastUsage *ollama.Usage
+	lastUsage *llm.Usage
 	// compactionCount and lastCompactionErr explain a thrashing session in the
 	// anomaly report: a compaction that keeps failing is why reads get elided
 	// and the model asks for them again.
@@ -227,7 +227,7 @@ type ragProvider interface {
 
 func New(
 	cfg *config.Config,
-	client ollama.Client,
+	client llm.Client,
 	reg *tools.Registry,
 	perm *permissions.Manager,
 	sess *session.Session,
@@ -278,7 +278,7 @@ func New(
 
 // SetClient replaces the active main LLM client in-place (used when providers
 // or the main role change during a session).
-func (a *Agent) SetClient(client ollama.Client) {
+func (a *Agent) SetClient(client llm.Client) {
 	if a == nil {
 		return
 	}
@@ -287,7 +287,7 @@ func (a *Agent) SetClient(client ollama.Client) {
 	a.mu.Unlock()
 }
 
-func (a *Agent) getClient() ollama.Client {
+func (a *Agent) getClient() llm.Client {
 	if a == nil {
 		return nil
 	}

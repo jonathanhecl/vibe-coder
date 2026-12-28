@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -57,60 +57,60 @@ type coverageClient struct {
 	reply     string
 }
 
-func (c *coverageClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (c *coverageClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (c *coverageClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (c *coverageClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (c *coverageClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (c *coverageClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	c.pullCalls.Add(1)
 	return nil
 }
-func (c *coverageClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: "ok"}, nil
+func (c *coverageClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: "ok"}, nil
 }
-func (c *coverageClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *coverageClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	call := c.chatCalls.Add(1)
 	if c.reply == "" && call == 1 {
 		return nil, errors.New("model not found")
 	}
-	ch := make(chan ollama.Chunk, 2)
+	ch := make(chan llm.Chunk, 2)
 	text := c.reply
 	if text == "" {
 		text = "done"
 	}
-	ch <- ollama.Chunk{Delta: text, Done: true}
+	ch <- llm.Chunk{Delta: text, Done: true}
 	close(ch)
 	return ch, nil
 }
 
 type cancelClient struct{}
 
-func (cancelClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (cancelClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (cancelClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (cancelClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (cancelClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (cancelClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
-func (cancelClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, nil
+func (cancelClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, nil
 }
-func (cancelClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Err: context.Canceled, Done: true}
+func (cancelClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Err: context.Canceled, Done: true}
 	close(ch)
 	return ch, nil
 }
 
 type errorStreamClient struct{}
 
-func (errorStreamClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (errorStreamClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (errorStreamClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (errorStreamClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (errorStreamClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (errorStreamClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return errors.New("pull failed")
 }
-func (errorStreamClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, nil
+func (errorStreamClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, nil
 }
-func (errorStreamClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Err: errors.New("stream failed"), Done: true}
+func (errorStreamClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Err: errors.New("stream failed"), Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -121,31 +121,31 @@ type pullProgressClient struct {
 
 type thinkingOnlyClient struct{}
 
-func (thinkingOnlyClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (thinkingOnlyClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (thinkingOnlyClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (thinkingOnlyClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (thinkingOnlyClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (thinkingOnlyClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
-func (thinkingOnlyClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, nil
+func (thinkingOnlyClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, nil
 }
-func (thinkingOnlyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Thinking: "planning", Done: true}
+func (thinkingOnlyClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Thinking: "planning", Done: true}
 	close(ch)
 	return ch, nil
 }
 
-func (p *pullProgressClient) Pull(ctx context.Context, model string, cb func(ollama.PullEvent)) error {
+func (p *pullProgressClient) Pull(ctx context.Context, model string, cb func(llm.PullEvent)) error {
 	if cb != nil {
-		cb(ollama.PullEvent{Status: "pulling", Completed: 5, Total: 10})
-		cb(ollama.PullEvent{Status: "done"})
+		cb(llm.PullEvent{Status: "pulling", Completed: 5, Total: 10})
+		cb(llm.PullEvent{Status: "done"})
 	}
 	p.pullCalls.Add(1)
 	return nil
 }
 
-func newCoverageAgent(t *testing.T, client ollama.Client, decision tui.Decision, yes bool) *Agent {
+func newCoverageAgent(t *testing.T, client llm.Client, decision tui.Decision, yes bool) *Agent {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{
@@ -604,10 +604,10 @@ func TestStreamIdleRestartsWaitingIndicator(t *testing.T) {
 
 	ui := &idleRecordingUI{}
 	ag := &Agent{ui: ui, cfg: &config.Config{Model: "test-model"}}
-	stream := make(chan ollama.Chunk, 1)
+	stream := make(chan llm.Chunk, 1)
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		stream <- ollama.Chunk{Delta: "hi", Done: true}
+		stream <- llm.Chunk{Delta: "hi", Done: true}
 		close(stream)
 	}()
 	ctx, cancel := context.WithCancel(context.Background())

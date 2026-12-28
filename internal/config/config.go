@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
@@ -355,7 +356,7 @@ func Load(args []string) (*Config, error) {
 	if norm, ok := NormalizeUIMode(cfg.UI); ok {
 		cfg.UI = norm
 	}
-	if norm, ok := ollama.NormalizeThinkLevel(cfg.OllamaThinkLevel); !ok {
+	if norm, ok := llm.NormalizeThinkLevel(cfg.OllamaThinkLevel); !ok {
 		return nil, fmt.Errorf("invalid think level %q: expected off|low|medium|high|max", cfg.OllamaThinkLevel)
 	} else {
 		cfg.OllamaThinkLevel = norm

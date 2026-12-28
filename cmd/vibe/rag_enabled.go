@@ -9,11 +9,11 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/agent"
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/rag"
 )
 
-func configureRAG(ctx context.Context, cfg *config.Config, client ollama.Client, ag *agent.Agent) (bool, string, func(), error) {
+func configureRAG(ctx context.Context, cfg *config.Config, client llm.Client, ag *agent.Agent) (bool, string, func(), error) {
 	if !cfg.RAG && strings.TrimSpace(cfg.RAGIndex) == "" {
 		return false, "", nil, nil
 	}

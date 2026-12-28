@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // fakeEmbedder returns deterministic vectors derived from the input text so the
@@ -49,10 +49,10 @@ func fakeVector(text string) []float64 {
 	}
 }
 
-// fakeClient satisfies ollama.Client through the embedded (nil) interface and
-// adds Embed, so NewEngine's type assertion to ollama.Embedder succeeds.
+// fakeClient satisfies llm.Client through the embedded (nil) interface and
+// adds Embed, so NewEngine's type assertion to llm.Embedder succeeds.
 type fakeClient struct {
-	ollama.Client
+	llm.Client
 	emb *fakeEmbedder
 }
 

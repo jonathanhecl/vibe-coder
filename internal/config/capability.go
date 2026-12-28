@@ -3,7 +3,7 @@ package config
 import (
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // CapabilityVerdict is the outcome of checking a model against a role.
@@ -43,7 +43,7 @@ type CapabilityStatus struct {
 // Capabilities are authoritative only for native Ollama providers that report
 // them. Other providers, and Ollama deployments that report nothing, leave the
 // capability unverified: the user is trusted and the model is accepted.
-func CheckModelForRole(kind ProviderKind, role Role, model ollama.Model) CapabilityStatus {
+func CheckModelForRole(kind ProviderKind, role Role, model llm.Model) CapabilityStatus {
 	required := CapabilityRequirement(role)
 	status := CapabilityStatus{Role: role, Required: required}
 	if required == "" {
@@ -68,7 +68,7 @@ func CheckModelForRole(kind ProviderKind, role Role, model ollama.Model) Capabil
 
 // modelSupportsCapability maps a capability name onto the model helper that
 // checks it.
-func modelSupportsCapability(model ollama.Model, capability string) bool {
+func modelSupportsCapability(model llm.Model, capability string) bool {
 	switch capability {
 	case CapabilityCompletion:
 		return model.SupportsCompletion()
@@ -99,7 +99,7 @@ func (c *Config) ModelHasVision(modelName string) bool {
 	if modelName == "" {
 		return false
 	}
-	if vision, known := ollama.LookupVision(c.VisionByModel, modelName); known && vision {
+	if vision, known := llm.LookupVision(c.VisionByModel, modelName); known && vision {
 		return true
 	}
 	if c.VisionKnown && c.VisionAvailable && strings.EqualFold(strings.TrimSpace(c.Model), modelName) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // TestChatStreamingUsageChunk verifies the trailing usage-only chunk (sent
@@ -38,16 +38,16 @@ func TestChatStreamingUsageChunk(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "usage-model",
-		Messages: []ollama.Message{{Role: "user", Content: "Hello"}},
+		Messages: []llm.Message{{Role: "user", Content: "Hello"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
 	}
 
 	var content strings.Builder
-	var done *ollama.Chunk
+	var done *llm.Chunk
 	doneCount := 0
 	for chunk := range ch {
 		if chunk.Err != nil {
@@ -99,15 +99,15 @@ func TestChatStreamingTimingsFromLlamaCpp(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "timings-model",
-		Messages: []ollama.Message{{Role: "user", Content: "Hello"}},
+		Messages: []llm.Message{{Role: "user", Content: "Hello"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
 	}
 
-	var done *ollama.Chunk
+	var done *llm.Chunk
 	for chunk := range ch {
 		if chunk.Err != nil {
 			t.Fatalf("unexpected chunk error: %v", chunk.Err)
@@ -146,14 +146,14 @@ func TestChatStreamingWithoutTimingsHasNoEvalDuration(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "plain-model",
-		Messages: []ollama.Message{{Role: "user", Content: "Hello"}},
+		Messages: []llm.Message{{Role: "user", Content: "Hello"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
 	}
-	var done *ollama.Chunk
+	var done *llm.Chunk
 	for chunk := range ch {
 		if chunk.Done {
 			c := chunk
@@ -190,9 +190,9 @@ func TestChatStreamOptionsFallback(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "legacy-model",
-		Messages: []ollama.Message{{Role: "user", Content: "Hello"}},
+		Messages: []llm.Message{{Role: "user", Content: "Hello"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
@@ -216,9 +216,9 @@ func TestChatStreamOptionsFallback(t *testing.T) {
 
 	// A second chat for the same model must not send stream_options at all.
 	sawStreamOptions = nil
-	ch, err = client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err = client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "legacy-model",
-		Messages: []ollama.Message{{Role: "user", Content: "Again"}},
+		Messages: []llm.Message{{Role: "user", Content: "Again"}},
 	})
 	if err != nil {
 		t.Fatalf("second Chat failed: %v", err)

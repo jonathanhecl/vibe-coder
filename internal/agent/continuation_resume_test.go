@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
 
@@ -16,19 +16,19 @@ import (
 type captureChatClient struct {
 	fakeClient
 	replies  []string
-	requests []ollama.ChatRequest
+	requests []llm.ChatRequest
 	calls    int
 }
 
-func (c *captureChatClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *captureChatClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	c.requests = append(c.requests, req)
 	if c.calls >= len(c.replies) {
 		return nil, context.Canceled
 	}
 	reply := c.replies[c.calls]
 	c.calls++
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: reply, Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: reply, Done: true}
 	close(ch)
 	return ch, nil
 }

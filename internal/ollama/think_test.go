@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"encoding/json"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +14,7 @@ import (
 func TestThinkSettingMarshal(t *testing.T) {
 	t.Parallel()
 	// Unset (nil) omits the field entirely.
-	raw, err := json.Marshal(ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}})
+	raw, err := json.Marshal(llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +22,7 @@ func TestThinkSettingMarshal(t *testing.T) {
 		t.Fatalf("expected no think field, got %s", raw)
 	}
 	// Explicit false IS sent (this was silently dropped before).
-	raw, err = json.Marshal(ChatRequest{Model: "m", Think: ThinkOff()})
+	raw, err = json.Marshal(llm.ChatRequest{Model: "m", Think: llm.ThinkOff()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +30,7 @@ func TestThinkSettingMarshal(t *testing.T) {
 		t.Fatalf("expected explicit false, got %s", raw)
 	}
 	// Levels marshal as strings.
-	raw, err = json.Marshal(ChatRequest{Model: "m", Think: ThinkLevel("low")})
+	raw, err = json.Marshal(llm.ChatRequest{Model: "m", Think: llm.ThinkLevel("low")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestNormalizeThinkLevel(t *testing.T) {
 		"ultra": {"", false}, "0": {"", false},
 	}
 	for in, want := range cases {
-		norm, ok := NormalizeThinkLevel(in)
+		norm, ok := llm.NormalizeThinkLevel(in)
 		if norm != want.norm || ok != want.ok {
 			t.Fatalf("NormalizeThinkLevel(%q) = (%q,%t), want (%q,%t)", in, norm, ok, want.norm, want.ok)
 		}
@@ -59,7 +60,7 @@ func TestNormalizeThinkLevel(t *testing.T) {
 
 func TestResolveThinkSetting(t *testing.T) {
 	t.Parallel()
-	asWire := func(s *ThinkSetting) string {
+	asWire := func(s *llm.ThinkSetting) string {
 		if s == nil {
 			return "unset"
 		}
@@ -82,7 +83,7 @@ func TestResolveThinkSetting(t *testing.T) {
 		{"known thinker default true", "", false, true, true, `true`},
 	}
 	for _, tc := range cases {
-		if got := asWire(ResolveThinkSetting(tc.level, tc.noThink, tc.known, tc.supported)); got != tc.want {
+		if got := asWire(llm.ResolveThinkSetting(tc.level, tc.noThink, tc.known, tc.supported)); got != tc.want {
 			t.Fatalf("%s: got %s want %s", tc.name, got, tc.want)
 		}
 	}
@@ -90,10 +91,10 @@ func TestResolveThinkSetting(t *testing.T) {
 
 func TestModelSupportsThinking(t *testing.T) {
 	t.Parallel()
-	if !(Model{Capabilities: []string{"thinking"}}).SupportsThinking() {
+	if !(llm.Model{Capabilities: []string{"thinking"}}).SupportsThinking() {
 		t.Fatal("expected thinking support")
 	}
-	if (Model{Capabilities: []string{"vision"}}).SupportsThinking() {
+	if (llm.Model{Capabilities: []string{"vision"}}).SupportsThinking() {
 		t.Fatal("did not expect thinking support")
 	}
 }
@@ -108,7 +109,7 @@ func TestChatRetriesLevelWithoutThink(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"\"m\" does not support thinking"}`))
 			return
 		}
-		var req ChatRequest
+		var req llm.ChatRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decode retry: %v", err)
 		}
@@ -120,10 +121,10 @@ func TestChatRetriesLevelWithoutThink(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stream, err := NewHTTP(srv.URL).Chat(context.Background(), ChatRequest{
+	stream, err := NewHTTP(srv.URL).Chat(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "hi"}},
-		Think:    ThinkLevel("high"),
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+		Think:    llm.ThinkLevel("high"),
 	})
 	if err != nil {
 		t.Fatalf("chat: %v", err)

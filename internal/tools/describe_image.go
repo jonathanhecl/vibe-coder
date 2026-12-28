@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 	"github.com/jonathanhecl/vibe-coder/internal/visionrole"
@@ -22,7 +22,7 @@ type DescribeImageTool struct {
 	router visionRouter
 }
 
-func NewDescribeImageTool(cfg *config.Config, client ollama.Client, pool *sidecar.Pool) *DescribeImageTool {
+func NewDescribeImageTool(cfg *config.Config, client llm.Client, pool *sidecar.Pool) *DescribeImageTool {
 	return &DescribeImageTool{router: visionRouter{cfg: cfg, client: client, pool: pool}}
 }
 
@@ -35,7 +35,7 @@ func (t *DescribeImageTool) SetVisionRole(d *visionrole.Describer) *DescribeImag
 }
 
 // Rewire swaps the live vision-routing clients after a provider or role change.
-func (t *DescribeImageTool) Rewire(client ollama.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
+func (t *DescribeImageTool) Rewire(client llm.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
 	t.router.rewire(client, pool, visionRole)
 }
 

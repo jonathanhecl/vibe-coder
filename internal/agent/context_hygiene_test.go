@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/vmem"
@@ -233,7 +233,7 @@ func TestBuildOllamaMessagesCombinedTailEmptyHist(t *testing.T) {
 func TestWindowForWirePreservesNativeToolCalls(t *testing.T) {
 	hist := []session.Message{
 		{Role: "user", Content: "old ask", Anchor: true},
-		{Role: "assistant", ToolCalls: []ollama.MessageToolCall{{Function: ollama.MessageToolCallFunction{Name: "Read"}}}},
+		{Role: "assistant", ToolCalls: []llm.MessageToolCall{{Function: llm.MessageToolCallFunction{Name: "Read"}}}},
 		{Role: "tool", ToolName: "Read", Content: "data"},
 		{Role: "user", Content: "new ask"},
 	}

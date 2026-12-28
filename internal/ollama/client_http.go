@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // Connection-establishment timeouts. The overall client Timeout stays at zero
@@ -21,14 +23,14 @@ const (
 	defaultResponseHeaderTimeout = 60 * time.Second
 )
 
-func NewHTTP(baseURL string) Client {
+func NewHTTP(baseURL string) llm.Client {
 	return NewHTTPWithAPIKey(baseURL, "")
 }
 
 // NewHTTPWithAPIKey builds a native Ollama client. When apiKey is non-empty
 // every request carries an Authorization: Bearer header, which a self-hosted
 // or proxied deployment may require. Ollama itself ignores the header.
-func NewHTTPWithAPIKey(baseURL, apiKey string) Client {
+func NewHTTPWithAPIKey(baseURL, apiKey string) llm.Client {
 	return &HTTPClient{
 		baseURL: NormalizeURL(baseURL),
 		apiKey:  strings.TrimSpace(apiKey),
@@ -74,7 +76,7 @@ func (c *HTTPClient) applyAuth(req *http.Request) {
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 }
 
-func (c *HTTPClient) applyThinkSessionOverride(req *ChatRequest) {
+func (c *HTTPClient) applyThinkSessionOverride(req *llm.ChatRequest) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		return
@@ -82,7 +84,7 @@ func (c *HTTPClient) applyThinkSessionOverride(req *ChatRequest) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.thinkDisabledModels[model] {
-		req.Think = ThinkOff()
+		req.Think = llm.ThinkOff()
 	}
 }
 
@@ -126,7 +128,7 @@ func (c *HTTPClient) ToolsUnsupported(model string) bool {
 
 // applyToolsSessionOverride strips tools for models already known to
 // reject them in-process.
-func (c *HTTPClient) applyToolsSessionOverride(req *ChatRequest) {
+func (c *HTTPClient) applyToolsSessionOverride(req *llm.ChatRequest) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" || len(req.Tools) == 0 {
 		return

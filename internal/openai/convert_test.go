@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // TestBuildChatRequestThinking covers the thinking level on the OpenAI wire:
@@ -17,27 +17,27 @@ import (
 // the levels travel as reasoning_effort, and the default (on) leaves both out
 // so a server that thinks by default keeps doing it.
 func TestBuildChatRequestThinking(t *testing.T) {
-	messages := []ollama.Message{{Role: "user", Content: "hi"}}
+	messages := []llm.Message{{Role: "user", Content: "hi"}}
 	off := false
 
 	tests := []struct {
 		name    string
-		setting *ollama.ThinkSetting
+		setting *llm.ThinkSetting
 		effort  string
 		enable  *bool
 	}{
 		{"unset", nil, "", nil},
-		{"on", ollama.ThinkOn(), "", nil},
-		{"off", ollama.ThinkOff(), "", &off},
-		{"low", ollama.ThinkLevel("low"), "low", nil},
-		{"medium", ollama.ThinkLevel("medium"), "medium", nil},
-		{"high", ollama.ThinkLevel("high"), "high", nil},
-		{"max", ollama.ThinkLevel("max"), "high", nil},
+		{"on", llm.ThinkOn(), "", nil},
+		{"off", llm.ThinkOff(), "", &off},
+		{"low", llm.ThinkLevel("low"), "low", nil},
+		{"medium", llm.ThinkLevel("medium"), "medium", nil},
+		{"high", llm.ThinkLevel("high"), "high", nil},
+		{"max", llm.ThinkLevel("max"), "high", nil},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := buildChatRequest(ollama.ChatRequest{Model: "m", Messages: messages, Think: tt.setting})
+			got, err := buildChatRequest(llm.ChatRequest{Model: "m", Messages: messages, Think: tt.setting})
 			if err != nil {
 				t.Fatalf("buildChatRequest failed: %v", err)
 			}
@@ -103,14 +103,14 @@ func TestBuildToolCallsPreservesStreamJSONError(t *testing.T) {
 }
 
 func TestBuildChatRequestToolCallMatching(t *testing.T) {
-	req := ollama.ChatRequest{
+	req := llm.ChatRequest{
 		Model: "test-model",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{
 				Role: "assistant",
-				ToolCalls: []ollama.MessageToolCall{
-					{Function: ollama.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "a.txt"}}},
-					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.txt"}}},
+				ToolCalls: []llm.MessageToolCall{
+					{Function: llm.MessageToolCallFunction{Name: "Write", Arguments: map[string]any{"file_path": "a.txt"}}},
+					{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.txt"}}},
 				},
 			},
 			{
@@ -155,23 +155,23 @@ func TestBuildChatRequestToolCallMatching(t *testing.T) {
 }
 
 func TestBuildChatRequestToolCallIDsUniqueAcrossTurns(t *testing.T) {
-	req := ollama.ChatRequest{
+	req := llm.ChatRequest{
 		Model: "test-model",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{
 				Role: "assistant",
-				ToolCalls: []ollama.MessageToolCall{
-					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}},
-					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.go"}}},
+				ToolCalls: []llm.MessageToolCall{
+					{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}},
+					{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "b.go"}}},
 				},
 			},
 			{Role: "tool", ToolName: "Read", Content: "contents of a.go"},
 			{Role: "tool", ToolName: "Read", Content: "contents of b.go"},
 			{
 				Role: "assistant",
-				ToolCalls: []ollama.MessageToolCall{
-					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "c.go"}}},
-					{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "d.go"}}},
+				ToolCalls: []llm.MessageToolCall{
+					{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "c.go"}}},
+					{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "d.go"}}},
 				},
 			},
 			{Role: "tool", ToolName: "Read", Content: "contents of c.go"},
@@ -210,12 +210,12 @@ func TestBuildChatRequestToolCallIDsUniqueAcrossTurns(t *testing.T) {
 }
 
 func TestBuildChatRequestResponseFormat(t *testing.T) {
-	messages := []ollama.Message{{Role: "user", Content: "hi"}}
+	messages := []llm.Message{{Role: "user", Content: "hi"}}
 
-	schemaReq, err := buildChatRequest(ollama.ChatRequest{
+	schemaReq, err := buildChatRequest(llm.ChatRequest{
 		Model:    "qwen3-coder",
 		Messages: messages,
-		Format: &ollama.ResponseFormat{
+		Format: &llm.ResponseFormat{
 			Name:   "Edit.args",
 			Schema: map[string]any{"type": "object"},
 		},
@@ -230,10 +230,10 @@ func TestBuildChatRequestResponseFormat(t *testing.T) {
 		t.Fatalf("unexpected json_schema metadata: %+v", schemaReq.ResponseFormat.JSONSchema)
 	}
 
-	objReq, err := buildChatRequest(ollama.ChatRequest{
+	objReq, err := buildChatRequest(llm.ChatRequest{
 		Model:    "qwen3-coder",
 		Messages: messages,
-		Format:   &ollama.ResponseFormat{},
+		Format:   &llm.ResponseFormat{},
 	})
 	if err != nil {
 		t.Fatalf("buildChatRequest failed: %v", err)
@@ -253,7 +253,7 @@ func TestParseResponseChoiceRepairsRecoverableJSON(t *testing.T) {
 		t.Fatalf("got %d calls", len(got.ToolCalls))
 	}
 	args := got.ToolCalls[0].Function.Arguments
-	if _, hasErr := args[ollama.ParseErrorKey]; hasErr {
+	if _, hasErr := args[llm.ParseErrorKey]; hasErr {
 		t.Fatalf("expected recoverable JSON to succeed, got %#v", args)
 	}
 	if args["contents"] != "hello\nworld" {
@@ -301,10 +301,10 @@ func TestClientResponseFormatFallbackOn400(t *testing.T) {
 	}
 
 	client := New("http://omlx.local/v1", WithHTTPClient(httpClient))
-	res, err := client.ChatSync(context.Background(), ollama.ChatRequest{
+	res, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model:    "local-mlx",
-		Messages: []ollama.Message{{Role: "user", Content: "hi"}},
-		Format: &ollama.ResponseFormat{
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+		Format: &llm.ResponseFormat{
 			Name:   "Write_arguments",
 			Schema: map[string]any{"type": "object"},
 		},
@@ -324,9 +324,9 @@ func TestClientResponseFormatFallbackOn400(t *testing.T) {
 // the provider's own limit applies, instead of cutting a large Write call at
 // 8192 tokens. A positive value still travels verbatim.
 func TestBuildChatRequestMaxTokensCap(t *testing.T) {
-	messages := []ollama.Message{{Role: "user", Content: "hi"}}
+	messages := []llm.Message{{Role: "user", Content: "hi"}}
 
-	uncapped, err := buildChatRequest(ollama.ChatRequest{Model: "m", Messages: messages})
+	uncapped, err := buildChatRequest(llm.ChatRequest{Model: "m", Messages: messages})
 	if err != nil {
 		t.Fatalf("buildChatRequest failed: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestBuildChatRequestMaxTokensCap(t *testing.T) {
 		t.Fatalf("uncapped request must not carry max_tokens: %s", payload)
 	}
 
-	capped, err := buildChatRequest(ollama.ChatRequest{Model: "m", Messages: messages, Options: ollama.ChatOptions{NumPredict: 16384}})
+	capped, err := buildChatRequest(llm.ChatRequest{Model: "m", Messages: messages, Options: llm.ChatOptions{NumPredict: 16384}})
 	if err != nil {
 		t.Fatalf("buildChatRequest failed: %v", err)
 	}

@@ -7,18 +7,18 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
 
 type thinkRecordingClient struct {
-	lastThink *ollama.ThinkSetting
+	lastThink *llm.ThinkSetting
 	calls     int32
 }
 
-func (c *thinkRecordingClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *thinkRecordingClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	atomic.AddInt32(&c.calls, 1)
 	if req.Think == nil {
 		c.lastThink = nil
@@ -26,21 +26,21 @@ func (c *thinkRecordingClient) Chat(_ context.Context, req ollama.ChatRequest) (
 		cp := *req.Think
 		c.lastThink = &cp
 	}
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: "done", Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: "done", Done: true}
 	close(ch)
 	return ch, nil
 }
-func (c *thinkRecordingClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, errors.New("not used")
+func (c *thinkRecordingClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, errors.New("not used")
 }
-func (c *thinkRecordingClient) Tags(context.Context) ([]ollama.Model, error) {
+func (c *thinkRecordingClient) Tags(context.Context) ([]llm.Model, error) {
 	return nil, errors.New("not used")
 }
 func (c *thinkRecordingClient) Version(context.Context) (string, error) {
 	return "", errors.New("not used")
 }
-func (c *thinkRecordingClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (c *thinkRecordingClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return errors.New("not used")
 }
 
@@ -59,7 +59,7 @@ func runOneTurn(t *testing.T, cfg *config.Config) *thinkRecordingClient {
 	return rc
 }
 
-func thinkWireValue(t *ollama.ThinkSetting) string {
+func thinkWireValue(t *llm.ThinkSetting) string {
 	if t == nil {
 		return "unset"
 	}

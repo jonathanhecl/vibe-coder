@@ -3,7 +3,7 @@ package sidecar
 import (
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // DescribeNumPredict is the token budget for vision descriptions. It is
@@ -19,7 +19,7 @@ const DescribeNumPredict = 2048
 // everything in reasoning_content), falls back to the reasoning text so
 // the caller still gets the model's visual observations instead of an
 // "empty description" error.
-func ExtractAnswer(resp ollama.ChatResponse) string {
+func ExtractAnswer(resp llm.ChatResponse) string {
 	if answer := strings.TrimSpace(stripThinkBlocks(resp.Content)); answer != "" {
 		return answer
 	}

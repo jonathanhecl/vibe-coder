@@ -3,7 +3,7 @@ package openai
 import (
 	"time"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // chatCompletionRequest represents the standard OpenAI chat completions request payload.
@@ -69,11 +69,11 @@ type serverTimings struct {
 // llama.cpp timing block when the server sent one. Durations stay zero for
 // servers that report counts only, and the footer keeps omitting the speed
 // segment rather than printing a wall-clock number with a different meaning.
-func (u *usageReport) toUsage(t *serverTimings) *ollama.Usage {
+func (u *usageReport) toUsage(t *serverTimings) *llm.Usage {
 	if u == nil {
 		return nil
 	}
-	usage := &ollama.Usage{
+	usage := &llm.Usage{
 		PromptTokens:     u.PromptTokens,
 		CompletionTokens: u.CompletionTokens,
 	}

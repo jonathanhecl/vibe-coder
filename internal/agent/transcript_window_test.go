@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -28,7 +28,7 @@ func newWindowTestAgent(t *testing.T) (*Agent, *session.Session) {
 	return New(cfg, fakeClient{}, reg, perm, sess, &fakeUI{}), sess
 }
 
-func firstUserContent(msgs []ollama.Message) (string, bool) {
+func firstUserContent(msgs []llm.Message) (string, bool) {
 	for _, m := range msgs {
 		if m.Role == "user" {
 			return m.Content, true
@@ -45,7 +45,7 @@ func TestBuildOllamaMessagesKeepsUserAnchorForOversizedToolResult(t *testing.T) 
 	t.Parallel()
 	ag, sess := newWindowTestAgent(t)
 	sess.AddUser("add a welcome line to the hide character")
-	sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{}}}})
+	sess.AddAssistantToolCalls("", []llm.MessageToolCall{{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{}}}})
 	sess.AddToolResult("Read", strings.Repeat("x", 60000))
 
 	msgs, _ := ag.buildOllamaMessages(context.Background(), "SYSTEM")
@@ -62,7 +62,7 @@ func TestBuildOllamaMessagesKeepsUserAnchorAfterFrontTruncation(t *testing.T) {
 	ag, sess := newWindowTestAgent(t)
 	sess.AddUser("refactor the parser")
 	for i := 0; i < 40; i++ {
-		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{Function: ollama.MessageToolCallFunction{Name: "Bash", Arguments: map[string]any{}}}})
+		sess.AddAssistantToolCalls("", []llm.MessageToolCall{{Function: llm.MessageToolCallFunction{Name: "Bash", Arguments: map[string]any{}}}})
 		sess.AddToolResult("Bash", strings.Repeat("y", 2000))
 	}
 
@@ -77,7 +77,7 @@ func TestBuildOllamaMessagesKeepsUserAnchorAfterFrontTruncation(t *testing.T) {
 	}
 }
 
-func rolesOf(msgs []ollama.Message) []string {
+func rolesOf(msgs []llm.Message) []string {
 	out := make([]string, 0, len(msgs))
 	for _, m := range msgs {
 		out = append(out, m.Role)

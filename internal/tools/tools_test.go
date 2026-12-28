@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 func TestWriteReadEditGlob(t *testing.T) {
@@ -344,15 +344,15 @@ func TestNotebookEditAndTaskTools(t *testing.T) {
 
 type fakeChatClient struct{}
 
-func (fakeChatClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (fakeChatClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (fakeChatClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: "summary"}, nil
+func (fakeChatClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (fakeChatClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (fakeChatClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: "summary"}, nil
 }
-func (fakeChatClient) Pull(context.Context, string, func(ollama.PullEvent)) error { return nil }
-func (fakeChatClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: "subagent-ok", Done: true}
+func (fakeChatClient) Pull(context.Context, string, func(llm.PullEvent)) error { return nil }
+func (fakeChatClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: "subagent-ok", Done: true}
 	close(ch)
 	return ch, nil
 }

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 func TestNewEndpointNormalization(t *testing.T) {
@@ -142,9 +142,9 @@ func TestChatSync(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	res, err := client.ChatSync(context.Background(), ollama.ChatRequest{
+	res, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model: "llama3",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "user", Content: "Hello"},
 		},
 	})
@@ -190,15 +190,15 @@ func TestChatSyncWithToolCalls(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	res, err := client.ChatSync(context.Background(), ollama.ChatRequest{
+	res, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model: "test-model",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "user", Content: "Read main.go"},
 		},
-		Tools: []ollama.ChatTool{
+		Tools: []llm.ChatTool{
 			{
 				Type: "function",
-				Function: ollama.ChatToolFunction{
+				Function: llm.ChatToolFunction{
 					Name:        "Read",
 					Description: "Read file",
 				},
@@ -240,9 +240,9 @@ func TestChatStreamingSSE(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model: "qwen-coder",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "user", Content: "Hello"},
 		},
 	})
@@ -252,7 +252,7 @@ func TestChatStreamingSSE(t *testing.T) {
 
 	var content strings.Builder
 	var thinking strings.Builder
-	var toolCalls []ollama.MessageToolCall
+	var toolCalls []llm.MessageToolCall
 
 	for chunk := range ch {
 		if chunk.Err != nil {
@@ -312,13 +312,13 @@ func TestChatToolErrorFallback(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	res, err := client.ChatSync(context.Background(), ollama.ChatRequest{
+	res, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model: "no-tool-model",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "user", Content: "Hello"},
 		},
-		Tools: []ollama.ChatTool{
-			{Type: "function", Function: ollama.ChatToolFunction{Name: "Read"}},
+		Tools: []llm.ChatTool{
+			{Type: "function", Function: llm.ChatToolFunction{Name: "Read"}},
 		},
 	})
 	if err != nil {
@@ -363,9 +363,9 @@ func TestChatMultimodalMessage(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	res, err := client.ChatSync(context.Background(), ollama.ChatRequest{
+	res, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model: "vision-model",
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{
 				Role:    "user",
 				Content: "What is this?",
@@ -535,9 +535,9 @@ func TestChatStreamingStall(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "stall-model",
-		Messages: []ollama.Message{{Role: "user", Content: "hello"}},
+		Messages: []llm.Message{{Role: "user", Content: "hello"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat returned unexpected error: %v", err)
@@ -584,12 +584,12 @@ func TestChatSendsThinkingRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	drain := func(think *ollama.ThinkSetting) {
+	drain := func(think *llm.ThinkSetting) {
 		t.Helper()
-		ch, err := client.Chat(ctx, ollama.ChatRequest{
+		ch, err := client.Chat(ctx, llm.ChatRequest{
 			Model:    "m",
 			Stream:   true,
-			Messages: []ollama.Message{{Role: "user", Content: "hi"}},
+			Messages: []llm.Message{{Role: "user", Content: "hi"}},
 			Think:    think,
 		})
 		if err != nil {
@@ -599,8 +599,8 @@ func TestChatSendsThinkingRequest(t *testing.T) {
 		}
 	}
 
-	drain(ollama.ThinkLevel("low"))
-	drain(ollama.ThinkOff())
+	drain(llm.ThinkLevel("low"))
+	drain(llm.ThinkOff())
 
 	if len(bodies) != 2 {
 		t.Fatalf("expected 2 requests, got %d", len(bodies))
@@ -644,11 +644,11 @@ func TestChatRetriesWithoutThinkingFields(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ch, err := client.Chat(ctx, ollama.ChatRequest{
+	ch, err := client.Chat(ctx, llm.ChatRequest{
 		Model:    "plain",
 		Stream:   true,
-		Messages: []ollama.Message{{Role: "user", Content: "hi"}},
-		Think:    ollama.ThinkOff(),
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+		Think:    llm.ThinkOff(),
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
@@ -689,10 +689,10 @@ func TestChatSyncRetriesWithoutReasoningEffort(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	res, err := client.ChatSync(context.Background(), ollama.ChatRequest{
+	res, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model:    "plain-sync",
-		Messages: []ollama.Message{{Role: "user", Content: "hi"}},
-		Think:    ollama.ThinkLevel("medium"),
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
+		Think:    llm.ThinkLevel("medium"),
 	})
 	if err != nil {
 		t.Fatalf("ChatSync failed: %v", err)
@@ -729,15 +729,15 @@ func TestChatStreamingReportsLengthStop(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []ollama.Message{{Role: "user", Content: "write"}},
+		Messages: []llm.Message{{Role: "user", Content: "write"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
 	}
 
-	var done ollama.Chunk
+	var done llm.Chunk
 	for chunk := range ch {
 		if chunk.Err != nil {
 			t.Fatalf("unexpected chunk error: %v", chunk.Err)
@@ -746,8 +746,8 @@ func TestChatStreamingReportsLengthStop(t *testing.T) {
 			done = chunk
 		}
 	}
-	if done.StopReason != ollama.StopReasonLength {
-		t.Fatalf("StopReason=%q, want %q", done.StopReason, ollama.StopReasonLength)
+	if done.StopReason != llm.StopReasonLength {
+		t.Fatalf("StopReason=%q, want %q", done.StopReason, llm.StopReasonLength)
 	}
 	if !done.Truncated() {
 		t.Fatal("expected the truncated reply to report Truncated()")
@@ -773,15 +773,15 @@ func TestChatStreamingReportsInterruptedStream(t *testing.T) {
 	defer srv.Close()
 
 	client := New(srv.URL, WithHTTPClient(srv.Client()))
-	ch, err := client.Chat(context.Background(), ollama.ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []ollama.Message{{Role: "user", Content: "write"}},
+		Messages: []llm.Message{{Role: "user", Content: "write"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat failed: %v", err)
 	}
 
-	var done ollama.Chunk
+	var done llm.Chunk
 	for chunk := range ch {
 		if chunk.Err != nil {
 			t.Fatalf("unexpected chunk error: %v", chunk.Err)

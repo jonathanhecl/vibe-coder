@@ -6,14 +6,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // chooseMainModel lists the models the server reports once and asks for the
 // primary model. It is the only model the first run configures: the sidecar,
 // decision, embedding and vision roles are bound later from inside vibe with
 // /setmodel.
-func (w *wizard) chooseMainModel(ctx context.Context, client ollama.Client, models []ollama.Model, server serverChoice) (string, error) {
+func (w *wizard) chooseMainModel(ctx context.Context, client llm.Client, models []llm.Model, server serverChoice) (string, error) {
 	recommended := recommendedModel()
 	def := ""
 	source := "/api/tags"
@@ -46,7 +46,7 @@ func (w *wizard) chooseMainModel(ctx context.Context, client ollama.Client, mode
 
 // printModelList renders the numbered list of models. The capability tags let
 // the user pick a tool-capable main model without a second listing.
-func (w *wizard) printModelList(models []ollama.Model, recommended, source string) {
+func (w *wizard) printModelList(models []llm.Model, recommended, source string) {
 	if len(models) == 0 {
 		w.warn(fmt.Sprintf("No models were reported by %s.", source))
 		return
@@ -57,7 +57,7 @@ func (w *wizard) printModelList(models []ollama.Model, recommended, source strin
 	}
 }
 
-func modelTags(model ollama.Model, recommended string) []string {
+func modelTags(model llm.Model, recommended string) []string {
 	var tags []string
 	if strings.EqualFold(strings.TrimSpace(model.Name), recommended) {
 		tags = append(tags, "recommended")
@@ -77,7 +77,7 @@ func modelTags(model ollama.Model, recommended string) []string {
 // modelCapabilityLabel hides the assumed "tools" tag for OpenAI-compatible
 // servers: they have no per-model metadata, so claiming support is misleading
 // in a list the user reads before binding the main role.
-func modelCapabilityLabel(model ollama.Model) string {
+func modelCapabilityLabel(model llm.Model) string {
 	if !model.SupportsTools() {
 		return ""
 	}
@@ -90,7 +90,7 @@ func modelCapabilityLabel(model ollama.Model) string {
 // defaultModel is the Enter default for an OpenAI-compatible server, where no
 // model can be pulled: the recommended model when it is installed, otherwise a
 // tool-capable one, otherwise the first.
-func defaultModel(models []ollama.Model, recommended string) string {
+func defaultModel(models []llm.Model, recommended string) string {
 	if hasModel(models, recommended) {
 		return recommended
 	}
@@ -114,7 +114,7 @@ func defaultModel(models []ollama.Model, recommended string) string {
 // recommended default (pulling it when the server is native Ollama), c takes a
 // custom model, and a list number must point at a tool-capable model (when the
 // server reported capabilities).
-func (w *wizard) choosePrimaryModel(ctx context.Context, client ollama.Client, models []ollama.Model, recommended, def string, native bool) (string, error) {
+func (w *wizard) choosePrimaryModel(ctx context.Context, client llm.Client, models []llm.Model, recommended, def string, native bool) (string, error) {
 	for {
 		choice, err := w.prompt(ctx, "Main model choice: ")
 		if err != nil {
@@ -192,13 +192,13 @@ func (w *wizard) promptModelName(ctx context.Context, label string) (string, err
 	}
 }
 
-func (w *wizard) pullModel(ctx context.Context, client ollama.Client, model string) error {
+func (w *wizard) pullModel(ctx context.Context, client llm.Client, model string) error {
 	w.label("Pulling " + model + " ...")
 	lastStatus := ""
 	interactive := w.style.Enabled()
 	pullCtx, cancel := context.WithTimeout(ctx, 60*time.Minute)
 	defer cancel()
-	err := client.Pull(pullCtx, model, func(ev ollama.PullEvent) {
+	err := client.Pull(pullCtx, model, func(ev llm.PullEvent) {
 		if ev.Error != "" {
 			return
 		}
@@ -223,7 +223,7 @@ func (w *wizard) pullModel(ctx context.Context, client ollama.Client, model stri
 	return nil
 }
 
-func hasModel(models []ollama.Model, target string) bool {
+func hasModel(models []llm.Model, target string) bool {
 	target = strings.TrimSpace(target)
 	for _, model := range models {
 		if strings.EqualFold(strings.TrimSpace(model.Name), target) {

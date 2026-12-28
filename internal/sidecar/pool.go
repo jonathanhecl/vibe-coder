@@ -3,7 +3,7 @@ package sidecar
 import (
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/decision"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -26,7 +26,7 @@ const (
 // semaphore are initialised together.
 type Pool struct {
 	cfg     *config.Config
-	client  ollama.Client
+	client  llm.Client
 	decider decision.Decider
 
 	sem   chan struct{}
@@ -79,11 +79,11 @@ func WithCacheSize(n int) Option {
 	}
 }
 
-// New builds a Pool. Safe to call with a nil ollama.Client or a config with
+// New builds a Pool. Safe to call with a nil llm.Client or a config with
 // neither a sidecar nor a main model; in those cases Enabled() returns false
 // and every method short-circuits. An unbound sidecar role runs on the main
 // model through the client passed here.
-func New(cfg *config.Config, client ollama.Client, opts ...Option) *Pool {
+func New(cfg *config.Config, client llm.Client, opts ...Option) *Pool {
 	p := &Pool{
 		cfg:       cfg,
 		client:    client,
@@ -119,7 +119,7 @@ func (p *Pool) Threshold() int {
 // ChatClient returns the underlying ollama client, or nil when the pool is not
 // wired. Callers can use it as a temporary substitute for the main model's
 // client when the main endpoint is unreachable.
-func (p *Pool) ChatClient() ollama.Client {
+func (p *Pool) ChatClient() llm.Client {
 	if p == nil {
 		return nil
 	}

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -14,9 +14,9 @@ func TestResolveImageAttachments_AttachesInMemoryRef(t *testing.T) {
 	t.Parallel()
 	ag := newVisionTestAgent(t)
 	id := ag.sess.PutImagePayload("QUJD")
-	msg := ollama.Message{Role: "user", Content: "what is this?\n" + vision.MarkerForMemory(id)}
+	msg := llm.Message{Role: "user", Content: "what is this?\n" + vision.MarkerForMemory(id)}
 
-	out := ag.resolveImageAttachments([]ollama.Message{msg})
+	out := ag.resolveImageAttachments([]llm.Message{msg})
 
 	if len(out) != 1 {
 		t.Fatalf("resolveImageAttachments returned %d messages, want 1", len(out))
@@ -37,9 +37,9 @@ func TestResolveImageAttachments_AttachesInMemoryRef(t *testing.T) {
 func TestResolveImageAttachments_ExpiredMemoryRefIsHonest(t *testing.T) {
 	t.Parallel()
 	ag := newVisionTestAgent(t)
-	msg := ollama.Message{Role: "user", Content: "look\n" + vision.MarkerForMemory("img404")}
+	msg := llm.Message{Role: "user", Content: "look\n" + vision.MarkerForMemory("img404")}
 
-	out := ag.resolveImageAttachments([]ollama.Message{msg})
+	out := ag.resolveImageAttachments([]llm.Message{msg})
 
 	if len(out[0].Images) != 0 {
 		t.Fatalf("Images = %v, want none for an unknown ref", out[0].Images)
@@ -56,12 +56,12 @@ func TestSetLastImage_MemoryRefClearsThePathFallback(t *testing.T) {
 	ag := newVisionTestAgent(t)
 	id := ag.sess.PutImagePayload("QUJD")
 
-	ag.setLastImage([]ollama.Message{{Role: "user", Content: vision.MarkerFor("/tmp/old.png")}})
+	ag.setLastImage([]llm.Message{{Role: "user", Content: vision.MarkerFor("/tmp/old.png")}})
 	if ag.newestImage() != "/tmp/old.png" {
 		t.Fatalf("newestImage = %q, want the path", ag.newestImage())
 	}
 
-	ag.setLastImage([]ollama.Message{{Role: "user", Content: vision.MarkerForMemory(id)}})
+	ag.setLastImage([]llm.Message{{Role: "user", Content: vision.MarkerForMemory(id)}})
 	if got := ag.newestImage(); got != "" {
 		t.Fatalf("newestImage = %q, want empty after an in-memory attachment", got)
 	}
@@ -71,7 +71,7 @@ func TestSetLastImage_MemoryRefClearsThePathFallback(t *testing.T) {
 // both the old and the new shape from the wire history.
 func TestScrubPastedImagePaths_HidesBothNameShapes(t *testing.T) {
 	t.Parallel()
-	msgs := []ollama.Message{
+	msgs := []llm.Message{
 		{Role: "user", Content: "old /tmp/vibe_clipboard_1790641130569185389.png"},
 		{Role: "user", Content: "new /tmp/vibe_clipboard_1790641130569185389_2.png"},
 	}

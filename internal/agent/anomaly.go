@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
 // anomalyRecentCalls is how many tool calls the report lists: enough to see the
@@ -429,7 +429,7 @@ func (a *Agent) collectAnomalyStats(nextPathID func(string) string) (map[string]
 
 // toolCallPath extracts the only argument that names a location, for the
 // report's path ids. Command text and free-form values are never read.
-func toolCallPath(call ollama.MessageToolCall) string {
+func toolCallPath(call llm.MessageToolCall) string {
 	args := call.Function.Arguments
 	if len(args) == 0 {
 		return ""
@@ -445,7 +445,7 @@ func toolCallPath(call ollama.MessageToolCall) string {
 // toolCallSignature fingerprints a call: the tool plus every argument, with
 // paths replaced by their report id and free text by a short hash. Two identical
 // inspections look identical, which is exactly what a loop needs to show.
-func reportCallSignature(call ollama.MessageToolCall, pathID func(string) string) string {
+func reportCallSignature(call llm.MessageToolCall, pathID func(string) string) string {
 	args := call.Function.Arguments
 	if len(args) == 0 {
 		return "sig#" + shortHash(call.Function.Name)
@@ -486,7 +486,7 @@ func isReportPathKey(key string) bool {
 
 // toolCallRange names the slice of a file a Read asked for; line numbers are not
 // identifying and tell a chunked scan from a repeated single range.
-func reportCallRange(call ollama.MessageToolCall) string {
+func reportCallRange(call llm.MessageToolCall) string {
 	return reportCallRangeParams(call.Function.Arguments)
 }
 

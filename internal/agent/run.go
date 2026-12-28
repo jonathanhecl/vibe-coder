@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/terminal"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
@@ -33,10 +33,10 @@ type toolExecutionMode struct {
 
 // toolCallsToWire converts internal tool calls back to Ollama's wire shape
 // for history replay.
-func toolCallsToWire(calls []ToolCall) []ollama.MessageToolCall {
-	out := make([]ollama.MessageToolCall, 0, len(calls))
+func toolCallsToWire(calls []ToolCall) []llm.MessageToolCall {
+	out := make([]llm.MessageToolCall, 0, len(calls))
 	for _, c := range calls {
-		out = append(out, ollama.MessageToolCall{Function: ollama.MessageToolCallFunction{
+		out = append(out, llm.MessageToolCall{Function: llm.MessageToolCallFunction{
 			Name:      c.Name,
 			Arguments: c.Params,
 		}})

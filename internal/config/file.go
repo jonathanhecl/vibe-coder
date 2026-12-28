@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 func configFileExists(path string) (bool, error) {
@@ -143,7 +143,7 @@ func applyConfigFile(cfg *Config, path string) error {
 				cfg.OllamaNoThink = b
 			}
 		case "THINK":
-			if norm, ok := ollama.NormalizeThinkLevel(value); ok && norm != "" {
+			if norm, ok := llm.NormalizeThinkLevel(value); ok && norm != "" {
 				cfg.OllamaThinkLevel = norm
 			}
 		case "HIDE_THINK", "HIDE_THINKING":

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 const defaultChatRequestTimeout = 15 * time.Minute
@@ -210,7 +210,7 @@ func applyEnv(cfg *Config) {
 		}
 	}
 	if v := strings.TrimSpace(os.Getenv("VIBE_CODER_THINK")); v != "" {
-		if norm, ok := ollama.NormalizeThinkLevel(v); ok && norm != "" {
+		if norm, ok := llm.NormalizeThinkLevel(v); ok && norm != "" {
 			cfg.OllamaThinkLevel = norm
 		}
 	}

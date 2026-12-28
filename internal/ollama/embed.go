@@ -15,18 +15,6 @@ import (
 // protecting against runaway responses).
 const maxEmbedResponseBytes = 64 << 20
 
-// Embedder is implemented by clients that can turn text into embeddings.
-//
-// It is deliberately separate from Client: producing embeddings is an optional
-// capability. The native Ollama client implements it; a client that speaks a
-// protocol without an embedding endpoint (for example the OpenAI-compatible
-// adapter) still satisfies Client and simply does not satisfy Embedder, so the
-// consumer can fall back to text-only retrieval.
-type Embedder interface {
-	// Embed returns one vector per input, in the same order as the inputs.
-	Embed(ctx context.Context, model string, inputs []string) ([][]float64, error)
-}
-
 type embedRequest struct {
 	Model string   `json:"model"`
 	Input []string `json:"input"`

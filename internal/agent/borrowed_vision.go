@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -19,7 +19,7 @@ import (
 //   - neither: leave an honest unavailable note naming both models.
 //
 // Markers stay as plain text in the transcript in all cases.
-func (a *Agent) resolveOutgoingImages(ctx context.Context, msgs []ollama.Message) []ollama.Message {
+func (a *Agent) resolveOutgoingImages(ctx context.Context, msgs []llm.Message) []llm.Message {
 	if a.visionRoleMaySee() {
 		return a.resolveViaVisionRole(ctx, msgs)
 	}
@@ -29,7 +29,7 @@ func (a *Agent) resolveOutgoingImages(ctx context.Context, msgs []ollama.Message
 	if a.sidecarMaySee() {
 		return a.resolveViaSidecar(ctx, msgs)
 	}
-	out := make([]ollama.Message, len(msgs))
+	out := make([]llm.Message, len(msgs))
 	for i, m := range msgs {
 		out[i] = m
 		if m.Role != "user" || len(vision.ParseRefs(m.Content)) == 0 {
@@ -57,8 +57,8 @@ func (a *Agent) visionRoleMaySee() bool {
 
 // resolveViaVisionRole substitutes each marker with the vision model's
 // description of the image. Failures degrade to honest per-file notes.
-func (a *Agent) resolveViaVisionRole(ctx context.Context, msgs []ollama.Message) []ollama.Message {
-	out := make([]ollama.Message, len(msgs))
+func (a *Agent) resolveViaVisionRole(ctx context.Context, msgs []llm.Message) []llm.Message {
+	out := make([]llm.Message, len(msgs))
 	needed := false
 	for _, m := range msgs {
 		if m.Role == "user" && len(vision.ParseRefs(m.Content)) > 0 {
@@ -146,8 +146,8 @@ func (a *Agent) sidecarMaySee() bool {
 
 // resolveViaSidecar substitutes each marker with a cached sidecar
 // description of the image. Failures degrade to honest per-file notes.
-func (a *Agent) resolveViaSidecar(ctx context.Context, msgs []ollama.Message) []ollama.Message {
-	out := make([]ollama.Message, len(msgs))
+func (a *Agent) resolveViaSidecar(ctx context.Context, msgs []llm.Message) []llm.Message {
+	out := make([]llm.Message, len(msgs))
 	needed := false
 	for _, m := range msgs {
 		if m.Role == "user" && len(vision.ParseRefs(m.Content)) > 0 {

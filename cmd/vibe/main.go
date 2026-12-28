@@ -15,6 +15,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/contextfiles"
 	"github.com/jonathanhecl/vibe-coder/internal/decision"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
 	"github.com/jonathanhecl/vibe-coder/internal/lsp"
 	"github.com/jonathanhecl/vibe-coder/internal/mcp"
@@ -299,7 +300,7 @@ func main() {
 	}
 
 	if cfg.SessionHistoryRAGEnabled() {
-		if _, ok := client.(ollama.Embedder); !ok {
+		if _, ok := client.(llm.Embedder); !ok {
 			fmt.Fprintln(os.Stderr, "warning: experimental RAG context mode is enabled, but the main model client has no embedder; history recall stays disabled and compaction drops demoted turns")
 		} else {
 			fmt.Fprintln(os.Stdout, "Experimental RAG context mode enabled (session history via recall).")
@@ -394,7 +395,7 @@ func exitWithError(err error) {
 	os.Exit(1)
 }
 
-func printAvailableModels(rootCtx context.Context, client ollama.Client) error {
+func printAvailableModels(rootCtx context.Context, client llm.Client) error {
 	ctx, cancel := context.WithTimeout(rootCtx, 2*time.Minute)
 	defer cancel()
 	versionInfo, err := client.Version(ctx)
@@ -497,7 +498,7 @@ func resolveSession(cfg *config.Config, sess *session.Session) (bool, error) {
 	return false, nil
 }
 
-func createLLMClient(endpoint, apiKey string, isOpenAI bool) ollama.Client {
+func createLLMClient(endpoint, apiKey string, isOpenAI bool) llm.Client {
 	if isOpenAI {
 		var opts []openai.Option
 		if apiKey != "" {
@@ -521,7 +522,7 @@ func reuseClientTarget(mainEndpoint, sideEndpoint string, mainOpenAI, sideOpenAI
 // when the legacy sidecar endpoint differs (for example an OpenAI main
 // provider with the default Ollama host). A bound sidecar shares the main
 // client when both target the same endpoint and protocol.
-func sidecarClientFor(cfg *config.Config, client ollama.Client) ollama.Client {
+func sidecarClientFor(cfg *config.Config, client llm.Client) llm.Client {
 	if cfg == nil || cfg.SidecarUsesMain() || reuseClientTarget(cfg.EffectiveModelEndpoint(), cfg.EffectiveSidecarEndpoint(), cfg.IsModelOpenAI(), cfg.IsSidecarOpenAI()) {
 		return client
 	}
@@ -530,7 +531,7 @@ func sidecarClientFor(cfg *config.Config, client ollama.Client) ollama.Client {
 
 // newVisionRole builds the describer for the optional vision role. It returns
 // nil unless the role is bound.
-func newVisionRole(cfg *config.Config, client, sideClient ollama.Client) *visionrole.Describer {
+func newVisionRole(cfg *config.Config, client, sideClient llm.Client) *visionrole.Describer {
 	vc := visionClientFor(cfg, client, sideClient)
 	if vc == nil {
 		return nil
@@ -542,7 +543,7 @@ func newVisionRole(cfg *config.Config, client, sideClient ollama.Client) *vision
 // sidecar client when the role points at the same provider, otherwise a
 // dedicated client for that provider. It returns nil when the role is unbound
 // or its provider has no endpoint.
-func visionClientFor(cfg *config.Config, client, sideClient ollama.Client) ollama.Client {
+func visionClientFor(cfg *config.Config, client, sideClient llm.Client) llm.Client {
 	if cfg == nil || !cfg.RoleInUse(config.RoleVision) {
 		return nil
 	}
@@ -565,7 +566,7 @@ func visionClientFor(cfg *config.Config, client, sideClient ollama.Client) ollam
 // provider, a dedicated client otherwise. Unlike the vision role it never
 // returns nil for an unbound role: retrieval then falls back to the main client
 // which has no Embed method, so the engine runs in text-only mode.
-func embeddingClientFor(cfg *config.Config, client, sideClient ollama.Client) ollama.Client {
+func embeddingClientFor(cfg *config.Config, client, sideClient llm.Client) llm.Client {
 	if cfg == nil || !cfg.RoleInUse(config.RoleEmbedding) {
 		return client
 	}
@@ -589,7 +590,7 @@ func embeddingClientFor(cfg *config.Config, client, sideClient ollama.Client) ol
 // sidecar and then the main model — so retrieval degrades exactly as the intro
 // and /providers describe. It returns nil when the chain lands on the main
 // model, because that is already the sub-agent's own client and model.
-func fastRetrievalFor(cfg *config.Config, client, sideClient ollama.Client) (ollama.Client, string) {
+func fastRetrievalFor(cfg *config.Config, client, sideClient llm.Client) (llm.Client, string) {
 	if cfg == nil {
 		return nil, ""
 	}
@@ -617,7 +618,7 @@ func fastRetrievalFor(cfg *config.Config, client, sideClient ollama.Client) (oll
 // sidecar when the role shares that provider, a dedicated client for any other
 // provider, and nil when the role is unbound or its provider has no endpoint,
 // which leaves the fallback chain to resolve the retrieval model.
-func rabbitClientFor(cfg *config.Config, client, sideClient ollama.Client) ollama.Client {
+func rabbitClientFor(cfg *config.Config, client, sideClient llm.Client) llm.Client {
 	if cfg == nil || !cfg.RoleInUse(config.RoleRabbit) {
 		return nil
 	}
@@ -643,11 +644,11 @@ func rabbitClientFor(cfg *config.Config, client, sideClient ollama.Client) ollam
 // runs with VisionKnown=false and stays honest about trying. It also returns
 // the per-client Tags outcome so the startup banner can mark unreachable
 // providers without issuing a second request for the same client.
-func resolveVisionSupport(cfg *config.Config, client ollama.Client, extraClients ...ollama.Client) map[ollama.Client]error {
+func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ...llm.Client) map[llm.Client]error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	results := make(map[ollama.Client]error)
-	tags := func(c ollama.Client) ([]ollama.Model, error) {
+	results := make(map[llm.Client]error)
+	tags := func(c llm.Client) ([]llm.Model, error) {
 		active := ctx.Err() == nil
 		models, err := c.Tags(ctx)
 		if active {
@@ -708,9 +709,9 @@ func resolveVisionSupport(cfg *config.Config, client ollama.Client, extraClients
 
 // probeModelCapabilities resolves "unknown" capability state for the active
 // and sidecar models via Show. Other models stay unknown until used.
-func probeModelCapabilities(ctx context.Context, cfg *config.Config, client ollama.Client, models []ollama.Model) {
+func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.Client, models []llm.Model) {
 	inspector, ok := client.(interface {
-		Show(context.Context, string) (ollama.Model, error)
+		Show(context.Context, string) (llm.Model, error)
 	})
 	if !ok {
 		return
@@ -729,7 +730,7 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client olla
 		// Capabilities already cached means no probe is needed — unless the model
 		// still has to report its context window and the user never chose one.
 		knownCaps := false
-		if _, known := ollama.LookupVision(cfg.VisionByModel, want); known {
+		if _, known := llm.LookupVision(cfg.VisionByModel, want); known {
 			knownCaps = true
 		}
 		needContext := key == mainKey && !cfg.ContextWindowExplicit
@@ -779,7 +780,7 @@ func applyDetectedContext(cfg *config.Config, detected int) {
 // model resolves through the same map; it only changes via CLI/env, so
 // startup detection is enough for the whole session.
 func applyVisionForModel(cfg *config.Config) {
-	available, known := ollama.LookupVision(cfg.VisionByModel, cfg.Model)
+	available, known := llm.LookupVision(cfg.VisionByModel, cfg.Model)
 	cfg.VisionAvailable = available
 	cfg.VisionKnown = known
 	logger.Infof("Vision support for model %q: available=%t known=%t", cfg.Model, available, known)
@@ -787,7 +788,7 @@ func applyVisionForModel(cfg *config.Config) {
 		cfg.SidecarVisionAvailable, cfg.SidecarVisionKnown = false, false
 		return
 	}
-	sideAvailable, sideKnown := ollama.LookupVision(cfg.VisionByModel, cfg.SidecarModel)
+	sideAvailable, sideKnown := llm.LookupVision(cfg.VisionByModel, cfg.SidecarModel)
 	cfg.SidecarVisionAvailable, cfg.SidecarVisionKnown = sideAvailable, sideKnown
 	logger.Infof("Vision support for sidecar %q: available=%t known=%t", cfg.SidecarModel, sideAvailable, sideKnown)
 }
@@ -796,7 +797,7 @@ func applyVisionForModel(cfg *config.Config) {
 // active model from the cached Tags map. Unknown models leave
 // ThinkingKnown=false.
 func applyThinkingForModel(cfg *config.Config) {
-	supported, known := ollama.LookupVision(cfg.ThinkingByModel, cfg.Model)
+	supported, known := llm.LookupVision(cfg.ThinkingByModel, cfg.Model)
 	cfg.ThinkingSupported = supported
 	cfg.ThinkingKnown = known
 	logger.Infof("Thinking support for model %q: supported=%t known=%t", cfg.Model, supported, known)
@@ -807,7 +808,7 @@ func applyThinkingForModel(cfg *config.Config) {
 // which still sends tools optimistically (the client falls back per
 // session on a 400 tool error and caches the result).
 func applyToolsForModel(cfg *config.Config) {
-	supported, known := ollama.LookupVision(cfg.ToolsByModel, cfg.Model)
+	supported, known := llm.LookupVision(cfg.ToolsByModel, cfg.Model)
 	cfg.ToolsSupported = supported
 	cfg.ToolsKnown = known
 	logger.Infof("Tools support for model %q: supported=%t known=%t", cfg.Model, supported, known)

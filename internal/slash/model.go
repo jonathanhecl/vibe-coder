@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 var modelNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.:\-/]+$`)
@@ -95,7 +95,7 @@ func printSidecarStatus(c *Ctx) {
 // the truth for that exact tag instead of a stale snapshot (or a sibling tag).
 // For the main role it also raises ContextWindow when the model reports a
 // larger context and the user did not set one explicitly.
-func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model ollama.Model) {
+func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model llm.Model) {
 	if c == nil || c.Cfg == nil {
 		return
 	}
@@ -120,7 +120,7 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 	}
 
 	type modelInspector interface {
-		Show(context.Context, string) (ollama.Model, error)
+		Show(context.Context, string) (llm.Model, error)
 	}
 	var inspector modelInspector
 	if config.NormalizeProviderName(provider.Name) == config.DefaultProviderName {
@@ -154,7 +154,7 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 }
 
 func refreshToolsFlags(c *Ctx) {
-	supported, known := ollama.LookupVision(c.Cfg.ToolsByModel, c.Cfg.Model)
+	supported, known := llm.LookupVision(c.Cfg.ToolsByModel, c.Cfg.Model)
 	c.Cfg.ToolsSupported, c.Cfg.ToolsKnown = supported, known
 }
 

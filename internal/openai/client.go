@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 )
 
 const (
@@ -43,7 +43,12 @@ func WithHTTPClient(httpClient *http.Client) Option {
 	}
 }
 
-// Client implements ollama.Client for OpenAI-compatible (/v1) servers.
+var (
+	_ llm.Client             = (*Client)(nil)
+	_ llm.ToolSupportChecker = (*Client)(nil)
+)
+
+// Client implements llm.Client for OpenAI-compatible (/v1) servers.
 type Client struct {
 	baseURL string
 	apiKey  string
@@ -282,7 +287,7 @@ func isToolError(body string) bool {
 }
 
 // Chat initiates a streaming chat completion turn.
-func (c *Client) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *Client) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	if req.Model == "" {
 		return nil, errors.New("chat model is required")
 	}
@@ -356,8 +361,8 @@ func (c *Client) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollam
 	}
 }
 
-func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan ollama.Chunk {
-	ch := make(chan ollama.Chunk, 16)
+func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-chan llm.Chunk {
+	ch := make(chan llm.Chunk, 16)
 
 	go func() {
 		defer close(ch)
@@ -388,7 +393,7 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 		}()
 
 		accumulator := newStreamAccumulator()
-		var usage *ollama.Usage
+		var usage *llm.Usage
 		stopReason := ""
 		doneEmitted := false
 		emitDone := func(interrupted bool) {
@@ -396,7 +401,7 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 				return
 			}
 			doneEmitted = true
-			ch <- ollama.Chunk{
+			ch <- llm.Chunk{
 				ToolCalls:   accumulator.buildToolCalls(),
 				Done:        true,
 				Usage:       usage,
@@ -420,12 +425,12 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 		for {
 			select {
 			case <-ctx.Done():
-				ch <- ollama.Chunk{Err: ctx.Err(), Done: true}
+				ch <- llm.Chunk{Err: ctx.Err(), Done: true}
 				return
 			case <-stall.C:
 				logger.Errorf("OpenAI chat stream stalled: no data for %s", streamStallTimeout)
 				_ = body.Close()
-				ch <- ollama.Chunk{
+				ch <- llm.Chunk{
 					Err:  fmt.Errorf("stream stalled: no data for %s", streamStallTimeout),
 					Done: true,
 				}
@@ -438,7 +443,7 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 					default:
 					}
 					if scanErr != nil {
-						ch <- ollama.Chunk{
+						ch <- llm.Chunk{
 							Err:  fmt.Errorf("read chat stream: %w", scanErr),
 							Done: true,
 						}
@@ -473,7 +478,7 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 				}
 
 				if chunk.Error != nil && chunk.Error.Message != "" {
-					ch <- ollama.Chunk{
+					ch <- llm.Chunk{
 						Err:  errors.New(chunk.Error.Message),
 						Done: true,
 					}
@@ -511,7 +516,7 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 				// chunk's delta as a regular (non-done) chunk and keep a
 				// single terminal chunk for stream end, which carries the
 				// accumulated tool calls and the usage report.
-				outChunk := ollama.Chunk{
+				outChunk := llm.Chunk{
 					Delta:    delta.Content,
 					Thinking: thinking,
 				}
@@ -529,9 +534,9 @@ func (c *Client) streamChatResponse(ctx context.Context, body io.ReadCloser) <-c
 }
 
 // ChatSync performs a non-streaming chat completion request.
-func (c *Client) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (c *Client) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	if req.Model == "" {
-		return ollama.ChatResponse{}, errors.New("chat model is required")
+		return llm.ChatResponse{}, errors.New("chat model is required")
 	}
 
 	attempt := req
@@ -543,7 +548,7 @@ func (c *Client) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.C
 	for {
 		wireReq, err := buildChatRequest(attempt)
 		if err != nil {
-			return ollama.ChatResponse{}, fmt.Errorf("build chat sync request: %w", err)
+			return llm.ChatResponse{}, fmt.Errorf("build chat sync request: %w", err)
 		}
 		if c.isReasoningUnsupported(attempt.Model) {
 			dropThinking(&wireReq)
@@ -552,32 +557,32 @@ func (c *Client) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.C
 
 		payload, err := json.Marshal(wireReq)
 		if err != nil {
-			return ollama.ChatResponse{}, fmt.Errorf("marshal chat sync request: %w", err)
+			return llm.ChatResponse{}, fmt.Errorf("marshal chat sync request: %w", err)
 		}
 
 		httpReq, err := c.newRequest(ctx, http.MethodPost, "/chat/completions", bytes.NewReader(payload))
 		if err != nil {
-			return ollama.ChatResponse{}, err
+			return llm.ChatResponse{}, err
 		}
 
 		resp, err := c.http.Do(httpReq)
 		if err != nil {
-			return ollama.ChatResponse{}, fmt.Errorf("openai chat sync: %w", err)
+			return llm.ChatResponse{}, fmt.Errorf("openai chat sync: %w", err)
 		}
 
 		bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
 		_ = resp.Body.Close()
 		if err != nil {
-			return ollama.ChatResponse{}, fmt.Errorf("read response body: %w", err)
+			return llm.ChatResponse{}, fmt.Errorf("read response body: %w", err)
 		}
 
 		if resp.StatusCode == http.StatusOK {
 			var parsed chatCompletionResponse
 			if err := json.Unmarshal(bodyBytes, &parsed); err != nil {
-				return ollama.ChatResponse{}, fmt.Errorf("decode chat sync response: %w", err)
+				return llm.ChatResponse{}, fmt.Errorf("decode chat sync response: %w", err)
 			}
 			if len(parsed.Choices) == 0 {
-				return ollama.ChatResponse{}, nil
+				return llm.ChatResponse{}, nil
 			}
 			return parseResponseChoice(parsed.Choices[0]), nil
 		}
@@ -598,12 +603,12 @@ func (c *Client) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.C
 			continue
 		}
 
-		return ollama.ChatResponse{}, fmt.Errorf("openai chat sync failed (%s): %s", resp.Status, strings.TrimSpace(bodyStr))
+		return llm.ChatResponse{}, fmt.Errorf("openai chat sync failed (%s): %s", resp.Status, strings.TrimSpace(bodyStr))
 	}
 }
 
 // Tags lists available models by querying GET /v1/models.
-func (c *Client) Tags(ctx context.Context) ([]ollama.Model, error) {
+func (c *Client) Tags(ctx context.Context) ([]llm.Model, error) {
 	httpReq, err := c.newRequest(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
 		return nil, err
@@ -637,14 +642,14 @@ func (c *Client) Tags(ctx context.Context) ([]ollama.Model, error) {
 	}
 	c.mu.Unlock()
 
-	out := make([]ollama.Model, 0, len(parsed.Data))
+	out := make([]llm.Model, 0, len(parsed.Data))
 	for _, m := range parsed.Data {
 		name := strings.TrimSpace(m.ID)
 		if name == "" {
 			continue
 		}
 		caps, known := detectModelCapabilities(m)
-		out = append(out, ollama.Model{
+		out = append(out, llm.Model{
 			Name:              name,
 			Capabilities:      caps,
 			CapabilitiesKnown: known,
@@ -809,10 +814,10 @@ func detectModelCapabilities(m modelData) (caps []string, known bool) {
 }
 
 // Show reports capability metadata for the requested model.
-func (c *Client) Show(ctx context.Context, model string) (ollama.Model, error) {
+func (c *Client) Show(ctx context.Context, model string) (llm.Model, error) {
 	name := strings.TrimSpace(model)
 	if name == "" {
-		return ollama.Model{}, errors.New("model name is required")
+		return llm.Model{}, errors.New("model name is required")
 	}
 
 	key := strings.ToLower(name)
@@ -823,7 +828,7 @@ func (c *Client) Show(ctx context.Context, model string) (ollama.Model, error) {
 	if !ok {
 		// If name alone already determines capability (e.g. qwen-vl-max), use it immediately.
 		if caps, known := detectModelCapabilities(modelData{ID: name}); known {
-			return ollama.Model{
+			return llm.Model{
 				Name:              name,
 				Capabilities:      caps,
 				CapabilitiesKnown: known,
@@ -843,7 +848,7 @@ func (c *Client) Show(ctx context.Context, model string) (ollama.Model, error) {
 	}
 
 	caps, known := detectModelCapabilities(cached)
-	return ollama.Model{
+	return llm.Model{
 		Name:              name,
 		Capabilities:      caps,
 		CapabilitiesKnown: known,
@@ -871,6 +876,6 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 }
 
 // Pull is a no-op for external/remote OpenAI-compatible endpoints.
-func (c *Client) Pull(_ context.Context, _ string, _ func(ollama.PullEvent)) error {
+func (c *Client) Pull(_ context.Context, _ string, _ func(llm.PullEvent)) error {
 	return errors.New("model pulling is not supported for OpenAI-compatible endpoints")
 }

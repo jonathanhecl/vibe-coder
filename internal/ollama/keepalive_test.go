@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"encoding/json"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,9 +28,9 @@ func TestChatRequestKeepAliveMarshal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(ChatRequest{
+			raw, err := json.Marshal(llm.ChatRequest{
 				Model:     "m",
-				Messages:  []Message{{Role: "user", Content: "hi"}},
+				Messages:  []llm.Message{{Role: "user", Content: "hi"}},
 				KeepAlive: tc.alive,
 			})
 			if err != nil {
@@ -75,9 +76,9 @@ func TestChatPreservesKeepAlive(t *testing.T) {
 			defer srv.Close()
 
 			client := NewHTTP(srv.URL)
-			if _, err := client.Chat(context.Background(), ChatRequest{
+			if _, err := client.Chat(context.Background(), llm.ChatRequest{
 				Model:     "m",
-				Messages:  []Message{{Role: "user", Content: "hi"}},
+				Messages:  []llm.Message{{Role: "user", Content: "hi"}},
 				Stream:    false,
 				KeepAlive: tc.alive,
 			}); err != nil {

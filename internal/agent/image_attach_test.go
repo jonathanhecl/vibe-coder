@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -87,7 +87,7 @@ func TestResolveImageAttachmentsAttaches(t *testing.T) {
 	}
 
 	// A second turn reuses the cache instead of re-encoding.
-	again := ag.resolveImageAttachments([]ollama.Message{{Role: "user", Content: vision.MarkerFor(photo)}})
+	again := ag.resolveImageAttachments([]llm.Message{{Role: "user", Content: vision.MarkerFor(photo)}})
 	if len(again[0].Images) != 1 || again[0].Images[0] != last.Images[0] {
 		t.Fatal("expected cached payload reuse")
 	}
@@ -203,7 +203,7 @@ func TestOutgoingMessagesSidecarNeverLeakTheImagePath(t *testing.T) {
 func TestResolveImageAttachmentsMissingFile(t *testing.T) {
 	t.Parallel()
 	ag := newVisionTestAgent(t)
-	msgs := ag.resolveImageAttachments([]ollama.Message{{
+	msgs := ag.resolveImageAttachments([]llm.Message{{
 		Role:    "user",
 		Content: "look: " + vision.MarkerFor(filepath.Join(t.TempDir(), "gone.png")),
 	}})
@@ -226,7 +226,7 @@ func TestResolveImageAttachmentsRespectsCap(t *testing.T) {
 		b.WriteString(vision.MarkerFor(p))
 		b.WriteString("\n")
 	}
-	msgs := ag.resolveImageAttachments([]ollama.Message{{Role: "user", Content: b.String()}})
+	msgs := ag.resolveImageAttachments([]llm.Message{{Role: "user", Content: b.String()}})
 	if len(msgs[0].Images) != vision.MaxImagesPerMessage {
 		t.Fatalf("expected %d images, got %d", vision.MaxImagesPerMessage, len(msgs[0].Images))
 	}
@@ -239,7 +239,7 @@ func TestResolveImageAttachmentsIgnoresAssistantEcho(t *testing.T) {
 	t.Parallel()
 	ag := newVisionTestAgent(t)
 	marker := vision.MarkerFor("/tmp/echo.png")
-	msgs := ag.resolveImageAttachments([]ollama.Message{{Role: "assistant", Content: "I saw " + marker}})
+	msgs := ag.resolveImageAttachments([]llm.Message{{Role: "assistant", Content: "I saw " + marker}})
 	if len(msgs[0].Images) != 0 || !strings.Contains(msgs[0].Content, marker) {
 		t.Fatalf("assistant echo must pass through untouched: %+v", msgs[0])
 	}

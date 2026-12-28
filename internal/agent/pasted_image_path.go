@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -23,7 +23,7 @@ func isPastedImageName(p string) bool {
 // in-memory attachment clears it: its bytes exist only in the session store, so
 // rescuing a stray Read/DescribeImage with an older path would show the model
 // the wrong picture.
-func (a *Agent) setLastImage(msgs []ollama.Message) {
+func (a *Agent) setLastImage(msgs []llm.Message) {
 	latest := ""
 	found := false
 	for _, m := range msgs {
@@ -57,7 +57,7 @@ func (a *Agent) newestImage() string {
 // scrubPastedImagePaths hides clipboard image filenames from the history sent
 // to the model. Pasted images travel as pixels; a leftover filename from an
 // older turn only tempts the model to call Read/DescribeImage on a stale path.
-func scrubPastedImagePaths(msgs []ollama.Message) []ollama.Message {
+func scrubPastedImagePaths(msgs []llm.Message) []llm.Message {
 	for i, m := range msgs {
 		if m.Role == "system" {
 			continue
@@ -66,7 +66,7 @@ func scrubPastedImagePaths(msgs []ollama.Message) []ollama.Message {
 		if len(m.ToolCalls) == 0 {
 			continue
 		}
-		calls := make([]ollama.MessageToolCall, len(m.ToolCalls))
+		calls := make([]llm.MessageToolCall, len(m.ToolCalls))
 		for j, c := range m.ToolCalls {
 			calls[j] = c
 			args := make(map[string]any, len(c.Function.Arguments))

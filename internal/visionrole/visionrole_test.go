@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 type fakeClient struct {
@@ -20,23 +20,23 @@ type fakeClient struct {
 	reply    string
 	thinking string
 	err      error
-	last     ollama.ChatRequest
+	last     llm.ChatRequest
 }
 
-func (f *fakeClient) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (f *fakeClient) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	return nil, errors.New("not used")
 }
 
-func (f *fakeClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (f *fakeClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	atomic.AddInt32(&f.calls, 1)
 	f.last = req
 	if f.err != nil {
-		return ollama.ChatResponse{}, f.err
+		return llm.ChatResponse{}, f.err
 	}
-	return ollama.ChatResponse{Content: f.reply, Thinking: f.thinking}, nil
+	return llm.ChatResponse{Content: f.reply, Thinking: f.thinking}, nil
 }
 
-func (f *fakeClient) Tags(ctx context.Context) ([]ollama.Model, error) {
+func (f *fakeClient) Tags(ctx context.Context) ([]llm.Model, error) {
 	return nil, errors.New("not used")
 }
 
@@ -44,7 +44,7 @@ func (f *fakeClient) Version(ctx context.Context) (string, error) {
 	return "", errors.New("not used")
 }
 
-func (f *fakeClient) Pull(ctx context.Context, model string, p func(ollama.PullEvent)) error {
+func (f *fakeClient) Pull(ctx context.Context, model string, p func(llm.PullEvent)) error {
 	return errors.New("not used")
 }
 

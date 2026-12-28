@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
@@ -17,9 +17,9 @@ type sidecarNoCallClient struct {
 	chatSyncCalls int
 }
 
-func (c *sidecarNoCallClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (c *sidecarNoCallClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
 	c.chatSyncCalls++
-	return ollama.ChatResponse{Content: "condensed"}, nil
+	return llm.ChatResponse{Content: "condensed"}, nil
 }
 
 func TestNewUserPromptNotHijackedByStalePendingTodos(t *testing.T) {
@@ -151,8 +151,8 @@ func TestAskUserQuestionNeverMaskedAndCarriesConfirmedChoice(t *testing.T) {
 	t.Run("excluded from masking", func(t *testing.T) {
 		ag, sess := newWireTestAgent(t, 4096, 2)
 		longChoice := `{"q1":"2"}` + "\n\n[assistant-hints]\nUser confirmed choice (do not re-ask):\n- Download mirror?: [2] Mirror B\n" + strings.Repeat(" ", 420) + "[/assistant-hints]"
-		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{Name: "AskUserQuestion", Arguments: map[string]any{"prompt": "Download mirror?"}},
+		sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{Name: "AskUserQuestion", Arguments: map[string]any{"prompt": "Download mirror?"}},
 		}})
 		sess.AddToolResult("AskUserQuestion", longChoice)
 		for i := 0; i < 12; i++ {

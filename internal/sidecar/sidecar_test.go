@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
-// fakeClient is the minimum subset of ollama.Client we need: only ChatSync
+// fakeClient is the minimum subset of llm.Client we need: only ChatSync
 // is exercised by Pool. All other methods return errors so an accidental
 // regression that calls them would fail loudly.
 type fakeClient struct {
@@ -22,15 +22,15 @@ type fakeClient struct {
 	calls    int32
 	delay    time.Duration
 	reply    string
-	replyFn  func(req ollama.ChatRequest) (string, error)
-	lastReqs []ollama.ChatRequest
+	replyFn  func(req llm.ChatRequest) (string, error)
+	lastReqs []llm.ChatRequest
 }
 
-func (f *fakeClient) Chat(ctx context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (f *fakeClient) Chat(ctx context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	return nil, errors.New("not used")
 }
 
-func (f *fakeClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (f *fakeClient) ChatSync(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	atomic.AddInt32(&f.calls, 1)
 	f.mu.Lock()
 	f.lastReqs = append(f.lastReqs, req)
@@ -43,21 +43,21 @@ func (f *fakeClient) ChatSync(ctx context.Context, req ollama.ChatRequest) (olla
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
-			return ollama.ChatResponse{}, ctx.Err()
+			return llm.ChatResponse{}, ctx.Err()
 		}
 	}
 	if fn != nil {
 		c, err := fn(req)
-		return ollama.ChatResponse{Content: c}, err
+		return llm.ChatResponse{Content: c}, err
 	}
-	return ollama.ChatResponse{Content: reply}, nil
+	return llm.ChatResponse{Content: reply}, nil
 }
 
-func (f *fakeClient) Tags(ctx context.Context) ([]ollama.Model, error) {
+func (f *fakeClient) Tags(ctx context.Context) ([]llm.Model, error) {
 	return nil, errors.New("not used")
 }
 func (f *fakeClient) Version(ctx context.Context) (string, error) { return "", errors.New("not used") }
-func (f *fakeClient) Pull(ctx context.Context, model string, p func(ollama.PullEvent)) error {
+func (f *fakeClient) Pull(ctx context.Context, model string, p func(llm.PullEvent)) error {
 	return errors.New("not used")
 }
 
@@ -66,7 +66,7 @@ func TestEnabledRequiresClientAndModel(t *testing.T) {
 
 	cases := []struct {
 		name            string
-		client          ollama.Client
+		client          llm.Client
 		model           string
 		sidecarDisabled bool
 		skipSession     bool
@@ -272,7 +272,7 @@ func TestDisambiguatePathRejectsBogusReply(t *testing.T) {
 func TestPoolNoOpWhenSidecarErrors(t *testing.T) {
 	t.Parallel()
 	fc := &fakeClient{
-		replyFn: func(req ollama.ChatRequest) (string, error) {
+		replyFn: func(req llm.ChatRequest) (string, error) {
 			return "", errors.New("sidecar exploded")
 		},
 	}
@@ -334,9 +334,9 @@ func TestSummariseRequestCarriesNumCtx(t *testing.T) {
 		t.Fatal("expected a ChatSync request")
 	}
 	req := fc.lastReqs[0]
-	capTokens := ollama.NumCtxCap(8192)
+	capTokens := llm.NumCtxCap(8192)
 	totalChars := len(req.Messages[0].Content) + len(req.Messages[1].Content)
-	want := ollama.NumCtxFor(totalChars, summaryNumPredict, capTokens)
+	want := llm.NumCtxFor(totalChars, summaryNumPredict, capTokens)
 	if req.Options.NumCtx != want {
 		t.Fatalf("NumCtx = %d, want %d (chars=%d cap=%d)", req.Options.NumCtx, want, totalChars, capTokens)
 	}
@@ -361,11 +361,11 @@ func TestSummariseClipsExcerptToContextCap(t *testing.T) {
 		t.Fatal("expected a ChatSync request")
 	}
 	req := fc.lastReqs[0]
-	capTokens := ollama.NumCtxCap(4096)
+	capTokens := llm.NumCtxCap(4096)
 	totalChars := len(req.Messages[0].Content) + len(req.Messages[1].Content)
 	// Uncapped, the prompt must still fit under the configured window;
 	// otherwise the excerpt clip did not do its job.
-	if need := ollama.NumCtxFor(totalChars, summaryNumPredict, 0); need > capTokens {
+	if need := llm.NumCtxFor(totalChars, summaryNumPredict, 0); need > capTokens {
 		t.Fatalf("summary input needs %d tokens but cap is %d (user prompt %d chars)", need, capTokens, len(req.Messages[1].Content))
 	}
 	if req.Options.NumCtx <= 0 || req.Options.NumCtx > capTokens {

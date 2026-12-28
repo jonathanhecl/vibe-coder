@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
@@ -19,7 +19,7 @@ func runThinkCommand(c *Ctx, args []string) error {
 		return nil
 	}
 	raw := strings.TrimSpace(args[0])
-	norm, ok := ollama.NormalizeThinkLevel(raw)
+	norm, ok := llm.NormalizeThinkLevel(raw)
 	if !ok || norm == "" {
 		fmt.Fprintf(c.Out, "Invalid think level %q: expected off|low|medium|high|max|on\n", raw)
 		return nil
@@ -62,7 +62,7 @@ func thinkCapabilitySuffix(c *Ctx) string {
 // refreshThinkingFlags re-resolves the thinking capability after a model or
 // level change, using the cached Tags map.
 func refreshThinkingFlags(c *Ctx) {
-	supported, known := ollama.LookupVision(c.Cfg.ThinkingByModel, c.Cfg.Model)
+	supported, known := llm.LookupVision(c.Cfg.ThinkingByModel, c.Cfg.Model)
 	c.Cfg.ThinkingSupported = supported
 	c.Cfg.ThinkingKnown = known
 }

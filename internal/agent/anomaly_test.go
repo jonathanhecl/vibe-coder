@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -33,15 +33,15 @@ func TestAnomalyReportIsAnonymized(t *testing.T) {
 	ag := New(cfg, fakeClient{}, reg, permissions.NewManager(&config.Config{YesMode: true}), sess, &fakeUI{})
 	ag.currentGoal = "arreglar el bug de facturación en /home/hide/secreto"
 
-	sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{
+	sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{
 			Name:      "Read",
 			Arguments: map[string]any{"file_path": "/home/hide/secreto/pago.go"},
 		},
 	}})
 	sess.AddToolResult("Read", "package secreto // contenido privado")
-	sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{
+	sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{
 			Name:      "Bash",
 			Arguments: map[string]any{"command": "rm -rf /home/hide/secreto"},
 		},
@@ -231,8 +231,8 @@ func TestAnomalyReportShowsRepeatedCalls(t *testing.T) {
 	ag := New(cfg, fakeClient{}, tools.NewRegistry(), permissions.NewManager(cfg), sess, &fakeUI{})
 
 	read := func(start, end int) {
-		sess.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-			Function: ollama.MessageToolCallFunction{
+		sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
+			Function: llm.MessageToolCallFunction{
 				Name:      "Read",
 				Arguments: map[string]any{"file_path": "/proj/app.js", "start_line": float64(start), "end_line": float64(end)},
 			},

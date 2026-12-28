@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"fmt"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -53,9 +54,9 @@ func TestTagsVersionAndChatStream(t *testing.T) {
 		t.Fatalf("unexpected version: %q", version)
 	}
 
-	stream, err := client.Chat(ctx, ChatRequest{
+	stream, err := client.Chat(ctx, llm.ChatRequest{
 		Model: "llama3.2:3b",
-		Messages: []Message{
+		Messages: []llm.Message{
 			{Role: "user", Content: "hello"},
 		},
 		Stream: true,
@@ -78,12 +79,12 @@ func TestTagsVersionAndChatStream(t *testing.T) {
 
 func TestFilterToolCapableModels(t *testing.T) {
 	t.Parallel()
-	models := []Model{
+	models := []llm.Model{
 		{Name: "a", Capabilities: []string{"vision"}},
 		{Name: "b", Capabilities: []string{"tools"}, CapabilitiesKnown: true},
 		{Name: "c", Capabilities: []string{"function-calling"}, CapabilitiesKnown: true},
 	}
-	filtered := FilterToolCapableModels(models)
+	filtered := llm.FilterToolCapableModels(models)
 	if len(filtered) != 2 {
 		t.Fatalf("expected 2 tool-capable models, got %d", len(filtered))
 	}
@@ -126,7 +127,7 @@ func TestShowAndResolveModelCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tags failed: %v", err)
 	}
-	enriched := ResolveModelCapabilities(ctx, client, models)
+	enriched := llm.ResolveModelCapabilities(ctx, client, models)
 	if len(enriched) != 2 {
 		t.Fatalf("unexpected model count: %d", len(enriched))
 	}
@@ -160,11 +161,11 @@ func TestChatStreamSplitsThinkingAndContent(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	stream, err := client.Chat(context.Background(), ChatRequest{
+	stream, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "qwen3.5:9b",
-		Messages: []Message{{Role: "user", Content: "hi"}},
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
 		Stream:   true,
-		Think:    ThinkOn(),
+		Think:    llm.ThinkOn(),
 	})
 	if err != nil {
 		t.Fatalf("chat failed: %v", err)
@@ -231,9 +232,9 @@ func TestChatErrorMapping(t *testing.T) {
 			defer srv.Close()
 
 			client := NewHTTP(srv.URL)
-			_, err := client.Chat(context.Background(), ChatRequest{
+			_, err := client.Chat(context.Background(), llm.ChatRequest{
 				Model: "llama3.2:3b",
-				Messages: []Message{
+				Messages: []llm.Message{
 					{Role: "user", Content: "hello"},
 				},
 			})
@@ -265,18 +266,18 @@ func TestChatSendsToolsAndParsesToolCalls(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	stream, err := client.Chat(context.Background(), ChatRequest{
+	stream, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "qwen3.5:9b",
-		Messages: []Message{{Role: "user", Content: "read a"}},
+		Messages: []llm.Message{{Role: "user", Content: "read a"}},
 		Stream:   true,
-		Tools: []ChatTool{
-			{Type: "function", Function: ChatToolFunction{Name: "Read", Description: "Read a file", Parameters: map[string]any{"type": "object"}}},
+		Tools: []llm.ChatTool{
+			{Type: "function", Function: llm.ChatToolFunction{Name: "Read", Description: "Read a file", Parameters: map[string]any{"type": "object"}}},
 		},
 	})
 	if err != nil {
 		t.Fatalf("chat failed: %v", err)
 	}
-	var calls []MessageToolCall
+	var calls []llm.MessageToolCall
 	for chunk := range stream {
 		if chunk.Err != nil {
 			t.Fatalf("unexpected stream error: %v", chunk.Err)
@@ -310,9 +311,9 @@ func TestChatNonStreamingParsesToolCalls(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	resp, err := client.ChatSync(context.Background(), ChatRequest{
+	resp, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model:    "qwen3.5:9b",
-		Messages: []Message{{Role: "user", Content: "list"}},
+		Messages: []llm.Message{{Role: "user", Content: "list"}},
 	})
 	if err != nil {
 		t.Fatalf("chatsync failed: %v", err)
@@ -345,11 +346,11 @@ func TestChatRetriesWithoutToolsOnUnsupported(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	ch, err := client.Chat(context.Background(), ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "hi"}},
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
 		Stream:   true,
-		Tools:    []ChatTool{{Type: "function", Function: ChatToolFunction{Name: "Read"}}},
+		Tools:    []llm.ChatTool{{Type: "function", Function: llm.ChatToolFunction{Name: "Read"}}},
 	})
 	if err != nil {
 		t.Fatalf("chat: %v", err)
@@ -372,11 +373,11 @@ func TestChatRetriesWithoutToolsOnUnsupported(t *testing.T) {
 	}
 
 	// Cached: next turn omits tools without another 400.
-	ch2, err := client.Chat(context.Background(), ChatRequest{
+	ch2, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "again"}},
+		Messages: []llm.Message{{Role: "user", Content: "again"}},
 		Stream:   true,
-		Tools:    []ChatTool{{Type: "function", Function: ChatToolFunction{Name: "Read"}}},
+		Tools:    []llm.ChatTool{{Type: "function", Function: llm.ChatToolFunction{Name: "Read"}}},
 	})
 	if err != nil {
 		t.Fatalf("second chat: %v", err)
@@ -418,13 +419,13 @@ func TestChatRetriesWithoutThinkOnUnsupported(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	ch, err := client.Chat(context.Background(), ChatRequest{
+	ch, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model: "m",
-		Messages: []Message{
+		Messages: []llm.Message{
 			{Role: "user", Content: "hi"},
 		},
 		Stream: true,
-		Think:  ThinkOn(),
+		Think:  llm.ThinkOn(),
 	})
 	if err != nil {
 		t.Fatalf("chat: %v", err)
@@ -466,11 +467,11 @@ func TestChatSkipsThinkAfterModelMarkedUnsupported(t *testing.T) {
 	client := NewHTTP(srv.URL)
 	ctx := context.Background()
 
-	ch1, err := client.Chat(ctx, ChatRequest{
+	ch1, err := client.Chat(ctx, llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "a"}},
+		Messages: []llm.Message{{Role: "user", Content: "a"}},
 		Stream:   true,
-		Think:    ThinkOn(),
+		Think:    llm.ThinkOn(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -478,11 +479,11 @@ func TestChatSkipsThinkAfterModelMarkedUnsupported(t *testing.T) {
 	for range ch1 {
 	}
 
-	ch2, err := client.Chat(ctx, ChatRequest{
+	ch2, err := client.Chat(ctx, llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "b"}},
+		Messages: []llm.Message{{Role: "user", Content: "b"}},
 		Stream:   true,
-		Think:    ThinkOn(),
+		Think:    llm.ThinkOn(),
 	})
 	if err != nil {
 		t.Fatal(err)

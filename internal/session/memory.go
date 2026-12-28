@@ -9,7 +9,7 @@ import (
 	"sync"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // maxMemoryEntries caps how many demoted fragments a session keeps so recall
@@ -39,14 +39,14 @@ type sessionMemory struct {
 	mu           sync.Mutex
 	entries      []memoryEntry
 	pendingTexts []string
-	embedder     ollama.Embedder
+	embedder     llm.Embedder
 	model        string
 }
 
 // newSessionMemory builds the store from the session's own chat client: a
-// client that also implements ollama.Embedder turns the store on, and the
+// client that also implements llm.Embedder turns the store on, and the
 // model comes from the embedding role. Any missing piece leaves it disabled.
-func newSessionMemory(cfg *config.Config, client ollama.Client) *sessionMemory {
+func newSessionMemory(cfg *config.Config, client llm.Client) *sessionMemory {
 	store := &sessionMemory{}
 	store.bind(cfg, client)
 	return store
@@ -54,7 +54,7 @@ func newSessionMemory(cfg *config.Config, client ollama.Client) *sessionMemory {
 
 // bind updates the embedder and embedding model on an existing store without
 // discarding already-demoted entries or pending persisted texts.
-func (m *sessionMemory) bind(cfg *config.Config, client ollama.Client) {
+func (m *sessionMemory) bind(cfg *config.Config, client llm.Client) {
 	if m == nil {
 		return
 	}
@@ -62,7 +62,7 @@ func (m *sessionMemory) bind(cfg *config.Config, client ollama.Client) {
 	defer m.mu.Unlock()
 	m.embedder = nil
 	m.model = ""
-	embedder, ok := client.(ollama.Embedder)
+	embedder, ok := client.(llm.Embedder)
 	if !ok || cfg == nil {
 		return
 	}

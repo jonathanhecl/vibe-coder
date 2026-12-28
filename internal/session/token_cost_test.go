@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // A native tool call carries its arguments outside Content. A Write of 40 KB is
@@ -13,11 +13,11 @@ import (
 // sessions look small until the provider rejected the request.
 func TestMessageCostCountsToolArguments(t *testing.T) {
 	t.Parallel()
-	call := ollama.MessageToolCall{Function: ollama.MessageToolCallFunction{
+	call := llm.MessageToolCall{Function: llm.MessageToolCallFunction{
 		Name:      "Write",
 		Arguments: map[string]any{"file_path": "/tmp/x", "content": strings.Repeat("x", 40000)},
 	}}
-	m := Message{Role: "assistant", ToolCalls: []ollama.MessageToolCall{call}}
+	m := Message{Role: "assistant", ToolCalls: []llm.MessageToolCall{call}}
 
 	if got := MessageTokenCost(m.Content); got != 0 {
 		t.Fatalf("fixture content must be empty, got %d", got)
@@ -33,8 +33,8 @@ func TestSessionEstimateIncludesToolArguments(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{ContextWindow: 32768, Cwd: t.TempDir(), SessionsDir: t.TempDir()}
 	s := New(cfg)
-	s.AddAssistantToolCalls("", []ollama.MessageToolCall{{
-		Function: ollama.MessageToolCallFunction{
+	s.AddAssistantToolCalls("", []llm.MessageToolCall{{
+		Function: llm.MessageToolCallFunction{
 			Name:      "Edit",
 			Arguments: map[string]any{"old_string": strings.Repeat("a", 20000), "new_string": strings.Repeat("b", 20000)},
 		},

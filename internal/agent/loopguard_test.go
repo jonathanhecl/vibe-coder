@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -23,7 +23,7 @@ type stuckClient struct {
 	coverageClient
 }
 
-func (c *stuckClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *stuckClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	c.chatCalls.Add(1)
 	content := repeatedNoopCall
 	for _, m := range req.Messages {
@@ -32,8 +32,8 @@ func (c *stuckClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ol
 			break
 		}
 	}
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: content, Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: content, Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -114,7 +114,7 @@ type inspectionLoopClient struct {
 	coverageClient
 }
 
-func (c *inspectionLoopClient) Chat(_ context.Context, req ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *inspectionLoopClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	call := c.chatCalls.Add(1)
 	content := fmt.Sprintf(`<invoke name="Bash">{"command":"printf 'check %d'"}</invoke>`, call)
 	for _, m := range req.Messages {
@@ -123,8 +123,8 @@ func (c *inspectionLoopClient) Chat(_ context.Context, req ollama.ChatRequest) (
 			break
 		}
 	}
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: content, Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: content, Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -154,10 +154,10 @@ type stubbornInspectClient struct {
 	coverageClient
 }
 
-func (c *stubbornInspectClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *stubbornInspectClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
 	call := c.chatCalls.Add(1)
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{
 		Delta: fmt.Sprintf(`<invoke name="Bash">{"command":"printf 'check %d'"}</invoke>`, call),
 		Done:  true,
 	}

@@ -1,57 +1,29 @@
-package ollama
+package llm
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
-const (
-	// No fixed upper bound on the HTTP client: streaming /api/chat can run for a long time.
-	// Per-request deadlines come from context (see config EffectiveChatTimeout).
-	defaultHTTPTimeout = 0
-	maxStreamBuffer    = 1024 * 1024
-)
-
-type Client interface {
-	Chat(ctx context.Context, req ChatRequest) (<-chan Chunk, error)
-	ChatSync(ctx context.Context, req ChatRequest) (ChatResponse, error)
-	Tags(ctx context.Context) ([]Model, error)
-	Version(ctx context.Context) (string, error)
-	Pull(ctx context.Context, model string, progress func(PullEvent)) error
-}
-
-type HTTPClient struct {
-	baseURL string
-	apiKey  string
-	http    *http.Client
-
-	mu                  sync.Mutex
-	thinkDisabledModels map[string]bool // by model name: Ollama rejected think for this model in-process
-	toolsDisabledModels map[string]bool // by model name: Ollama rejected tools for this model in-process
-}
-
+// Message represents one turn in a provider-neutral chat conversation.
 type Message struct {
 	Role     string `json:"role"`
 	Content  string `json:"content"`
 	Thinking string `json:"thinking,omitempty"`
-	// Images carries base64-encoded pictures for vision-capable models
-	// (Ollama /api/chat images field). Empty for text-only turns.
+	// Images carries base64-encoded pictures for vision-capable models.
+	// Empty for text-only turns.
 	Images []string `json:"images,omitempty"`
 	// ToolCalls replays native function invocations on assistant turns, and
-	// ToolName identifies native tool results (role "tool"), following the
-	// history shape documented for /api/chat.
+	// ToolName identifies native tool results (role "tool").
 	ToolCalls []MessageToolCall `json:"tool_calls,omitempty"`
 	ToolName  string            `json:"tool_name,omitempty"`
 }
 
-// MergeToolCalls accumulates streamed tool calls. Ollama may emit each call
-// as soon as it is complete, or repeat the full list on the final chunk,
-// so clients must append while dropping exact duplicates.
+// MergeToolCalls accumulates streamed tool calls. Providers may emit each call
+// as soon as it is complete, or repeat the full list on the final chunk, so
+// clients must append while dropping exact duplicates.
 func MergeToolCalls(base, incoming []MessageToolCall) []MessageToolCall {
 	if len(incoming) == 0 {
 		return base
@@ -79,6 +51,7 @@ func MergeToolCalls(base, incoming []MessageToolCall) []MessageToolCall {
 	return out
 }
 
+// ChatOptions holds sampling and context-window controls for a chat request.
 type ChatOptions struct {
 	NumCtx      int     `json:"num_ctx,omitempty"`
 	NumPredict  int     `json:"num_predict,omitempty"`
@@ -118,6 +91,7 @@ func (f *ResponseFormat) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ChatRequest is a provider-neutral request to generate a chat reply.
 type ChatRequest struct {
 	Model    string          `json:"model"`
 	Messages []Message       `json:"messages"`
@@ -127,15 +101,12 @@ type ChatRequest struct {
 	Format   *ResponseFormat `json:"format,omitempty"`
 	Options  ChatOptions     `json:"options"`
 	// KeepAlive is the idle window before the provider unloads the model.
-	// It is omitted when zero so the provider applies its own default
-	// (Ollama: 5 minutes); -1 pins the model forever and N > 0 unloads it
-	// after N idle seconds.
+	// It is omitted when zero so the provider applies its own default; -1 pins
+	// the model forever and N > 0 unloads it after N idle seconds.
 	KeepAlive int `json:"keep_alive,omitempty"`
 }
 
-// ChatTool declares one callable function to Ollama /api/chat following
-// the OpenAI-style convention Ollama documents: {"type":"function",
-// "function":{"name":..., "description":..., "parameters":...}}.
+// ChatTool declares one callable function following the OpenAI-style convention.
 type ChatTool struct {
 	Type     string           `json:"type"`
 	Function ChatToolFunction `json:"function"`
@@ -157,13 +128,7 @@ type MessageToolCallFunction struct {
 	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
-// UnmarshalJSON accepts both object and stringified-JSON forms for
-// arguments. Some models / Ollama versions emit
-// {"name":"Read","arguments":"{\"file_path\":\"a.go\"}"} (a JSON-encoded
-// string, OpenAI-style) instead of the documented object form
-// {"name":"Read","arguments":{"file_path":"a.go"}}. Without this, the
-// stream decoder fails with "cannot unmarshal string into Go struct
-// field ... of type map[string]interface {}" and aborts the whole turn.
+// UnmarshalJSON accepts both object and stringified-JSON forms for arguments.
 func (f *MessageToolCallFunction) UnmarshalJSON(data []byte) error {
 	type rawCall struct {
 		Name      string          `json:"name"`
@@ -208,17 +173,11 @@ func (f *MessageToolCallFunction) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ThinkSetting controls the Ollama think field. A nil *ThinkSetting omits
-// the field (server default); otherwise it marshals to a boolean or a
-// thinking level string ("low", "medium", "high", "max").
-//
-// A pointer is required because a plain bool with omitempty cannot send an
-// explicit false — and omitting think is NOT the same as disabling it:
-// Ollama enables thinking by default on capable models.
+// ThinkSetting controls model reasoning/thinking. A nil *ThinkSetting omits the
+// field (server default); otherwise it marshals to a boolean or a level string
+// ("low", "medium", "high", "max").
 type ThinkSetting struct {
-	// Level is "" (boolean mode), or a thinking level.
-	Level string
-	// Enabled selects think:true in boolean mode. Ignored when Level != "".
+	Level   string
 	Enabled bool
 }
 
@@ -228,11 +187,10 @@ func ThinkOn() *ThinkSetting { return &ThinkSetting{Enabled: true} }
 // ThinkOff explicitly disables thinking (think:false, actually sent).
 func ThinkOff() *ThinkSetting { return &ThinkSetting{Enabled: false} }
 
-// ThinkLevel requests a thinking effort level (think:"low"|"medium"|"high"|"max").
+// ThinkLevel requests a thinking effort level ("low"|"medium"|"high"|"max").
 func ThinkLevel(level string) *ThinkSetting { return &ThinkSetting{Level: level, Enabled: true} }
 
-// IsActive reports whether this setting requests any thinking (boolean true
-// or a level). Used to decide think-related retries.
+// IsActive reports whether this setting requests any thinking.
 func (t *ThinkSetting) IsActive() bool {
 	if t == nil {
 		return false
@@ -243,9 +201,7 @@ func (t *ThinkSetting) IsActive() bool {
 	return t.Enabled
 }
 
-// NormalizeThinkLevel lowercases and validates a user-supplied thinking
-// value. Accepted: off, on, low, medium, high, max (plus true/false/yes/no
-// aliases and "" for unset). Returns the canonical form and validity.
+// NormalizeThinkLevel lowercases and validates a user-supplied thinking value.
 func NormalizeThinkLevel(raw string) (string, bool) {
 	switch v := strings.ToLower(strings.TrimSpace(raw)); v {
 	case "":
@@ -262,9 +218,7 @@ func NormalizeThinkLevel(raw string) (string, bool) {
 }
 
 // ResolveThinkSetting maps a configured think level ("" = unset) plus the
-// legacy no-think flag and the detected thinking capability into the wire
-// setting. Explicit levels always win; known non-thinking models get the
-// field omitted so no doomed 400 round trip is attempted.
+// legacy no-think flag and detected thinking capability into the wire setting.
 func ResolveThinkSetting(level string, noThink, known, supported bool) *ThinkSetting {
 	if norm, ok := NormalizeThinkLevel(level); ok && norm != "" {
 		switch norm {
@@ -292,7 +246,7 @@ func (t ThinkSetting) MarshalJSON() ([]byte, error) {
 	return json.Marshal(t.Enabled)
 }
 
-// UnmarshalJSON accepts the same bool|string union the Ollama API uses.
+// UnmarshalJSON accepts the bool|string union used for thinking settings.
 func (t *ThinkSetting) UnmarshalJSON(data []byte) error {
 	var b bool
 	if err := json.Unmarshal(data, &b); err == nil {
@@ -319,13 +273,7 @@ func (t *ThinkSetting) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Chunk is one streamed slice of a chat reply. Delta carries final visible
-// content; Thinking carries reasoning emitted via the native Ollama field
-// (when supported by the model and Ollama version). ToolCalls carries
-// native function invocations when the model uses Ollama tool calling
-// instead of the XML fallback envelope.
-// Usage carries the token counts and timings Ollama reports on the final
-// (done) chunk of a chat turn. Durations arrive in nanoseconds.
+// Usage carries token counts and timings reported on the final chunk of a chat turn.
 type Usage struct {
 	PromptTokens       int
 	CompletionTokens   int
@@ -334,122 +282,43 @@ type Usage struct {
 	TotalDuration      time.Duration
 }
 
-// StopReasonLength is the stop reason a provider reports when a reply was cut
-// by the output token budget instead of ending on its own.
+// StopReasonLength is the stop reason reported when output hit the token limit.
 const StopReasonLength = "length"
 
+// Chunk is one streamed slice of a chat reply.
 type Chunk struct {
-	Delta     string
-	Thinking  string
-	ToolCalls []MessageToolCall
-	Done      bool
-	Err       error
-	// Usage is set on the done chunk when the server reports token metrics.
-	Usage *Usage
-	// StopReason is why the provider ended the turn ("stop", "length",
-	// "tool_calls", …). It is set on the done chunk; an empty value means the
-	// provider never said, which is how a stream cut mid-generation looks.
-	StopReason string
-	// Interrupted marks a stream that closed before the provider reported a
-	// stop reason or a terminal event. Content and tool calls collected so
-	// far are incomplete, not final.
+	Delta       string
+	Thinking    string
+	ToolCalls   []MessageToolCall
+	Done        bool
+	Err         error
+	Usage       *Usage
+	StopReason  string
 	Interrupted bool
 }
 
-// Truncated reports a reply the provider cut at its output limit. Arguments of
-// a tool call in such a turn end mid-JSON, which is easy to misreport as a
-// malformed call.
+// Truncated reports a reply cut at the provider's output limit.
 func (c Chunk) Truncated() bool {
 	return strings.EqualFold(strings.TrimSpace(c.StopReason), StopReasonLength)
 }
 
+// ChatResponse is the full non-streaming reply from a model.
 type ChatResponse struct {
 	Content   string
 	Thinking  string
 	ToolCalls []MessageToolCall
 }
 
+// Model describes a model advertised by a provider.
 type Model struct {
 	Name              string   `json:"name"`
 	Capabilities      []string `json:"capabilities,omitempty"`
 	CapabilitiesKnown bool     `json:"-"`
-	// ContextLength is the trained context window the model reports (0 when the
-	// server does not say). It lets the agent size its own window to the model
-	// instead of leaving a 256k model stuck at the 32k default.
+	// ContextLength is the trained context window reported by the server (0 if unknown).
 	ContextLength int `json:"-"`
 }
 
-type tagsResponse struct {
-	Models []tagsModel `json:"models"`
-}
-
-type tagsModel struct {
-	Name         string   `json:"name"`
-	Capabilities []string `json:"capabilities"`
-	Details      struct {
-		Capabilities []string `json:"capabilities"`
-	} `json:"details"`
-}
-
-type showRequest struct {
-	Model string `json:"model"`
-}
-
-type showResponse struct {
-	Model        string   `json:"model"`
-	Capabilities []string `json:"capabilities"`
-	Details      struct {
-		Capabilities []string `json:"capabilities"`
-	} `json:"details"`
-	// ModelInfo carries the GGUF metadata under architecture-prefixed keys
-	// ("qwen35.context_length", "llama.context_length", ...).
-	ModelInfo map[string]any `json:"model_info"`
-}
-
-type versionResponse struct {
-	Version string `json:"version"`
-}
-
-type chatResponseLine struct {
-	Message struct {
-		Content   string            `json:"content"`
-		Thinking  string            `json:"thinking"`
-		ToolCalls []MessageToolCall `json:"tool_calls"`
-	} `json:"message"`
-	Done  bool   `json:"done"`
-	Error string `json:"error"`
-	// DoneReason is "stop" on a normal finish and "length" when num_predict
-	// cut the reply. Older Ollama versions omit it.
-	DoneReason string `json:"done_reason"`
-
-	PromptEvalCount    int   `json:"prompt_eval_count"`
-	EvalCount          int   `json:"eval_count"`
-	PromptEvalDuration int64 `json:"prompt_eval_duration"`
-	EvalDuration       int64 `json:"eval_duration"`
-	TotalDuration      int64 `json:"total_duration"`
-}
-
-// usage converts the wire counters (durations in nanoseconds) into a Usage.
-// It returns nil when the server reported nothing so callers can tell
-// "no metrics" apart from a legitimately empty report.
-func (l *chatResponseLine) usage() *Usage {
-	if l.PromptEvalCount == 0 && l.EvalCount == 0 && l.TotalDuration == 0 {
-		return nil
-	}
-	return &Usage{
-		PromptTokens:       l.PromptEvalCount,
-		CompletionTokens:   l.EvalCount,
-		PromptEvalDuration: time.Duration(l.PromptEvalDuration),
-		EvalDuration:       time.Duration(l.EvalDuration),
-		TotalDuration:      time.Duration(l.TotalDuration),
-	}
-}
-
-type pullRequest struct {
-	Model  string `json:"model"`
-	Stream bool   `json:"stream"`
-}
-
+// PullEvent reports progress while downloading a model.
 type PullEvent struct {
 	Status    string `json:"status"`
 	Completed int64  `json:"completed,omitempty"`

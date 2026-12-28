@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // chat is the single point of contact with the sidecar model. It applies
@@ -25,9 +25,9 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 	callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
 
-	resp, err := p.client.ChatSync(callCtx, ollama.ChatRequest{
+	resp, err := p.client.ChatSync(callCtx, llm.ChatRequest{
 		Model: p.targetModel(),
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "system", Content: system},
 			{Role: "user", Content: user},
 		},
@@ -35,14 +35,14 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 		// on capable models, and the reasoning would consume the small
 		// NumPredict budget, returning an empty Content for these short,
 		// structured sidecar tasks (summary bullets, path picks).
-		Think:     ollama.ThinkOff(),
+		Think:     llm.ThinkOff(),
 		KeepAlive: p.cfg.KeepAliveFor(p.keepAliveRole()),
-		Options: ollama.ChatOptions{
+		Options: llm.ChatOptions{
 			Temperature: 0,
 			NumPredict:  numPredict,
 			// Without num_ctx Ollama applies its own default (often 4096)
 			// and silently truncates larger sidecar prompts.
-			NumCtx: ollama.NumCtxFor(len(system)+len(user), numPredict, ollama.NumCtxCap(p.cfg.ContextWindow)),
+			NumCtx: llm.NumCtxFor(len(system)+len(user), numPredict, llm.NumCtxCap(p.cfg.ContextWindow)),
 		},
 	})
 	if err != nil {

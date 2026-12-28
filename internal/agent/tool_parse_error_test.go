@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -80,19 +80,19 @@ func TestExecuteToolParseErrorBeatsPlanModeBlock(t *testing.T) {
 
 type repairSyncClient struct {
 	coverageClient
-	lastReq     ollama.ChatRequest
+	lastReq     llm.ChatRequest
 	syncCalls   int
 	repairCalls int
 	replyJSON   string
 }
 
-func (c *repairSyncClient) ChatSync(_ context.Context, req ollama.ChatRequest) (ollama.ChatResponse, error) {
+func (c *repairSyncClient) ChatSync(_ context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	c.syncCalls++
 	if req.Format != nil {
 		c.repairCalls++
 	}
 	c.lastReq = req
-	return ollama.ChatResponse{Content: c.replyJSON}, nil
+	return llm.ChatResponse{Content: c.replyJSON}, nil
 }
 
 func TestExecuteToolConstrainedRepairSucceeds(t *testing.T) {
@@ -167,7 +167,7 @@ func TestExecuteToolParseErrorNamesOutputLimitTruncation(t *testing.T) {
 	t.Parallel()
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, false)
 	ag.cfg.MaxTokens = 8192
-	ag.lastStop = turnStop{Reason: ollama.StopReasonLength}
+	ag.lastStop = turnStop{Reason: llm.StopReasonLength}
 	params := map[string]any{
 		tools.ParseErrorKey: "unexpected end of JSON input",
 		tools.RawArgsKey:    `{"file_path":"/tmp/x","contents":"` + strings.Repeat("a", 30000),

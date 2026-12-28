@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/logger"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/prompt"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/skills"
@@ -41,10 +41,10 @@ type windowStats struct {
 	PromptTooLarge string
 }
 
-func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([]ollama.Message, windowStats) {
+func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([]llm.Message, windowStats) {
 	hist := a.sess.MessagesReadOnly()
 	stats := windowStats{MessagesTotal: len(hist)}
-	out := []ollama.Message{{Role: "system", Content: systemPrompt}}
+	out := []llm.Message{{Role: "system", Content: systemPrompt}}
 	budget := a.computeBudget(systemPrompt)
 	if len(hist) == 0 {
 		// A restored checkpoint can be the only context (no transcript yet).
@@ -52,7 +52,7 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 		// a single runtime_reminder envelope even when there is no stored user
 		// turn to append them after.
 		if combined := a.combinedRuntimeTail(); combined != "" {
-			out = append(out, ollama.Message{
+			out = append(out, llm.Message{
 				Role:    "user",
 				Content: session.RuntimeReminderPrefix + "\n" + combined + "\n[/runtime_reminder]",
 			})
@@ -111,7 +111,7 @@ func (a *Agent) buildOllamaMessages(ctx context.Context, systemPrompt string) ([
 	// [runtime_reminder] envelope so they never appear as a fresh plain user
 	// prompt, never accumulate, and never invalidate the prefix KV cache.
 	if combined := a.combinedRuntimeTail(); combined != "" {
-		out = append(out, ollama.Message{
+		out = append(out, llm.Message{
 			Role:    "user",
 			Content: session.RuntimeReminderPrefix + "\n" + combined + "\n[/runtime_reminder]",
 		})
@@ -223,9 +223,9 @@ func lastSubstantiveUserIndex(hist []session.Message, start int) int {
 // framed as historical context on the wire without mutating storage, and when
 // the trimmed window carries no user-role message at all it is re-anchored on
 // the original request.
-func windowForWire(hist []session.Message, start int) []ollama.Message {
+func windowForWire(hist []session.Message, start int) []llm.Message {
 	latestSubstantive := lastSubstantiveUserIndex(hist, start)
-	window := make([]ollama.Message, 0, len(hist)-start)
+	window := make([]llm.Message, 0, len(hist)-start)
 	pendingToolResults := 0
 	for i := start; i < len(hist); i++ {
 		m := hist[i]
@@ -233,7 +233,7 @@ func windowForWire(hist []session.Message, start int) []ollama.Message {
 		switch m.Role {
 		case "tool":
 			if pendingToolResults <= 0 {
-				window = append(window, ollama.Message{
+				window = append(window, llm.Message{
 					Role:    "user",
 					Content: session.ToolObservationUserContent(m.ToolName, m.Content),
 				})
@@ -251,7 +251,7 @@ func windowForWire(hist []session.Message, start int) []ollama.Message {
 		default:
 			continue
 		}
-		window = append(window, ollama.Message{
+		window = append(window, llm.Message{
 			Role:      m.Role,
 			Content:   content,
 			ToolCalls: m.ToolCalls,
@@ -260,13 +260,13 @@ func windowForWire(hist []session.Message, start int) []ollama.Message {
 	}
 	if !hasUserRole(window) {
 		if anchor := transcriptUserAnchor(hist); anchor != "" {
-			window = append([]ollama.Message{{Role: "user", Content: anchor}}, window...)
+			window = append([]llm.Message{{Role: "user", Content: anchor}}, window...)
 		}
 	}
 	return window
 }
 
-func hasUserRole(msgs []ollama.Message) bool {
+func hasUserRole(msgs []llm.Message) bool {
 	for _, m := range msgs {
 		if m.Role == "user" {
 			return true
@@ -375,14 +375,14 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			chatStart := time.Now()
 			a.pauseVMemWorker()
 			cli := a.getClient()
-			stream, err := cli.Chat(ctx, ollama.ChatRequest{
+			stream, err := cli.Chat(ctx, llm.ChatRequest{
 				Model:     a.cfg.Model,
 				Messages:  messages,
 				Stream:    true,
-				Think:     ollama.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, a.cfg.ThinkingKnown, a.cfg.ThinkingSupported),
+				Think:     llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, a.cfg.ThinkingKnown, a.cfg.ThinkingSupported),
 				Tools:     a.nativeChatTools(),
 				KeepAlive: a.cfg.KeepAliveFor(config.RoleMain),
-				Options: ollama.ChatOptions{
+				Options: llm.ChatOptions{
 					NumCtx:      a.cfg.ContextWindow,
 					NumPredict:  a.cfg.MaxTokens,
 					Temperature: a.cfg.Temperature,
@@ -582,14 +582,14 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 	a.ui.StartWaiting(fmt.Sprintf("%s unreachable; using sidecar %s…", shortModelName(a.cfg.Model), shortModelName(a.cfg.SidecarTargetModel())))
 	chatStart := time.Now()
 	a.pauseVMemWorker()
-	stream, err := sideClient.Chat(ctx, ollama.ChatRequest{
+	stream, err := sideClient.Chat(ctx, llm.ChatRequest{
 		Model:     a.cfg.SidecarTargetModel(),
 		Messages:  messages,
 		Stream:    true,
-		Think:     ollama.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, false, false),
+		Think:     llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, false, false),
 		Tools:     nil,
 		KeepAlive: a.cfg.KeepAliveFor(config.RoleSidecar),
-		Options: ollama.ChatOptions{
+		Options: llm.ChatOptions{
 			NumCtx:      a.cfg.ContextWindow,
 			NumPredict:  a.cfg.MaxTokens,
 			Temperature: a.cfg.Temperature,
@@ -615,7 +615,7 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 // Native turns persist structured history (assistant tool_calls + role
 // "tool" results); the XML fallback keeps envelope-based text so models
 // without native function calling keep working.
-func (a *Agent) nativeChatTools() []ollama.ChatTool {
+func (a *Agent) nativeChatTools() []llm.ChatTool {
 	if a.cfg != nil && a.cfg.ToolsKnown && !a.cfg.ToolsSupported {
 		return nil
 	}
@@ -634,7 +634,7 @@ func (a *Agent) nativeChatTools() []ollama.ChatTool {
 	planMode := a.InPlanMode()
 	reviewMode := a.InReviewMode()
 	offline := a.isOffline()
-	out := make([]ollama.ChatTool, 0, len(schemas))
+	out := make([]llm.ChatTool, 0, len(schemas))
 	for _, s := range schemas {
 		name := strings.TrimSpace(s.Function.Name)
 		if name == "" {
@@ -643,9 +643,9 @@ func (a *Agent) nativeChatTools() []ollama.ChatTool {
 		if t := a.reg.Get(name); !tools.IsAllowedInMode(t, planMode, reviewMode, offline) {
 			continue
 		}
-		out = append(out, ollama.ChatTool{
+		out = append(out, llm.ChatTool{
 			Type: "function",
-			Function: ollama.ChatToolFunction{
+			Function: llm.ChatToolFunction{
 				Name:        name,
 				Description: s.Function.Description,
 				Parameters:  s.Function.Parameters,
@@ -660,7 +660,7 @@ func (a *Agent) nativeChatTools() []ollama.ChatTool {
 
 // nativeCallsToToolCalls maps Ollama function invocations onto the agent's
 // internal ToolCall shape (nil arguments become an empty params map).
-func nativeCallsToToolCalls(calls []ollama.MessageToolCall) []ToolCall {
+func nativeCallsToToolCalls(calls []llm.MessageToolCall) []ToolCall {
 	if len(calls) == 0 {
 		return nil
 	}
@@ -694,9 +694,9 @@ func nativeCallNames(calls []ToolCall) string {
 // advancing. Re-showing it proves the agent is still waiting.
 var streamIdleProgressInterval = 20 * time.Second
 
-func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.CancelFunc, stream <-chan ollama.Chunk) (string, []ToolCall, error) {
+func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.CancelFunc, stream <-chan llm.Chunk) (string, []ToolCall, error) {
 	var buf []byte
-	var toolCalls []ollama.MessageToolCall
+	var toolCalls []llm.MessageToolCall
 	var thinkingBuf strings.Builder
 	thinkingSeen := false
 	thinkingActive := false
@@ -858,7 +858,7 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 			}
 			// Tool calls may arrive split across chunks (or repeated in the final
 			// one): accumulate them instead of keeping only the last chunk.
-			toolCalls = ollama.MergeToolCalls(toolCalls, chunk.ToolCalls)
+			toolCalls = llm.MergeToolCalls(toolCalls, chunk.ToolCalls)
 			if chunk.Usage != nil {
 				a.lastUsage = chunk.Usage
 			}
@@ -1074,7 +1074,7 @@ func (a *Agent) tryAutoPullModel(ctx context.Context) bool {
 	a.ui.StartWaiting("pulling " + short + "…")
 	defer a.ui.StopWaiting()
 	cli := a.getClient()
-	pullErr := cli.Pull(ctx, a.cfg.Model, func(ev ollama.PullEvent) {
+	pullErr := cli.Pull(ctx, a.cfg.Model, func(ev llm.PullEvent) {
 		progress := ev.Status
 		if ev.Total > 0 {
 			progress = fmt.Sprintf("%s (%d/%d)", ev.Status, ev.Completed, ev.Total)

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
 
@@ -95,7 +95,7 @@ func parseXMLFallbackAll(text string, maxCalls int) []ToolCall {
 			body, end, ok := extractBalancedJSON(clean, loc[1])
 			if !ok {
 				if rawInner, foundClose := extractEnvelopeInnerBeforeClose(clean, loc[1], closeTag); foundClose {
-					if params, err := ollama.ParseToolArguments(rawInner); err == nil {
+					if params, err := llm.ParseToolArguments(rawInner); err == nil {
 						out = append(out, candidate{start: loc[0], call: ToolCall{Name: name, Params: params}})
 					} else {
 						out = append(out, candidate{start: loc[0], call: ToolCall{
@@ -112,7 +112,7 @@ func parseXMLFallbackAll(text string, maxCalls int) []ToolCall {
 			if !containsFold(clean[end:], closeTag) {
 				continue
 			}
-			params, err := ollama.ParseToolArguments(body)
+			params, err := llm.ParseToolArguments(body)
 			if err != nil {
 				out = append(out, candidate{start: loc[0], call: ToolCall{
 					Name: name,
@@ -481,7 +481,7 @@ func extractBalancedJSON(s string, start int) (string, int, bool) {
 }
 
 func decodeToolJSON(raw string) (map[string]any, bool) {
-	params, err := ollama.ParseToolArguments(raw)
+	params, err := llm.ParseToolArguments(raw)
 	if err != nil {
 		return nil, false
 	}

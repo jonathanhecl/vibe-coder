@@ -8,10 +8,10 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/agent"
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
-func configureRAG(_ context.Context, cfg *config.Config, _ ollama.Client, _ *agent.Agent) (bool, string, func(), error) {
+func configureRAG(_ context.Context, cfg *config.Config, _ llm.Client, _ *agent.Agent) (bool, string, func(), error) {
 	if cfg.RAG || cfg.RAGIndex != "" {
 		return true, "", nil, fmt.Errorf("RAG requires build tag `rag`")
 	}

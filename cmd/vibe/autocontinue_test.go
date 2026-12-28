@@ -10,7 +10,7 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/agent"
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -19,7 +19,7 @@ import (
 
 // newAutoContinueAgent builds the real agent around a scripted client and
 // returns the pieces finishTurn needs.
-func newAutoContinueAgent(t *testing.T, client ollama.Client, auto bool) (*agent.Agent, *tools.TodoWriteTool, *config.Config, *session.Session, tui.UI) {
+func newAutoContinueAgent(t *testing.T, client llm.Client, auto bool) (*agent.Agent, *tools.TodoWriteTool, *config.Config, *session.Session, tui.UI) {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{
@@ -230,7 +230,7 @@ type textTurnClient struct {
 	calls atomic.Int32
 }
 
-func (c *textTurnClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *textTurnClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	n := c.calls.Add(1)
 	replies := []string{
 		"Reading schema.",
@@ -239,8 +239,8 @@ func (c *textTurnClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollam
 		"Polishing chart layout.",
 		"Reviewing migration notes.",
 	}
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: replies[int(n)%len(replies)], Done: true, StopReason: "stop"}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: replies[int(n)%len(replies)], Done: true, StopReason: "stop"}
 	close(ch)
 	return ch, nil
 }

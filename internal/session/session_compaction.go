@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/prompt"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
@@ -301,7 +301,7 @@ func filterChoicesNotInRecent(choices []string, recent []Message) []string {
 
 // compactionTarget is one model that may summarize the region being cut.
 type compactionTarget struct {
-	client    ollama.Client
+	client    llm.Client
 	model     string
 	keepAlive int
 }
@@ -313,7 +313,7 @@ type compactionTarget struct {
 // model name repeats the sidecar's (retrying the same model would ask the same
 // question twice) or when its client or model name is missing, so a setup
 // without a sidecar still makes exactly one attempt.
-func compactionTargets(cfg *config.Config, main, side ollama.Client) []compactionTarget {
+func compactionTargets(cfg *config.Config, main, side llm.Client) []compactionTarget {
 	if cfg == nil {
 		return nil
 	}
@@ -356,7 +356,7 @@ func requestCompactionSummary(ctx context.Context, old []Message, cfg *config.Co
 	// Size num_ctx and the rendered input to the context window: without
 	// num_ctx Ollama applies its own default (often 4096) and silently
 	// truncates the transcript being summarized.
-	capTokens := ollama.NumCtxCap(cfg.ContextWindow)
+	capTokens := llm.NumCtxCap(cfg.ContextWindow)
 	maxChars := (capTokens - 1024 - 512 - len(systemPrompt)/3) * 3
 	if maxChars > compactionSummaryMaxChars {
 		maxChars = compactionSummaryMaxChars
@@ -365,9 +365,9 @@ func requestCompactionSummary(ctx context.Context, old []Message, cfg *config.Co
 		maxChars = compactionSummaryMinChars
 	}
 	userPrompt := renderMessagesForSummary(old, maxChars)
-	resp, err := target.client.ChatSync(compactCtx, ollama.ChatRequest{
+	resp, err := target.client.ChatSync(compactCtx, llm.ChatRequest{
 		Model: target.model,
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			// The compaction prompt is a compile-time template: it tells the
 			// summarizer to preserve the task, decisions, file paths, TODO state,
 			// and what remains to do.
@@ -375,11 +375,11 @@ func requestCompactionSummary(ctx context.Context, old []Message, cfg *config.Co
 			{Role: "user", Content: userPrompt},
 		},
 		Stream:    false,
-		Think:     ollama.ResolveThinkSetting("", true, false, false),
+		Think:     llm.ResolveThinkSetting("", true, false, false),
 		KeepAlive: target.keepAlive,
-		Options: ollama.ChatOptions{
+		Options: llm.ChatOptions{
 			NumPredict: 1024,
-			NumCtx:     ollama.NumCtxFor(len(systemPrompt)+len(userPrompt), 1024, capTokens),
+			NumCtx:     llm.NumCtxFor(len(systemPrompt)+len(userPrompt), 1024, capTokens),
 		},
 	})
 	if err != nil {

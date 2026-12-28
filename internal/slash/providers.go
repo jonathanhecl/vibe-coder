@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/openai"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
@@ -40,7 +41,7 @@ func coloredCapabilityTags(st tui.Style, tags []string) []string {
 // capabilityTagsFor reports the capability tags to show for one model. It
 // prefers what the provider reports and falls back to the capability maps
 // cached at startup, so the list keeps its meaning when a live call fails.
-func capabilityTagsFor(m ollama.Model, cfg *config.Config) []string {
+func capabilityTagsFor(m llm.Model, cfg *config.Config) []string {
 	reported := map[string]bool{}
 	known := m.CapabilitiesKnown
 	for _, capability := range m.Capabilities {
@@ -60,7 +61,7 @@ func capabilityTagsFor(m ollama.Model, cfg *config.Config) []string {
 			{cfg.VisionByModel, config.CapabilityVision},
 			{cfg.ThinkingByModel, config.CapabilityThinking},
 		} {
-			if value, ok := ollama.LookupVision(entry.cache, m.Name); ok {
+			if value, ok := llm.LookupVision(entry.cache, m.Name); ok {
 				reported[entry.tag] = value
 				known = true
 			}
@@ -87,7 +88,7 @@ func capabilityTagsFor(m ollama.Model, cfg *config.Config) []string {
 
 // ProviderClient builds a client for a provider, honoring its wire protocol.
 // It returns nil when the provider has no endpoint yet.
-func ProviderClient(p config.Provider) ollama.Client {
+func ProviderClient(p config.Provider) llm.Client {
 	endpoint := strings.TrimSpace(p.Endpoint)
 	if endpoint == "" {
 		return nil
@@ -103,7 +104,7 @@ func ProviderClient(p config.Provider) ollama.Client {
 }
 
 // providerClient is the method alias so existing call sites keep working.
-func (c *Ctx) providerClient(p config.Provider) ollama.Client {
+func (c *Ctx) providerClient(p config.Provider) llm.Client {
 	return ProviderClient(p)
 }
 
@@ -114,7 +115,7 @@ func (c *Ctx) providerClient(p config.Provider) ollama.Client {
 // cannot hold the whole command for a minute.
 const modelsListTimeout = 5 * time.Second
 
-func (c *Ctx) providerModels(ctx context.Context, p config.Provider) ([]ollama.Model, error) {
+func (c *Ctx) providerModels(ctx context.Context, p config.Provider) ([]llm.Model, error) {
 	if config.NormalizeProviderName(p.Name) == config.DefaultProviderName {
 		return c.installedModels(ctx)
 	}
@@ -654,7 +655,7 @@ func runModelsCommand(c *Ctx, args []string) error {
 
 	type listed struct {
 		provider config.Provider
-		models   []ollama.Model
+		models   []llm.Model
 		err      error
 	}
 	results := make([]listed, len(names))
@@ -708,7 +709,7 @@ func (c *Ctx) printProviderModels(name string) error {
 
 // printModelSection is one provider's block: a titled, numbered model list with
 // the roles already bound to each model.
-func (c *Ctx) printModelSection(provider config.Provider, models []ollama.Model, err error) {
+func (c *Ctx) printModelSection(provider config.Provider, models []llm.Model, err error) {
 	if err != nil {
 		fmt.Fprintf(c.Out, "Models on %s (%s): could not list: %v\n", provider.Name, provider.Endpoint, err)
 		return
@@ -721,7 +722,7 @@ func (c *Ctx) printModelSection(provider config.Provider, models []ollama.Model,
 		}
 		return
 	}
-	c.printModelRows(models, fmt.Sprintf("Models on %s (%d)", provider.Name, len(models)), func(m ollama.Model) string {
+	c.printModelRows(models, fmt.Sprintf("Models on %s (%d)", provider.Name, len(models)), func(m llm.Model) string {
 		roles := c.rolesForModel(provider.Name, m.Name)
 		if len(roles) == 0 {
 			return ""
@@ -732,18 +733,18 @@ func (c *Ctx) printModelSection(provider config.Provider, models []ollama.Model,
 
 // resolveModelChoice maps a numbered or named argument to a model. A number out
 // of range reports false instead of being treated as a model name.
-func resolveModelChoice(arg string, models []ollama.Model) (ollama.Model, bool) {
+func resolveModelChoice(arg string, models []llm.Model) (llm.Model, bool) {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
-		return ollama.Model{}, false
+		return llm.Model{}, false
 	}
 	if idx, ok := parseModelChoiceIndex(arg, len(models)); ok {
 		return models[idx], true
 	}
 	if !allDigits(arg) && modelNameRe.MatchString(arg) {
-		return ollama.Model{Name: arg}, true
+		return llm.Model{Name: arg}, true
 	}
-	return ollama.Model{}, false
+	return llm.Model{}, false
 }
 
 // isClearChoice reports whether an argument means "unbind this role".
@@ -758,7 +759,7 @@ func isClearChoice(arg string) bool {
 // refreshCapabilityFlags re-reads the cached capability maps for the role that
 // just changed, so the reported flags match the new model.
 func refreshCapabilityFlags(c *Ctx, role config.Role, name string) {
-	available, known := ollama.LookupVision(c.Cfg.VisionByModel, name)
+	available, known := llm.LookupVision(c.Cfg.VisionByModel, name)
 	switch role {
 	case config.RoleMain:
 		c.Cfg.VisionAvailable, c.Cfg.VisionKnown = available, known
@@ -770,7 +771,7 @@ func refreshCapabilityFlags(c *Ctx, role config.Role, name string) {
 }
 
 // applyRoleModel validates a model against the role requirement and binds it.
-func (c *Ctx) applyRoleModel(provider config.Provider, role config.Role, model ollama.Model) error {
+func (c *Ctx) applyRoleModel(provider config.Provider, role config.Role, model llm.Model) error {
 	name := strings.TrimSpace(model.Name)
 	if name == "" {
 		fmt.Fprintln(c.Out, "Model name cannot be empty.")
@@ -820,7 +821,7 @@ func (c *Ctx) pickProviderModelForRole(ctx context.Context, provider config.Prov
 		return nil
 	}
 	current := c.Cfg.RoleModelName(role)
-	c.printModelRows(models, fmt.Sprintf("Models on %s (%d)", provider.Name, len(models)), func(m ollama.Model) string {
+	c.printModelRows(models, fmt.Sprintf("Models on %s (%d)", provider.Name, len(models)), func(m llm.Model) string {
 		status := config.CheckModelForRole(provider.Kind, role, m)
 		switch {
 		case strings.EqualFold(strings.TrimSpace(m.Name), current):

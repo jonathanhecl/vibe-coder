@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -24,12 +24,12 @@ func TestStreamAssistantPreservesWhitespaceDeltas(t *testing.T) {
 	// The trailing newline is intentionally dropped at stream end; interior
 	// whitespace must be preserved.
 	wantStreamed := "hola mundo\nlinea dos"
-	ch := make(chan ollama.Chunk, len(want)+4)
+	ch := make(chan llm.Chunk, len(want)+4)
 	go func() {
 		for _, r := range want {
-			ch <- ollama.Chunk{Delta: string(r)}
+			ch <- llm.Chunk{Delta: string(r)}
 		}
-		ch <- ollama.Chunk{Done: true}
+		ch <- llm.Chunk{Done: true}
 		close(ch)
 	}()
 
@@ -54,11 +54,11 @@ func TestStreamAssistantHidesPipeInvokeToolCalls(t *testing.T) {
 	first := `<|tool_call>invoke name="WebFetch">{"url":"https://example.com/"}</invoke>`
 	second := `<|tool_call>invoke name="Glob">{"pattern":"*.go"}</invoke>`
 	fullReply := first + "\n" + second + "\nWorking on it."
-	ch := make(chan ollama.Chunk, len(fullReply)+1)
+	ch := make(chan llm.Chunk, len(fullReply)+1)
 	for _, r := range fullReply {
-		ch <- ollama.Chunk{Delta: string(r)}
+		ch <- llm.Chunk{Delta: string(r)}
 	}
-	ch <- ollama.Chunk{Done: true}
+	ch <- llm.Chunk{Done: true}
 	close(ch)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

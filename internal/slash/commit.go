@@ -9,7 +9,7 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/decision"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 func runCommitFlow(c *Ctx) (string, string, error) {
@@ -45,9 +45,9 @@ func runCommitFlow(c *Ctx) (string, string, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		resp, err := c.Client.ChatSync(ctx, ollama.ChatRequest{
+		resp, err := c.Client.ChatSync(ctx, llm.ChatRequest{
 			Model: c.Cfg.Model,
-			Messages: []ollama.Message{
+			Messages: []llm.Message{
 				{Role: "system", Content: "Return one concise conventional commit message only."},
 				{Role: "user", Content: "Diff:\n" + promptDiff},
 			},

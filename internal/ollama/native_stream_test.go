@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"encoding/json"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,10 +13,10 @@ import (
 
 func TestMergeToolCallsAccumulatesAndDedupes(t *testing.T) {
 	t.Parallel()
-	a := MessageToolCall{Function: MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}}
-	b := MessageToolCall{Function: MessageToolCallFunction{Name: "Glob", Arguments: map[string]any{"pattern": "*.go"}}}
-	got := MergeToolCalls(nil, []MessageToolCall{a})
-	got = MergeToolCalls(got, []MessageToolCall{b, a})
+	a := llm.MessageToolCall{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": "a.go"}}}
+	b := llm.MessageToolCall{Function: llm.MessageToolCallFunction{Name: "Glob", Arguments: map[string]any{"pattern": "*.go"}}}
+	got := llm.MergeToolCalls(nil, []llm.MessageToolCall{a})
+	got = llm.MergeToolCalls(got, []llm.MessageToolCall{b, a})
 	if len(got) != 2 || got[0].Function.Name != "Read" || got[1].Function.Name != "Glob" {
 		t.Fatalf("unexpected accumulation: %#v", got)
 	}
@@ -31,7 +32,7 @@ func TestChatAccumulatesToolCallsAcrossChunks(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	stream, err := client.Chat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, Stream: true})
+	stream, err := client.Chat(context.Background(), llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}, Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestToolCallStringifiedArguments(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var got MessageToolCallFunction
+			var got llm.MessageToolCallFunction
 			if err := json.Unmarshal([]byte(tc.raw), &got); err != nil {
 				t.Fatalf("unmarshal failed: %v", err)
 			}
@@ -89,7 +90,7 @@ func TestChatStringifiedToolCallsAcrossChunks(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	stream, err := client.Chat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, Stream: true})
+	stream, err := client.Chat(context.Background(), llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}, Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestChatStalledStreamSurfacesError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	stream, err := client.Chat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, Stream: true})
+	stream, err := client.Chat(context.Background(), llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}, Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +147,11 @@ func TestChatStreamCarriesDoneReason(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stream, err := NewHTTP(srv.URL).Chat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, Stream: true})
+	stream, err := NewHTTP(srv.URL).Chat(context.Background(), llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}, Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var done Chunk
+	var done llm.Chunk
 	for chunk := range stream {
 		if chunk.Err != nil {
 			t.Fatalf("unexpected error: %v", chunk.Err)
@@ -159,8 +160,8 @@ func TestChatStreamCarriesDoneReason(t *testing.T) {
 			done = chunk
 		}
 	}
-	if done.StopReason != StopReasonLength || !done.Truncated() {
-		t.Fatalf("done chunk = %+v, want stop reason %q", done, StopReasonLength)
+	if done.StopReason != llm.StopReasonLength || !done.Truncated() {
+		t.Fatalf("done chunk = %+v, want stop reason %q", done, llm.StopReasonLength)
 	}
 }
 
@@ -174,11 +175,11 @@ func TestChatStreamMarksMissingDoneAsInterrupted(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	stream, err := NewHTTP(srv.URL).Chat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, Stream: true})
+	stream, err := NewHTTP(srv.URL).Chat(context.Background(), llm.ChatRequest{Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}, Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var done Chunk
+	var done llm.Chunk
 	for chunk := range stream {
 		if chunk.Err != nil {
 			t.Fatalf("unexpected error: %v", chunk.Err)

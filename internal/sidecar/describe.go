@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -127,18 +127,18 @@ func (p *Pool) chatWithImages(ctx context.Context, system, question, label, payl
 	callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
 
-	resp, err := p.client.ChatSync(callCtx, ollama.ChatRequest{
+	resp, err := p.client.ChatSync(callCtx, llm.ChatRequest{
 		Model: p.targetModel(),
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "system", Content: system},
 			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, label), Images: []string{payload}},
 		},
 		// Thinking must be off, not merely omitted: Ollama enables it by default
 		// on capable models, and reasoning tokens would eat the small
 		// NumPredict budget, returning an empty Content instead of a description.
-		Think:     ollama.ThinkOff(),
+		Think:     llm.ThinkOff(),
 		KeepAlive: p.cfg.KeepAliveFor(p.keepAliveRole()),
-		Options: ollama.ChatOptions{
+		Options: llm.ChatOptions{
 			Temperature: 0,
 			NumPredict:  DescribeNumPredict,
 		},

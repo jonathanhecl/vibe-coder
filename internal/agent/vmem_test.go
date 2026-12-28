@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/vmem"
@@ -220,6 +220,6 @@ type scriptedSyncClient struct {
 	reply string
 }
 
-func (s *scriptedSyncClient) ChatSync(_ context.Context, _ ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: s.reply}, nil
+func (s *scriptedSyncClient) ChatSync(_ context.Context, _ llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: s.reply}, nil
 }

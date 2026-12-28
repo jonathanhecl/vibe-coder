@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // applyThinking writes the thinking level a request carries onto the wire.
@@ -16,7 +16,7 @@ import (
 // it to their own maximum (Strata turns high into its xhigh). A default-on
 // request leaves both fields out: every provider already thinks by default,
 // and an unknown parameter on a remote API would cost a retry.
-func applyThinking(out *chatCompletionRequest, setting *ollama.ThinkSetting) {
+func applyThinking(out *chatCompletionRequest, setting *llm.ThinkSetting) {
 	if setting == nil {
 		return
 	}
@@ -38,8 +38,8 @@ func wireReasoningEffort(level string) string {
 	return strings.ToLower(strings.TrimSpace(level))
 }
 
-// buildChatRequest converts an ollama.ChatRequest into an OpenAI chatCompletionRequest.
-func buildChatRequest(req ollama.ChatRequest) (chatCompletionRequest, error) {
+// buildChatRequest converts an llm.ChatRequest into an OpenAI chatCompletionRequest.
+func buildChatRequest(req llm.ChatRequest) (chatCompletionRequest, error) {
 	out := chatCompletionRequest{
 		Model:  req.Model,
 		Stream: req.Stream,
@@ -180,17 +180,17 @@ func buildChatRequest(req ollama.ChatRequest) (chatCompletionRequest, error) {
 	return out, nil
 }
 
-// parseResponseChoice converts a non-streaming chatChoice into an ollama.ChatResponse.
-func parseResponseChoice(choice chatChoice) ollama.ChatResponse {
+// parseResponseChoice converts a non-streaming chatChoice into an llm.ChatResponse.
+func parseResponseChoice(choice chatChoice) llm.ChatResponse {
 	msg := choice.Message
 	thinking := msg.ReasoningContent
 	if thinking == "" {
 		thinking = msg.Reasoning
 	}
 
-	var toolCalls []ollama.MessageToolCall
+	var toolCalls []llm.MessageToolCall
 	if len(msg.ToolCalls) > 0 {
-		toolCalls = make([]ollama.MessageToolCall, 0, len(msg.ToolCalls))
+		toolCalls = make([]llm.MessageToolCall, 0, len(msg.ToolCalls))
 		for _, tc := range msg.ToolCalls {
 			name := strings.TrimSpace(tc.Function.Name)
 			if name == "" {
@@ -198,11 +198,11 @@ func parseResponseChoice(choice chatChoice) ollama.ChatResponse {
 			}
 			var args map[string]any
 			if argStr := strings.TrimSpace(tc.Function.Arguments); argStr != "" && argStr != "null" {
-				parsedArgs, err := ollama.ParseToolArguments(argStr)
+				parsedArgs, err := llm.ParseToolArguments(argStr)
 				if err != nil {
 					args = map[string]any{
-						ollama.ParseErrorKey: err.Error(),
-						ollama.RawArgsKey:    tc.Function.Arguments,
+						llm.ParseErrorKey: err.Error(),
+						llm.RawArgsKey:    tc.Function.Arguments,
 					}
 				} else {
 					args = parsedArgs
@@ -211,8 +211,8 @@ func parseResponseChoice(choice chatChoice) ollama.ChatResponse {
 			if args == nil {
 				args = map[string]any{}
 			}
-			toolCalls = append(toolCalls, ollama.MessageToolCall{
-				Function: ollama.MessageToolCallFunction{
+			toolCalls = append(toolCalls, llm.MessageToolCall{
+				Function: llm.MessageToolCallFunction{
 					Name:      name,
 					Arguments: args,
 				},
@@ -220,7 +220,7 @@ func parseResponseChoice(choice chatChoice) ollama.ChatResponse {
 		}
 	}
 
-	return ollama.ChatResponse{
+	return llm.ChatResponse{
 		Content:   msg.Content,
 		Thinking:  thinking,
 		ToolCalls: toolCalls,
@@ -259,7 +259,7 @@ func (s *streamAccumulator) accumulate(delta chatDelta) {
 	}
 }
 
-func (s *streamAccumulator) buildToolCalls() []ollama.MessageToolCall {
+func (s *streamAccumulator) buildToolCalls() []llm.MessageToolCall {
 	if len(s.toolCalls) == 0 {
 		return nil
 	}
@@ -269,7 +269,7 @@ func (s *streamAccumulator) buildToolCalls() []ollama.MessageToolCall {
 	}
 	sort.Ints(indices)
 
-	out := make([]ollama.MessageToolCall, 0, len(indices))
+	out := make([]llm.MessageToolCall, 0, len(indices))
 	for _, idx := range indices {
 		stc := s.toolCalls[idx]
 		name := strings.TrimSpace(stc.name.String())
@@ -279,11 +279,11 @@ func (s *streamAccumulator) buildToolCalls() []ollama.MessageToolCall {
 		var args map[string]any
 		argStr := strings.TrimSpace(stc.args.String())
 		if argStr != "" && argStr != "null" {
-			parsedArgs, err := ollama.ParseToolArguments(argStr)
+			parsedArgs, err := llm.ParseToolArguments(argStr)
 			if err != nil {
 				args = map[string]any{
-					ollama.ParseErrorKey: err.Error(),
-					ollama.RawArgsKey:    stc.args.String(),
+					llm.ParseErrorKey: err.Error(),
+					llm.RawArgsKey:    stc.args.String(),
 				}
 			} else {
 				args = parsedArgs
@@ -292,8 +292,8 @@ func (s *streamAccumulator) buildToolCalls() []ollama.MessageToolCall {
 		if args == nil {
 			args = map[string]any{}
 		}
-		out = append(out, ollama.MessageToolCall{
-			Function: ollama.MessageToolCallFunction{
+		out = append(out, llm.MessageToolCall{
+			Function: llm.MessageToolCallFunction{
 				Name:      name,
 				Arguments: args,
 			},

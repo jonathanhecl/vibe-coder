@@ -13,7 +13,7 @@ import (
 
 	"github.com/jonathanhecl/vibe-coder/internal/agent"
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/slash"
@@ -23,22 +23,22 @@ import (
 
 type emptyRetryClient struct{}
 
-func (emptyRetryClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (emptyRetryClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (emptyRetryClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (emptyRetryClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (emptyRetryClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (emptyRetryClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
-func (emptyRetryClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{}, nil
+func (emptyRetryClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{}, nil
 }
-func (emptyRetryClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Thinking: "plan", Done: true}
+func (emptyRetryClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Thinking: "plan", Done: true}
 	close(ch)
 	return ch, nil
 }
 
-func newMainTestAgent(t *testing.T, client ollama.Client) (*agent.Agent, *tools.TodoWriteTool) {
+func newMainTestAgent(t *testing.T, client llm.Client) (*agent.Agent, *tools.TodoWriteTool) {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{

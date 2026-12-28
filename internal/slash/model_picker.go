@@ -6,14 +6,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
 // printModelRows prints the numbered model list under a title, with the
 // capability tags colored per capability, appending the annotation returned by
 // suffixFor to each row.
-func (c *Ctx) printModelRows(models []ollama.Model, title string, suffixFor func(ollama.Model) string) {
+func (c *Ctx) printModelRows(models []llm.Model, title string, suffixFor func(llm.Model) string) {
 	st := tui.NewStyle(c.Out)
 	fmt.Fprintln(c.Out, st.BoldCyan(title))
 	for i, m := range models {
@@ -32,7 +32,7 @@ func (c *Ctx) printModelRows(models []ollama.Model, title string, suffixFor func
 // When that lister is configured it is authoritative: a failed call reports the
 // error instead of falling back to c.Models, which may be the main chat client
 // for a different provider (for example an OpenAI-compatible API).
-func (c *Ctx) installedModels(ctx context.Context) ([]ollama.Model, error) {
+func (c *Ctx) installedModels(ctx context.Context) ([]llm.Model, error) {
 	lister := c.DefaultLister
 	if lister == nil {
 		lister = c.Models
@@ -51,7 +51,7 @@ func (c *Ctx) installedModels(ctx context.Context) ([]ollama.Model, error) {
 
 // cachedModels rebuilds a sorted model list from the capability maps filled at
 // startup. It keeps the pickers usable without a network round-trip.
-func (c *Ctx) cachedModels() []ollama.Model {
+func (c *Ctx) cachedModels() []llm.Model {
 	seen := map[string]struct{}{}
 	collect := func(m map[string]bool) {
 		for name := range m {
@@ -70,9 +70,9 @@ func (c *Ctx) cachedModels() []ollama.Model {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	models := make([]ollama.Model, 0, len(names))
+	models := make([]llm.Model, 0, len(names))
 	for _, name := range names {
-		models = append(models, ollama.Model{Name: name})
+		models = append(models, llm.Model{Name: name})
 	}
 	return models
 }

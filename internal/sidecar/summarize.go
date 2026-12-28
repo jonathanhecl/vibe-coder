@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // CallTimeout caps any individual sidecar request. Local models can stall
@@ -53,7 +53,7 @@ func (p *Pool) SummariseToolOutputAt(ctx context.Context, toolName, output strin
 	}
 
 	excerpt := clipToolOutputForSidecar(toolName, body)
-	excerpt = clipExcerptToContextCap(excerpt, ollama.NumCtxCap(p.cfg.ContextWindow))
+	excerpt = clipExcerptToContextCap(excerpt, llm.NumCtxCap(p.cfg.ContextWindow))
 
 	key := cacheKey("summary", p.targetModel(), toolName, excerpt)
 	if cached, ok := p.cache.get(key); ok {

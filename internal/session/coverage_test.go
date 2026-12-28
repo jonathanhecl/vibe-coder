@@ -9,24 +9,24 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 type sidecarClient struct{}
 
-func (sidecarClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (sidecarClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (sidecarClient) Pull(context.Context, string, func(ollama.PullEvent)) error {
+func (sidecarClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (sidecarClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (sidecarClient) Pull(context.Context, string, func(llm.PullEvent)) error {
 	return nil
 }
-func (sidecarClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Done: true}
+func (sidecarClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Done: true}
 	close(ch)
 	return ch, nil
 }
-func (sidecarClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: "summary from sidecar"}, nil
+func (sidecarClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: "summary from sidecar"}, nil
 }
 
 func TestSetClientClearAndHelpers(t *testing.T) {

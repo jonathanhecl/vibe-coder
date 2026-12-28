@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -23,14 +23,14 @@ type sequenceClient struct {
 	calls   int
 }
 
-func (c *sequenceClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *sequenceClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	if c.calls >= len(c.replies) {
 		return nil, context.Canceled
 	}
 	reply := c.replies[c.calls]
 	c.calls++
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: reply, Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: reply, Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -38,17 +38,17 @@ func (c *sequenceClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollam
 // nativeSequenceClient replays canned native tool-call turns.
 type nativeSequenceClient struct {
 	fakeClient
-	turns []ollama.Chunk
+	turns []llm.Chunk
 	calls int
 }
 
-func (c *nativeSequenceClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *nativeSequenceClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
 	if c.calls >= len(c.turns) {
 		return nil, context.Canceled
 	}
 	turn := c.turns[c.calls]
 	c.calls++
-	ch := make(chan ollama.Chunk, 1)
+	ch := make(chan llm.Chunk, 1)
 	ch <- turn
 	close(ch)
 	return ch, nil
@@ -67,15 +67,15 @@ func TestFileEditCompletionNote(t *testing.T) {
 	}
 }
 
-func (fakeClient) Tags(context.Context) ([]ollama.Model, error) { return nil, nil }
-func (fakeClient) Version(context.Context) (string, error)      { return "0.0.0", nil }
-func (fakeClient) ChatSync(context.Context, ollama.ChatRequest) (ollama.ChatResponse, error) {
-	return ollama.ChatResponse{Content: "summary"}, nil
+func (fakeClient) Tags(context.Context) ([]llm.Model, error) { return nil, nil }
+func (fakeClient) Version(context.Context) (string, error)   { return "0.0.0", nil }
+func (fakeClient) ChatSync(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+	return llm.ChatResponse{Content: "summary"}, nil
 }
-func (fakeClient) Pull(context.Context, string, func(ollama.PullEvent)) error { return nil }
-func (fakeClient) Chat(_ context.Context, _ ollama.ChatRequest) (<-chan ollama.Chunk, error) {
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: "ok", Done: true}
+func (fakeClient) Pull(context.Context, string, func(llm.PullEvent)) error { return nil }
+func (fakeClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: "ok", Done: true}
 	close(ch)
 	return ch, nil
 }
@@ -299,10 +299,10 @@ func TestRunExecutesNativeToolCalls(t *testing.T) {
 	reg.RegisterDefaults()
 	perm := permissions.NewManager(&config.Config{YesMode: true})
 	ui := &fakeUI{}
-	client := &nativeSequenceClient{turns: []ollama.Chunk{
+	client := &nativeSequenceClient{turns: []llm.Chunk{
 		{
-			ToolCalls: []ollama.MessageToolCall{
-				{Function: ollama.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": filepath.ToSlash(aPath)}}},
+			ToolCalls: []llm.MessageToolCall{
+				{Function: llm.MessageToolCallFunction{Name: "Read", Arguments: map[string]any{"file_path": filepath.ToSlash(aPath)}}},
 			},
 			Done: true,
 		},

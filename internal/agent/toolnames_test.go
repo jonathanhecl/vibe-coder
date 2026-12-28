@@ -8,13 +8,13 @@ import (
 	"testing"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
 
-func newToolNameAgent(t *testing.T, client ollama.Client) *Agent {
+func newToolNameAgent(t *testing.T, client llm.Client) *Agent {
 	t.Helper()
 	tmp := t.TempDir()
 	cfg := &config.Config{
@@ -118,11 +118,11 @@ func TestRunNativeMixedKnownUnknownToolBatch(t *testing.T) {
 	reg.RegisterDefaults()
 	perm := permissions.NewManager(&config.Config{YesMode: true})
 	ui := &fakeUI{}
-	client := &nativeSequenceClient{turns: []ollama.Chunk{
+	client := &nativeSequenceClient{turns: []llm.Chunk{
 		{
-			ToolCalls: []ollama.MessageToolCall{
-				{Function: ollama.MessageToolCallFunction{Name: "read", Arguments: map[string]any{"file_path": filepath.ToSlash(filePath)}}},
-				{Function: ollama.MessageToolCallFunction{Name: "MissingTool", Arguments: map[string]any{"x": 1}}},
+			ToolCalls: []llm.MessageToolCall{
+				{Function: llm.MessageToolCallFunction{Name: "read", Arguments: map[string]any{"file_path": filepath.ToSlash(filePath)}}},
+				{Function: llm.MessageToolCallFunction{Name: "MissingTool", Arguments: map[string]any{"x": 1}}},
 			},
 			Done: true,
 		},
@@ -174,11 +174,11 @@ func TestRunNativeUnknownToolRoundsCap(t *testing.T) {
 	perm := permissions.NewManager(&config.Config{YesMode: true})
 	// The model invents the same unknown tool every turn; the client replays
 	// the batch so each Run iteration sees one all-unknown round.
-	turns := make([]ollama.Chunk, 0, maxUnknownToolRounds+2)
+	turns := make([]llm.Chunk, 0, maxUnknownToolRounds+2)
 	for i := 0; i < maxUnknownToolRounds+2; i++ {
-		turns = append(turns, ollama.Chunk{
-			ToolCalls: []ollama.MessageToolCall{
-				{Function: ollama.MessageToolCallFunction{Name: "MissingTool", Arguments: map[string]any{}}},
+		turns = append(turns, llm.Chunk{
+			ToolCalls: []llm.MessageToolCall{
+				{Function: llm.MessageToolCallFunction{Name: "MissingTool", Arguments: map[string]any{}}},
 			},
 			Done: true,
 		})

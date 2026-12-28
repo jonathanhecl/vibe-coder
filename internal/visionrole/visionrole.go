@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
@@ -22,7 +22,7 @@ import (
 // Describer looks at image files with the model bound to the vision role.
 // A nil *Describer is safe to use: Enabled reports false.
 type Describer struct {
-	client    ollama.Client
+	client    llm.Client
 	model     string
 	keepAlive int
 	cache     *vision.Cache
@@ -31,7 +31,7 @@ type Describer struct {
 // New returns a Describer for the given client and model, or nil when the
 // role is unbound or no client is available. keepAlive is the seconds the
 // vision model stays loaded after a description (see config.KeepAliveFor).
-func New(client ollama.Client, model string, keepAlive int) *Describer {
+func New(client llm.Client, model string, keepAlive int) *Describer {
 	trimmed := strings.TrimSpace(model)
 	if client == nil || trimmed == "" {
 		return nil
@@ -104,9 +104,9 @@ func (d *Describer) DescribePayload(ctx context.Context, payload, label, questio
 	}
 	callCtx, cancel := context.WithTimeout(ctx, sidecar.CallTimeout)
 	defer cancel()
-	resp, err := d.client.ChatSync(callCtx, ollama.ChatRequest{
+	resp, err := d.client.ChatSync(callCtx, llm.ChatRequest{
 		Model: d.model,
-		Messages: []ollama.Message{
+		Messages: []llm.Message{
 			{Role: "system", Content: sidecar.VisualSystemFor(question)},
 			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, label), Images: []string{payload}},
 		},
@@ -114,9 +114,9 @@ func (d *Describer) DescribePayload(ctx context.Context, payload, label, questio
 		// default on capable models, and reasoning tokens would eat the
 		// NumPredict budget, returning an empty Content instead of a
 		// description.
-		Think:     ollama.ThinkOff(),
+		Think:     llm.ThinkOff(),
 		KeepAlive: d.keepAlive,
-		Options:   ollama.ChatOptions{Temperature: 0, NumPredict: sidecar.DescribeNumPredict},
+		Options:   llm.ChatOptions{Temperature: 0, NumPredict: sidecar.DescribeNumPredict},
 	})
 	if err != nil {
 		return "", err

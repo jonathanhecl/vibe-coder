@@ -3,7 +3,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -12,8 +12,8 @@ import (
 // and by an image pasted into the prompt. They stay as plain text in the
 // session transcript (cheap to persist, summarize and resume) and become bytes
 // only here, at send time.
-func (a *Agent) resolveImageAttachments(msgs []ollama.Message) []ollama.Message {
-	out := make([]ollama.Message, len(msgs))
+func (a *Agent) resolveImageAttachments(msgs []llm.Message) []llm.Message {
+	out := make([]llm.Message, len(msgs))
 	latest := -1
 	for i, m := range msgs {
 		if m.Role == "user" && len(vision.ParseRefs(m.Content)) > 0 {

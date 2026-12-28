@@ -19,7 +19,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 // chunkSize is the maximum size, in runes, of a chunk before it is split further.
@@ -33,8 +33,8 @@ const rrfK = 60
 
 type Engine struct {
 	cfg        *config.Config
-	client     ollama.Client
-	embedder   ollama.Embedder
+	client     llm.Client
+	embedder   llm.Embedder
 	embedModel string
 	db         *sql.DB
 	path       string
@@ -68,7 +68,7 @@ type chunkEntry struct {
 	emb   []float64
 }
 
-func NewEngine(cfg *config.Config, cli ollama.Client) (*Engine, error) {
+func NewEngine(cfg *config.Config, cli llm.Client) (*Engine, error) {
 	dbPath := strings.TrimSpace(cfg.RAGPath)
 	inMemory := false
 	if dbPath == "" {
@@ -108,7 +108,7 @@ func NewEngine(cfg *config.Config, cli ollama.Client) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{cfg: cfg, client: cli, db: db, path: dbPath}
-	if emb, ok := cli.(ollama.Embedder); ok {
+	if emb, ok := cli.(llm.Embedder); ok {
 		e.embedder = emb
 	}
 	e.embedModel = cfg.RoleModelName(config.RoleEmbedding)

@@ -14,7 +14,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
 
@@ -96,8 +96,8 @@ func RunFirstRun(ctx context.Context, cfg *config.Config, buildVersion string, i
 	return nil
 }
 
-func (w *wizard) resolveModelCapabilities(ctx context.Context, client ollama.Client, models []ollama.Model) []ollama.Model {
+func (w *wizard) resolveModelCapabilities(ctx context.Context, client llm.Client, models []llm.Model) []llm.Model {
 	timeoutCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	return ollama.ResolveModelCapabilities(timeoutCtx, client, models)
+	return llm.ResolveModelCapabilities(timeoutCtx, client, models)
 }

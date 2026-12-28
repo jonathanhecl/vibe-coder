@@ -2,6 +2,7 @@ package ollama
 
 import (
 	"context"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -50,9 +51,9 @@ func TestHTTPClientSendsAPIKeyOnEveryRequest(t *testing.T) {
 	if err := client.Pull(ctx, "m", nil); err != nil {
 		t.Fatalf("pull: %v", err)
 	}
-	stream, err := client.Chat(ctx, ChatRequest{
+	stream, err := client.Chat(ctx, llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "hi"}},
+		Messages: []llm.Message{{Role: "user", Content: "hi"}},
 		Stream:   true,
 	})
 	if err != nil {

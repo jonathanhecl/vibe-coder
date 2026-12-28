@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jonathanhecl/vibe-coder/internal/ollama"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
 
@@ -17,10 +17,10 @@ type alwaysReplyClient struct {
 	calls int
 }
 
-func (c *alwaysReplyClient) Chat(context.Context, ollama.ChatRequest) (<-chan ollama.Chunk, error) {
+func (c *alwaysReplyClient) Chat(context.Context, llm.ChatRequest) (<-chan llm.Chunk, error) {
 	c.calls++
-	ch := make(chan ollama.Chunk, 1)
-	ch <- ollama.Chunk{Delta: c.reply, Done: true}
+	ch := make(chan llm.Chunk, 1)
+	ch <- llm.Chunk{Delta: c.reply, Done: true}
 	close(ch)
 	return ch, nil
 }

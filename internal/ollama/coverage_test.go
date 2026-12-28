@@ -3,6 +3,7 @@ package ollama
 import (
 	"context"
 	"fmt"
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,10 +14,10 @@ func TestChatValidationAndNonStreamPath(t *testing.T) {
 	t.Parallel()
 	client := NewHTTP("http://example.com").(*HTTPClient)
 
-	if _, err := client.Chat(context.Background(), ChatRequest{Messages: []Message{{Role: "user", Content: "x"}}}); err == nil {
+	if _, err := client.Chat(context.Background(), llm.ChatRequest{Messages: []llm.Message{{Role: "user", Content: "x"}}}); err == nil {
 		t.Fatal("expected missing model validation error")
 	}
-	if _, err := client.Chat(context.Background(), ChatRequest{Model: "m"}); err == nil {
+	if _, err := client.Chat(context.Background(), llm.ChatRequest{Model: "m"}); err == nil {
 		t.Fatal("expected missing messages validation error")
 	}
 
@@ -30,9 +31,9 @@ func TestChatValidationAndNonStreamPath(t *testing.T) {
 	defer srv.Close()
 
 	client = NewHTTP(srv.URL).(*HTTPClient)
-	out, err := client.ChatSync(context.Background(), ChatRequest{
+	out, err := client.ChatSync(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "ping"}},
+		Messages: []llm.Message{{Role: "user", Content: "ping"}},
 	})
 	if err != nil {
 		t.Fatalf("chat sync failed: %v", err)
@@ -58,7 +59,7 @@ func TestPullAndErrorBranches(t *testing.T) {
 
 	client := NewHTTP(srv.URL)
 	events := 0
-	err := client.Pull(context.Background(), "model", func(PullEvent) { events++ })
+	err := client.Pull(context.Background(), "model", func(llm.PullEvent) { events++ })
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("expected pull error from event, got: %v", err)
 	}
@@ -79,9 +80,9 @@ func TestChatStreamDecodeErrorAndMapFallbacks(t *testing.T) {
 	defer srv.Close()
 
 	client := NewHTTP(srv.URL)
-	stream, err := client.Chat(context.Background(), ChatRequest{
+	stream, err := client.Chat(context.Background(), llm.ChatRequest{
 		Model:    "m",
-		Messages: []Message{{Role: "user", Content: "x"}},
+		Messages: []llm.Message{{Role: "user", Content: "x"}},
 		Stream:   true,
 	})
 	if err != nil {
