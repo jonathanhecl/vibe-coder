@@ -30,8 +30,8 @@ func TestInjectPriorityPromptAddsUserMessageAndSyncsState(t *testing.T) {
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
 	ag.SetUI(ui)
 	ag.mu.Lock()
-	ag.currentGoal = "old goal"
-	ag.runContextBlocks = []string{"[RAG Context]\n// stale.go:1-2\nold"}
+	ag.work.currentGoal = "old goal"
+	ag.work.runContextBlocks = []string{"[RAG Context]\n// stale.go:1-2\nold"}
 	ag.mu.Unlock()
 	ag.todoWriteTool().Store().Replace([]tools.TodoItem{
 		{ID: "1", Content: "create shortcut", Status: tools.TodoStatusPending},

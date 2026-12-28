@@ -376,10 +376,10 @@ func (a *Agent) exceedsMaskPressure(hist []session.Message, transcriptBudget int
 // (and resets the sticky window start); below that pressure threshold, age-based
 // masking stays disabled (-1) so files read earlier stay in context. Within a
 // generation maskBefore is retained (and can only move forward) until more than
-// K+4 turns sit unmasked. Caller must hold a.wireMu.
+// K+4 turns sit unmasked. Caller must hold a.wire.mu.
 func (a *Agent) maskBeforeLocked(hist []session.Message, gen uint64, transcriptBudget int) int {
 	k := a.keepToolResults()
-	st := &a.wire
+	st := &a.wire.state
 	if !st.set || st.gen != gen {
 		st.set = true
 		st.gen = gen
@@ -413,10 +413,10 @@ func (a *Agent) maskBeforeLocked(hist []session.Message, gen uint64, transcriptB
 // maskBeforeForState peeks at the masking frontier without mutating wire
 // hysteresis state.
 func (a *Agent) maskBeforeForState(hist []session.Message, gen uint64, transcriptBudget int) int {
-	a.wireMu.Lock()
-	defer a.wireMu.Unlock()
-	if a.wire.set && a.wire.gen == gen {
-		return a.wire.maskBefore
+	a.wire.mu.Lock()
+	defer a.wire.mu.Unlock()
+	if a.wire.state.set && a.wire.state.gen == gen {
+		return a.wire.state.maskBefore
 	}
 	if !a.exceedsMaskPressure(hist, transcriptBudget) {
 		return -1

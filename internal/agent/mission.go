@@ -45,26 +45,26 @@ func IsIterationCapErr(err error) bool {
 
 // resetTurnToolCalls starts a fresh tool-activity counter for a Run.
 func (a *Agent) resetTurnToolCalls() {
-	a.turnToolCalls.Store(0)
-	a.turnConcreteCalls.Store(0)
-	a.lastConcreteCall = 0
+	a.guards.toolCalls.Store(0)
+	a.guards.concreteCalls.Store(0)
+	a.guards.lastConcreteCall = 0
 }
 
 // noteToolExecuted records that a tool actually ran during this turn.
-func (a *Agent) noteToolExecuted() { a.turnToolCalls.Add(1) }
+func (a *Agent) noteToolExecuted() { a.guards.toolCalls.Add(1) }
 
 // noteConcreteAction records a successful state-changing call, so the anomaly
 // report can say how long a turn inspected before it acted (or that it never
 // acted at all).
 func (a *Agent) noteConcreteAction() {
-	a.turnConcreteCalls.Add(1)
-	a.lastConcreteCall = a.ToolCallsThisTurn()
+	a.guards.concreteCalls.Add(1)
+	a.guards.lastConcreteCall = a.ToolCallsThisTurn()
 }
 
 // ToolCallsThisTurn reports how many tools executed in the last/current Run.
 // The mission loop uses it as a decision-review trigger and for run logs; the
 // cross-turn progress tracker is what decides whether a turn produced new work.
-func (a *Agent) ToolCallsThisTurn() int { return int(a.turnToolCalls.Load()) }
+func (a *Agent) ToolCallsThisTurn() int { return int(a.guards.toolCalls.Load()) }
 
 // SaveSession flushes the session to disk. The mission loop calls it after
 // every turn so an interrupted autonomous run resumes with the latest
@@ -91,8 +91,8 @@ func (a *Agent) persistMissionProgress() {
 	// A successful tool means the run is still making progress; an earlier
 	// pause reason must not survive into a mid-run checkpoint.
 	a.mu.Lock()
-	if a.resume != nil {
-		a.resume.StopReason = ""
+	if a.work.resume != nil {
+		a.work.resume.StopReason = ""
 	}
 	a.mu.Unlock()
 	a.PersistWorkState()
@@ -105,24 +105,24 @@ func (a *Agent) MissionActive() bool {
 	if a == nil {
 		return false
 	}
-	return a.mission.Active()
+	return a.work.mission.Active()
 }
 
 // MissionSnapshot returns a copy of the current mission state.
 func (a *Agent) MissionSnapshot() tools.Mission {
-	if a == nil || a.mission == nil {
+	if a == nil || a.work.mission == nil {
 		return tools.Mission{}
 	}
-	return a.mission.Snapshot()
+	return a.work.mission.Snapshot()
 }
 
 // BlockActiveMission pauses the active mission from outside the model (e.g.
 // repeated empty responses). It is a safety valve, not a limit on turns.
 func (a *Agent) BlockActiveMission(reason string) {
-	if a == nil || a.mission == nil {
+	if a == nil || a.work.mission == nil {
 		return
 	}
-	a.mission.Block(reason)
+	a.work.mission.Block(reason)
 }
 
 // missionCacheKey identifies the active mission for system-prompt cache
@@ -148,7 +148,7 @@ func (a *Agent) missionPromptBlock() string {
 	goal := strings.TrimSpace(m.Goal)
 	if goal == "" {
 		a.mu.RLock()
-		goal = strings.TrimSpace(a.currentGoal)
+		goal = strings.TrimSpace(a.work.currentGoal)
 		a.mu.RUnlock()
 	}
 	return prompt.Render("mission", struct{ Goal string }{Goal: goal})
@@ -158,11 +158,11 @@ func (a *Agent) missionPromptBlock() string {
 // synthetic follow-up that keeps the model working toward the goal
 // without restarting completed work.
 func (a *Agent) MissionContinuationPrompt() string {
-	a.mission.IncrementTurns()
-	m := a.mission.Snapshot()
+	a.work.mission.IncrementTurns()
+	m := a.work.mission.Snapshot()
 	goal := strings.TrimSpace(m.Goal)
 	a.mu.RLock()
-	latest := strings.TrimSpace(a.currentGoal)
+	latest := strings.TrimSpace(a.work.currentGoal)
 	a.mu.RUnlock()
 	extra := ""
 	if latest != "" && latest != goal && !isContinuationMessage(latest) && !strings.HasPrefix(latest, missionPromptPrefix) {
@@ -179,27 +179,27 @@ func (a *Agent) MissionContinuationPrompt() string {
 
 // ResumeMission reactivates a blocked/paused mission.
 func (a *Agent) ResumeMission() {
-	if a == nil || a.mission == nil {
+	if a == nil || a.work.mission == nil {
 		return
 	}
-	a.mission.Resume()
+	a.work.mission.Resume()
 }
 
 // StartMission activates an autonomous mission from the runtime or user command.
 func (a *Agent) StartMission(goal string) {
-	if a == nil || a.mission == nil {
+	if a == nil || a.work.mission == nil {
 		return
 	}
-	a.mission.Start(goal)
+	a.work.mission.Start(goal)
 }
 
 // CompleteMission ends the active mission successfully from the runtime and
 // marks any open TODO items completed so no stale checklist blocks the next turn.
 func (a *Agent) CompleteMission(summary string) {
-	if a == nil || a.mission == nil {
+	if a == nil || a.work.mission == nil {
 		return
 	}
-	a.mission.Complete(summary)
+	a.work.mission.Complete(summary)
 	if tw := a.todoWriteTool(); tw != nil {
 		items := tw.Store().Snapshot()
 		changed := false

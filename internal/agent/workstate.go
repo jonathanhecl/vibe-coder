@@ -45,17 +45,17 @@ func (a *Agent) captureWorkState() []byte {
 			snap.TodosUpdatedAt = &updatedAt
 		}
 	}
-	if a.mission != nil {
-		if m := a.mission.Snapshot(); m.Status != "" {
+	if a.work.mission != nil {
+		if m := a.work.mission.Snapshot(); m.Status != "" {
 			snap.Mission = &m
 		}
 	}
-	if a.notes != nil {
-		snap.Notes = a.notes.Snapshot()
+	if a.work.notes != nil {
+		snap.Notes = a.work.notes.Snapshot()
 	}
 	snap.Resume = a.buildResumeCheckpoint()
 	a.mu.Lock()
-	a.resume = snap.Resume
+	a.work.resume = snap.Resume
 	a.mu.Unlock()
 	if len(snap.Todos) == 0 && snap.Mission == nil && len(snap.Notes) == 0 && snap.Resume == nil {
 		return nil
@@ -83,11 +83,11 @@ func (a *Agent) applyWorkState(raw []byte) {
 			if tw := a.todoWriteTool(); tw != nil && len(snap.Todos) > 0 {
 				tw.Store().Restore(snap.Todos, updatedAt)
 			}
-			if snap.Mission != nil && a.mission != nil {
-				a.mission.Restore(*snap.Mission)
+			if snap.Mission != nil && a.work.mission != nil {
+				a.work.mission.Restore(*snap.Mission)
 			}
-			if a.notes != nil && len(snap.Notes) > 0 {
-				a.notes.Restore(snap.Notes)
+			if a.work.notes != nil && len(snap.Notes) > 0 {
+				a.work.notes.Restore(snap.Notes)
 			}
 			a.applyResumeCheckpoint(snap.Resume)
 		}
@@ -95,7 +95,7 @@ func (a *Agent) applyWorkState(raw []byte) {
 	// The restored notes (or their absence) now belong to the current session.
 	if a.sess != nil {
 		a.mu.Lock()
-		a.notesSessionID = a.sess.ID()
+		a.work.notesSessionID = a.sess.ID()
 		a.mu.Unlock()
 	}
 }
@@ -109,20 +109,20 @@ func (a *Agent) ResetWorkState() {
 	if tw := a.todoWriteTool(); tw != nil {
 		tw.Store().Reset()
 	}
-	if a.mission != nil {
-		a.mission.Restore(tools.Mission{})
+	if a.work.mission != nil {
+		a.work.mission.Restore(tools.Mission{})
 	}
-	if a.notes != nil {
-		a.notes.Restore(nil)
+	if a.work.notes != nil {
+		a.work.notes.Restore(nil)
 	}
-	a.reads.reset()
+	a.wire.reads.reset()
 	a.closeVMem()
 	a.mu.Lock()
-	a.resume = nil
-	a.currentGoal = ""
-	a.checklistPaused = false
+	a.work.resume = nil
+	a.work.currentGoal = ""
+	a.work.checklistPaused = false
 	if a.sess != nil {
-		a.notesSessionID = a.sess.ID()
+		a.work.notesSessionID = a.sess.ID()
 	}
 	a.mu.Unlock()
 	if a.perm != nil {
@@ -146,7 +146,7 @@ func (a *Agent) PauseRestoredWork() {
 		a.setChecklistPaused(true)
 	}
 	if a.MissionSnapshot().Status == tools.MissionStatusActive {
-		a.mission.Block("Paused on session restore; press Enter to continue or type a new request.")
+		a.work.mission.Block("Paused on session restore; press Enter to continue or type a new request.")
 	}
 	if a.perm != nil {
 		a.perm.SetUnattended(false)

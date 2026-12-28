@@ -66,8 +66,8 @@ func (a *Agent) CapContinuationPrompt(turn int) string {
 
 // turnElapsed is how long the last Run took, or 0 when no turn has started.
 func (a *Agent) turnElapsed() time.Duration {
-	if a.turnStarted.IsZero() {
+	if a.guards.started.IsZero() {
 		return 0
 	}
-	return time.Since(a.turnStarted).Round(time.Second)
+	return time.Since(a.guards.started).Round(time.Second)
 }

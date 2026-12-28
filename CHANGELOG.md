@@ -31,6 +31,8 @@ Release archives and generated notes are available on the
 
 ### Changed
 
+- **Extracted autonomous execution runtime (`internal/runner`).** Moved empty-response retry handling, `/goal` mission looping, auto-continue policy, and step-cap wrap-up turns out of `cmd/vibe/repl.go` into a headless, testable `internal/runner` package (leaving thin CLI wiring in `cmd/vibe`).
+- **Decomposed `Agent` internals.** Grouped `Agent`'s state into `turnGuards` (`internal/agent/turn_guards.go`), `wirePipeline` (`internal/agent/wire_pipeline.go`, also splitting wire/system-prompt assembly out of `chat.go`), and `workState` (`internal/agent/work_state.go`).
 - **Strict allowlist for `safety.CleanEnv()`.** Child shell processes and auto-tests now receive only explicitly allowlisted environment variables (plus `LC_*`), dropping unknown variables by default so secrets with unexpected names cannot leak. Pass comma-separated names in `VIBE_ENV_PASSTHROUGH` to opt specific variables back in.
 - **Provider-neutral `internal/llm` port.** Extracted shared interfaces (`Client`, `Embedder`, `ModelInspector`, `ToolSupportChecker`), chat/model/capability types, `ParseToolArguments`, and `NumCtx*` helpers into `internal/llm`. Both `internal/ollama` and `internal/openai` now implement `internal/llm` as pure backend adapters, and `internal/agent`, `internal/session`, `internal/sidecar`, `internal/rag`, `internal/visionrole`, and `internal/tools` no longer import `internal/ollama`.
 

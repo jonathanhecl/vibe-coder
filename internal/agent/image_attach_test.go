@@ -264,13 +264,13 @@ func TestSystemPromptAdvertisesVision(t *testing.T) {
 	}
 
 	ag.cfg.VisionAvailable = false
-	ag.sysPrompt = promptCache{}
+	ag.wire.sysPrompt = promptCache{}
 	if got := ag.buildSystemPrompt(); !strings.Contains(got, "Vision: NOT available") {
 		t.Fatalf("expected no-vision line, got:\n%s", got)
 	}
 
 	ag.cfg.VisionKnown = false
-	ag.sysPrompt = promptCache{}
+	ag.wire.sysPrompt = promptCache{}
 	if got := ag.buildSystemPrompt(); !strings.Contains(got, "Vision: UNKNOWN") {
 		t.Fatalf("expected unknown line, got:\n%s", got)
 	}

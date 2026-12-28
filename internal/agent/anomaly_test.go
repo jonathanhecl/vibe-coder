@@ -31,7 +31,7 @@ func TestAnomalyReportIsAnonymized(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.RegisterDefaults()
 	ag := New(cfg, fakeClient{}, reg, permissions.NewManager(&config.Config{YesMode: true}), sess, &fakeUI{})
-	ag.currentGoal = "arreglar el bug de facturación en /home/hide/secreto"
+	ag.work.currentGoal = "arreglar el bug de facturación en /home/hide/secreto"
 
 	sess.AddAssistantToolCalls("", []llm.MessageToolCall{{
 		Function: llm.MessageToolCallFunction{
@@ -105,7 +105,7 @@ func TestAnomalyReportShowsInspectionTrailAndAccounting(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.RegisterDefaults()
 	ag := New(cfg, fakeClient{}, reg, permissions.NewManager(&config.Config{YesMode: true}), sess, &fakeUI{})
-	ag.turnStartMessage = sess.MessageCount()
+	ag.guards.startMessage = sess.MessageCount()
 
 	file := filepath.Join(tmp, "app.js")
 	if err := os.WriteFile(file, []byte(strings.Repeat("const valorSecreto = 1;\n", 60)), 0o644); err != nil {

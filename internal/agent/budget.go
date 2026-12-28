@@ -125,16 +125,16 @@ func (a *Agent) toolSchemaTokens() int {
 		names = append(names, t.Function.Name)
 	}
 	key := strings.Join(names, "\x1f")
-	a.sysPrompt.mu.Lock()
-	defer a.sysPrompt.mu.Unlock()
-	if a.sysPrompt.schemaKey == key {
-		return a.sysPrompt.schemaTokens
+	a.wire.sysPrompt.mu.Lock()
+	defer a.wire.sysPrompt.mu.Unlock()
+	if a.wire.sysPrompt.schemaKey == key {
+		return a.wire.sysPrompt.schemaTokens
 	}
 	n := 0
 	if raw, err := json.Marshal(tools); err == nil {
 		n = session.EstimateTokens(string(raw))
 	}
-	a.sysPrompt.schemaKey = key
-	a.sysPrompt.schemaTokens = n
+	a.wire.sysPrompt.schemaKey = key
+	a.wire.sysPrompt.schemaTokens = n
 	return n
 }

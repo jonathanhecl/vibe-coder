@@ -335,7 +335,7 @@ func TestRescuePathParamUsesSidecarOnAmbiguity(t *testing.T) {
 	a.paths.add(mkfile("beta/config.go"))
 
 	params := map[string]any{"file_path": "config.go"}
-	a.currentGoal = "edit the beta config"
+	a.work.currentGoal = "edit the beta config"
 	a.rescuePathParam(context.Background(), "Read", params)
 
 	got, _ := params["file_path"].(string)

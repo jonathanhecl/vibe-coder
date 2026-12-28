@@ -136,15 +136,15 @@ func (a *Agent) isMessageVisibleInWire(msgIndex int, gen uint64) bool {
 	if msgIndex < 0 || a.sess == nil || msgIndex >= a.sess.MessageCount() {
 		return false
 	}
-	a.wireMu.Lock()
-	defer a.wireMu.Unlock()
-	if !a.wire.set || a.wire.gen != gen {
+	a.wire.mu.Lock()
+	defer a.wire.mu.Unlock()
+	if !a.wire.state.set || a.wire.state.gen != gen {
 		return true
 	}
-	if msgIndex < a.wire.start {
+	if msgIndex < a.wire.state.start {
 		return false
 	}
-	if a.wire.maskBefore > 0 && msgIndex < a.wire.maskBefore {
+	if a.wire.state.maskBefore > 0 && msgIndex < a.wire.state.maskBefore {
 		return false
 	}
 	return true
@@ -161,22 +161,22 @@ func (a *Agent) checkRedundantRead(params map[string]any) (string, bool) {
 	}
 	gen := a.sess.Generation()
 
-	a.reads.mu.Lock()
-	if a.reads.gen != gen {
-		a.reads.gen = gen
-		a.reads.entries = nil
-		a.reads.full = nil
-		a.reads.mu.Unlock()
+	a.wire.reads.mu.Lock()
+	if a.wire.reads.gen != gen {
+		a.wire.reads.gen = gen
+		a.wire.reads.entries = nil
+		a.wire.reads.full = nil
+		a.wire.reads.mu.Unlock()
 		return "", false
 	}
-	entry, found := a.reads.entries[key]
+	entry, found := a.wire.reads.entries[key]
 	if !found {
-		if fullEntry, hasFull := a.reads.full[key.path]; hasFull && !fullEntry.truncated {
+		if fullEntry, hasFull := a.wire.reads.full[key.path]; hasFull && !fullEntry.truncated {
 			entry = fullEntry
 			found = true
 		}
 	}
-	a.reads.mu.Unlock()
+	a.wire.reads.mu.Unlock()
 	if !found {
 		return "", false
 	}
@@ -212,22 +212,22 @@ func (a *Agent) rememberReadResult(params map[string]any, output string, msgInde
 	}
 	gen := a.sess.Generation()
 
-	a.reads.mu.Lock()
-	defer a.reads.mu.Unlock()
-	if a.reads.gen != gen {
-		a.reads.gen = gen
-		a.reads.entries = nil
-		a.reads.full = nil
+	a.wire.reads.mu.Lock()
+	defer a.wire.reads.mu.Unlock()
+	if a.wire.reads.gen != gen {
+		a.wire.reads.gen = gen
+		a.wire.reads.entries = nil
+		a.wire.reads.full = nil
 	}
-	if a.reads.entries == nil {
-		a.reads.entries = make(map[readCacheKey]readCacheEntry)
+	if a.wire.reads.entries == nil {
+		a.wire.reads.entries = make(map[readCacheKey]readCacheEntry)
 	}
-	a.reads.entries[key] = entry
+	a.wire.reads.entries[key] = entry
 	if key.startLine == 1 && key.endLine == 0 && !truncated {
-		if a.reads.full == nil {
-			a.reads.full = make(map[string]readCacheEntry)
+		if a.wire.reads.full == nil {
+			a.wire.reads.full = make(map[string]readCacheEntry)
 		}
-		a.reads.full[key.path] = entry
+		a.wire.reads.full[key.path] = entry
 	}
 }
 
@@ -246,12 +246,12 @@ func (a *Agent) invalidateReadCache(filePath string) {
 	}
 	abs = filepath.Clean(abs)
 
-	a.reads.mu.Lock()
-	defer a.reads.mu.Unlock()
-	delete(a.reads.full, abs)
-	for k := range a.reads.entries {
+	a.wire.reads.mu.Lock()
+	defer a.wire.reads.mu.Unlock()
+	delete(a.wire.reads.full, abs)
+	for k := range a.wire.reads.entries {
 		if k.path == abs {
-			delete(a.reads.entries, k)
+			delete(a.wire.reads.entries, k)
 		}
 	}
 }

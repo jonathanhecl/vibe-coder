@@ -23,8 +23,8 @@ func (a *Agent) addContinuationContext(ctx context.Context, cp resumeCheckpoint)
 
 func (a *Agent) prepareRunContext(ctx context.Context, userInput, goal string, storeUser bool, prefix []string) {
 	a.mu.Lock()
-	a.currentGoal = goal
-	a.runContextBlocks = nil
+	a.work.currentGoal = goal
+	a.work.runContextBlocks = nil
 	a.mu.Unlock()
 	if storeUser {
 		a.sess.AddUser(userInput)
@@ -95,7 +95,7 @@ func (a *Agent) prepareRunContext(ctx context.Context, userInput, goal string, s
 
 	if len(ephemeral) > 0 {
 		a.mu.Lock()
-		a.runContextBlocks = ephemeral
+		a.work.runContextBlocks = ephemeral
 		a.mu.Unlock()
 	}
 
@@ -115,7 +115,7 @@ func (a *Agent) runContextNote() string {
 		return ""
 	}
 	a.mu.RLock()
-	blocks := append([]string(nil), a.runContextBlocks...)
+	blocks := append([]string(nil), a.work.runContextBlocks...)
 	a.mu.RUnlock()
 	if len(blocks) == 0 {
 		return ""
@@ -142,12 +142,12 @@ func (a *Agent) invalidateRunContextAfterEdit(editedPath string) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.runContextBlocks) == 0 {
+	if len(a.work.runContextBlocks) == 0 {
 		return
 	}
-	updated := make([]string, 0, len(a.runContextBlocks))
+	updated := make([]string, 0, len(a.work.runContextBlocks))
 	changed := false
-	for _, block := range a.runContextBlocks {
+	for _, block := range a.work.runContextBlocks {
 		trimmed := strings.TrimSpace(block)
 		if !strings.HasPrefix(trimmed, "[RAG Context]") {
 			updated = append(updated, block)
@@ -163,9 +163,9 @@ func (a *Agent) invalidateRunContextAfterEdit(editedPath string) {
 	}
 	if changed {
 		if len(updated) == 0 {
-			a.runContextBlocks = nil
+			a.work.runContextBlocks = nil
 		} else {
-			a.runContextBlocks = updated
+			a.work.runContextBlocks = updated
 		}
 	}
 }
@@ -304,9 +304,9 @@ func (a *Agent) recallMemoryWanted() bool {
 			return true
 		}
 		// Allow the first recall to run once compaction has created entries.
-		return a.compactedPending.Load()
+		return a.wire.compactedPending.Load()
 	}
-	if a.compactedPending.Load() {
+	if a.wire.compactedPending.Load() {
 		return true
 	}
 	return a.cfg.ContextWindow > 0 && a.sess.TokenEstimate() > a.cfg.ContextWindow/2
@@ -368,7 +368,7 @@ func (a *Agent) compactBestEffort(ctx context.Context) {
 		return
 	}
 	a.noteCompaction(nil)
-	a.compactedPending.Store(true)
+	a.wire.compactedPending.Store(true)
 	if a.metrics != nil {
 		a.metrics.NoteCompaction()
 	}
@@ -383,8 +383,8 @@ func (a *Agent) refreshRecalledMemory(ctx context.Context) {
 		return
 	}
 	a.mu.RLock()
-	goal := strings.TrimSpace(a.currentGoal)
-	existing := append([]string(nil), a.runContextBlocks...)
+	goal := strings.TrimSpace(a.work.currentGoal)
+	existing := append([]string(nil), a.work.runContextBlocks...)
 	a.mu.RUnlock()
 	if goal == "" {
 		return
@@ -414,7 +414,7 @@ func (a *Agent) refreshRecalledMemory(ctx context.Context) {
 	}
 	updated = append(updated, block)
 	a.mu.Lock()
-	a.runContextBlocks = updated
+	a.work.runContextBlocks = updated
 	a.mu.Unlock()
 }
 
@@ -430,11 +430,11 @@ func (a *Agent) noteCompaction(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err != nil {
-		a.lastCompactionErr = oneLine(err.Error())
+		a.wire.lastCompactionErr = oneLine(err.Error())
 		return
 	}
-	a.compactionCount++
-	a.lastCompactionErr = ""
+	a.wire.compactionCount++
+	a.wire.lastCompactionErr = ""
 }
 
 // compactionSnapshot returns the recorded compaction outcome.
@@ -444,7 +444,7 @@ func (a *Agent) compactionSnapshot() (count int, lastErr string) {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.compactionCount, a.lastCompactionErr
+	return a.wire.compactionCount, a.wire.lastCompactionErr
 }
 
 func (a *Agent) CompactNow(ctx context.Context) error {
@@ -463,7 +463,7 @@ func (a *Agent) CompactNow(ctx context.Context) error {
 	}
 	if a.sess.Generation() != gen {
 		a.noteCompaction(nil)
-		a.compactedPending.Store(true)
+		a.wire.compactedPending.Store(true)
 		if a.metrics != nil {
 			a.metrics.NoteCompaction()
 		}

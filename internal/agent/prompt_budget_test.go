@@ -27,7 +27,7 @@ func newPromptBudgetAgent(t *testing.T, toolsKnown, toolsSupported bool) *Agent 
 	reg.RegisterDefaults()
 	perm := permissions.NewManager(&config.Config{YesMode: true})
 	ag := New(cfg, fakeClient{}, reg, perm, sess, &fakeUI{})
-	ag.currentGoal = "fix the failing test"
+	ag.work.currentGoal = "fix the failing test"
 	return ag
 }
 
@@ -94,9 +94,9 @@ func TestGoalBlockHasNoInvokeSyntax(t *testing.T) {
 func TestSystemPromptStableAcrossGoalChanges(t *testing.T) {
 	t.Parallel()
 	ag := newPromptBudgetAgent(t, true, true)
-	ag.currentGoal = "first user request"
+	ag.work.currentGoal = "first user request"
 	p1 := ag.buildSystemPrompt()
-	ag.currentGoal = "second user request"
+	ag.work.currentGoal = "second user request"
 	p2 := ag.buildSystemPrompt()
 	if p1 != p2 {
 		t.Fatal("system prompt must stay byte-identical across user goal changes to preserve prefix KV cache")
@@ -109,7 +109,7 @@ func TestSystemPromptStableAcrossGoalChanges(t *testing.T) {
 func TestGoalAnchoredInRuntimeStateNoteOnMultiStepTurn(t *testing.T) {
 	t.Parallel()
 	ag := newPromptBudgetAgent(t, true, true)
-	ag.currentGoal = "fix the failing test"
+	ag.work.currentGoal = "fix the failing test"
 
 	// Single-shot turn before any tool call: no duplicate goal reminder.
 	if note := ag.runtimeStateNote(); note != "" {
@@ -141,15 +141,15 @@ func TestGoalAnchoredInRuntimeStateNoteOnMultiStepTurn(t *testing.T) {
 	// Compressed wire (masked or trimmed): goal is anchored even on a fresh turn.
 	ag.resetTurnToolCalls()
 	gen := ag.sess.Generation()
-	ag.wireMu.Lock()
-	ag.wire = wireState{set: true, gen: gen, maskBefore: 2}
-	ag.wireMu.Unlock()
+	ag.wire.mu.Lock()
+	ag.wire.state = wireState{set: true, gen: gen, maskBefore: 2}
+	ag.wire.mu.Unlock()
 	if note := ag.runtimeStateNote(); !strings.Contains(note, "<<<USER_GOAL>>>") {
 		t.Fatalf("expected goal anchor when wire masking is active, got %q", note)
 	}
-	ag.wireMu.Lock()
-	ag.wire = wireState{set: true, gen: gen, start: 1}
-	ag.wireMu.Unlock()
+	ag.wire.mu.Lock()
+	ag.wire.state = wireState{set: true, gen: gen, start: 1}
+	ag.wire.mu.Unlock()
 	if note := ag.runtimeStateNote(); !strings.Contains(note, "<<<USER_GOAL>>>") {
 		t.Fatalf("expected goal anchor when wire window start > 0, got %q", note)
 	}

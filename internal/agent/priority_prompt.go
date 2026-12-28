@@ -46,8 +46,8 @@ func (a *Agent) injectPriorityPrompt(ctx context.Context) bool {
 	a.vmemIngestUserTurn(ctx, text)
 	if !isContinuationMessage(text) {
 		a.mu.Lock()
-		a.currentGoal = text
-		a.runContextBlocks = nil
+		a.work.currentGoal = text
+		a.work.runContextBlocks = nil
 		a.mu.Unlock()
 		if !a.MissionActive() {
 			if a.hasPendingTodos() {
@@ -63,9 +63,9 @@ func (a *Agent) injectPriorityPrompt(ctx context.Context) bool {
 			}
 		}
 	}
-	a.noProgress.reset()
-	a.replyRepeat.reset()
-	a.inspection.reset()
+	a.guards.noProgress.reset()
+	a.guards.replyRepeat.reset()
+	a.guards.inspection.reset()
 	a.resetInspectionEvidence()
 	a.persistMissionProgress()
 	return true

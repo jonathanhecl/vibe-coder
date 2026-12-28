@@ -79,19 +79,19 @@ func TestRunGivesUpWithResumeHintAfterRepeatedRetries(t *testing.T) {
 func TestRunResetsTheNoProgressStreakEachTurn(t *testing.T) {
 	c := &coverageClient{reply: "answer"}
 	ag := newCoverageAgent(t, c, tui.DecisionAllowOnce, true)
-	ag.noProgress.call = "call from the previous turn"
-	ag.noProgress.output = "output from the previous turn"
-	ag.noProgress.streak = noProgressLimit
-	ag.inspection.streak = inspectionLimit
+	ag.guards.noProgress.call = "call from the previous turn"
+	ag.guards.noProgress.output = "output from the previous turn"
+	ag.guards.noProgress.streak = noProgressLimit
+	ag.guards.inspection.streak = inspectionLimit
 
 	if err := ag.Run(context.Background(), "hi"); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if ag.noProgress.streak != 0 {
-		t.Fatalf("the new turn inherited a streak of %d", ag.noProgress.streak)
+	if ag.guards.noProgress.streak != 0 {
+		t.Fatalf("the new turn inherited a streak of %d", ag.guards.noProgress.streak)
 	}
-	if ag.inspection.streak != 0 {
-		t.Fatalf("the new turn inherited an inspection streak of %d", ag.inspection.streak)
+	if ag.guards.inspection.streak != 0 {
+		t.Fatalf("the new turn inherited an inspection streak of %d", ag.guards.inspection.streak)
 	}
 }
 
@@ -368,7 +368,7 @@ func TestInspectionCoverageTellsChunksFromRereads(t *testing.T) {
 			t.Fatalf("read %d: %s", offset, result.Output)
 		}
 	}
-	if got := ag.inspection.streak; got != 0 {
+	if got := ag.guards.inspection.streak; got != 0 {
 		t.Fatalf("a chunked scan of distinct ranges tripped the guard: streak=%d", got)
 	}
 
@@ -385,7 +385,7 @@ func TestInspectionCoverageTellsChunksFromRereads(t *testing.T) {
 		looped = IsInspectionLoopErr(err)
 	}
 	if !looped {
-		t.Fatalf("re-reading one covered range must stop the turn, streak=%d", ag.inspection.streak)
+		t.Fatalf("re-reading one covered range must stop the turn, streak=%d", ag.guards.inspection.streak)
 	}
 
 	// A concrete action clears coverage: after an edit, reading the file again
@@ -397,9 +397,9 @@ func TestInspectionCoverageTellsChunksFromRereads(t *testing.T) {
 	}, toolExecutionMode{}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if len(ag.inspectionSeen) != 0 || len(ag.inspectionCoverage) != 0 || len(ag.inspectionResultMsg) != 0 {
+	if len(ag.guards.seen) != 0 || len(ag.guards.coverage) != 0 || len(ag.guards.resultMsg) != 0 {
 		t.Fatalf("concrete action must clear inspection evidence, got seen=%d coverage=%d results=%d",
-			len(ag.inspectionSeen), len(ag.inspectionCoverage), len(ag.inspectionResultMsg))
+			len(ag.guards.seen), len(ag.guards.coverage), len(ag.guards.resultMsg))
 	}
 	if _, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{
 		"file_path": path,
@@ -408,7 +408,7 @@ func TestInspectionCoverageTellsChunksFromRereads(t *testing.T) {
 	}, toolExecutionMode{}); err != nil {
 		t.Fatalf("read after write: %v", err)
 	}
-	if got := ag.inspection.streak; got != 0 {
+	if got := ag.guards.inspection.streak; got != 0 {
 		t.Fatalf("reading the changed file must be evidence again, streak=%d", got)
 	}
 }
@@ -431,7 +431,7 @@ func TestInspectionGrepPatternsInOneDirectoryAreDistinct(t *testing.T) {
 			t.Fatalf("grep %q: %v", pattern, err)
 		}
 	}
-	if got := ag.inspection.streak; got != 0 {
+	if got := ag.guards.inspection.streak; got != 0 {
 		t.Fatalf("distinct patterns in one directory tripped the guard: streak=%d", got)
 	}
 	// The same pattern in the same directory is a repeat.
@@ -441,7 +441,7 @@ func TestInspectionGrepPatternsInOneDirectoryAreDistinct(t *testing.T) {
 	}, toolExecutionMode{}); err != nil {
 		t.Fatalf("repeated grep: %v", err)
 	}
-	if got := ag.inspection.streak; got != 1 {
+	if got := ag.guards.inspection.streak; got != 1 {
 		t.Fatalf("the same pattern must count as a repeat, streak=%d", got)
 	}
 }
@@ -487,13 +487,13 @@ func TestInspectionGuardStaysQuietOnTheReportedExplorationTurn(t *testing.T) {
 		}
 	}
 
-	if got := ag.inspection.streak; got != 2 {
+	if got := ag.guards.inspection.streak; got != 2 {
 		t.Fatalf("streak = %d, want 2 (the two read-only commands are the only counted calls)", got)
 	}
-	if ag.inspection.nudged {
+	if ag.guards.inspection.nudged {
 		t.Fatal("the guard nudged a productive exploration turn")
 	}
-	if got := ag.inspection.distinct; got != 29 {
+	if got := ag.guards.inspection.distinct; got != 29 {
 		t.Fatalf("distinct inspections = %d, want 29 (12 reads + 17 greps)", got)
 	}
 	for _, m := range ag.sess.Messages() {
@@ -543,14 +543,14 @@ func TestInspectionTotalsOutliveTheTrailWindow(t *testing.T) {
 			t.Fatalf("grep %d: %v", i, err)
 		}
 	}
-	if got := len(ag.inspectionRecords); got != inspectionTrailMax {
+	if got := len(ag.guards.records); got != inspectionTrailMax {
 		t.Fatalf("trail window = %d, want %d", got, inspectionTrailMax)
 	}
 	sum := ag.inspectionSummarySnapshot()
 	if sum.Inspections != 40 || sum.Novel != 40 {
 		t.Fatalf("totals = %+v, want 40 inspections / 40 novel", sum)
 	}
-	if ag.inspection.nudged {
+	if ag.guards.inspection.nudged {
 		t.Fatal("volume alone must never nudge")
 	}
 }
@@ -576,16 +576,16 @@ func TestInspectionRefetchAfterWireElisionIsNovel(t *testing.T) {
 		}
 	}
 	read()
-	if got := ag.inspection.streak; got != 0 {
+	if got := ag.guards.inspection.streak; got != 0 {
 		t.Fatalf("first read must be evidence, streak=%d", got)
 	}
 	// Simulate the wire masking every result so far, as compaction does.
-	ag.wire = wireState{set: true, gen: ag.sess.Generation(), maskBefore: ag.sess.MessageCount()}
+	ag.wire.state = wireState{set: true, gen: ag.sess.Generation(), maskBefore: ag.sess.MessageCount()}
 	read()
-	if got := ag.inspection.streak; got != 0 {
+	if got := ag.guards.inspection.streak; got != 0 {
 		t.Fatalf("re-fetching an elided result must count as evidence, streak=%d", got)
 	}
-	last := ag.inspectionRecords[len(ag.inspectionRecords)-1]
+	last := ag.guards.records[len(ag.guards.records)-1]
 	if last.Verdict != inspectionVerdictRefetch {
 		t.Fatalf("last verdict = %q, want %q", last.Verdict, inspectionVerdictRefetch)
 	}

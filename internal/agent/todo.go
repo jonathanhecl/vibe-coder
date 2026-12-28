@@ -14,7 +14,7 @@ func (a *Agent) isChecklistPaused() bool {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.checklistPaused
+	return a.work.checklistPaused
 }
 
 // ChecklistPaused reports whether leftover pending TODOs from an earlier turn
@@ -28,7 +28,7 @@ func (a *Agent) setChecklistPaused(paused bool) {
 		return
 	}
 	a.mu.Lock()
-	a.checklistPaused = paused
+	a.work.checklistPaused = paused
 	a.mu.Unlock()
 }
 

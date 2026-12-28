@@ -42,12 +42,12 @@ func (a *Agent) MetricsSummary() metrics.Summary {
 // the metrics the UI footer renders. It returns the zero value when no usage
 // arrived, which makes the UI omit the token-speed segment.
 func (a *Agent) turnUsage() tui.TurnUsage {
-	if a == nil || a.lastUsage == nil {
+	if a == nil || a.wire.lastUsage == nil {
 		return tui.TurnUsage{}
 	}
 	return tui.TurnUsage{
-		CompletionTokens: a.lastUsage.CompletionTokens,
-		EvalDuration:     a.lastUsage.EvalDuration,
+		CompletionTokens: a.wire.lastUsage.CompletionTokens,
+		EvalDuration:     a.wire.lastUsage.EvalDuration,
 	}
 }
 
@@ -80,7 +80,7 @@ func (a *Agent) recordChatAttempt(systemPrompt string, wstats windowStats, start
 		WallMS:              time.Since(start).Milliseconds(),
 		ToolCalls:           toolCalls,
 	}
-	if u := a.lastUsage; u != nil {
+	if u := a.wire.lastUsage; u != nil {
 		e.PromptTokens = u.PromptTokens
 		e.CompletionTokens = u.CompletionTokens
 		e.PromptEvalMS = u.PromptEvalDuration.Milliseconds()
@@ -96,7 +96,7 @@ func (a *Agent) recordChatAttempt(systemPrompt string, wstats windowStats, start
 		// output; run it through the same redactor the run log uses.
 		e.Error = logger.RedactText(callErr.Error())
 	}
-	if a.compactedPending.Swap(false) {
+	if a.wire.compactedPending.Swap(false) {
 		e.Compacted = true
 	}
 	e.ContextEngine, e.RecallCalls, e.RecallHits, e.StaleFiltered, e.RedundantReads = a.drainVMemMetrics()

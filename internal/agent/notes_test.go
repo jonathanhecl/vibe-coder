@@ -49,7 +49,7 @@ func TestWorkStateSnapshotRoundTripsNotes(t *testing.T) {
 
 	fresh, _ := newTestAgent(t, "", fakeClient{})
 	fresh.RestoreWorkState(raw)
-	got, ok := fresh.notes.Get("finding")
+	got, ok := fresh.work.notes.Get("finding")
 	if !ok || got.Content != "timeout is 30s" {
 		t.Fatalf("notes not restored: %+v", got)
 	}
@@ -66,8 +66,8 @@ func TestApplyWorkStateClearsNotesOnEmptyCorruptLegacy(t *testing.T) {
 			"action": "upsert", "id": "n", "kind": "decision", "content": "keep?",
 		})
 		a.RestoreWorkState(raw)
-		if a.notes.Len() != 0 {
-			t.Fatalf("raw %q: notes should be cleared, got %d", raw, a.notes.Len())
+		if a.work.notes.Len() != 0 {
+			t.Fatalf("raw %q: notes should be cleared, got %d", raw, a.work.notes.Len())
 		}
 	}
 }
@@ -82,8 +82,8 @@ func TestNotesClearedOnNewSessionID(t *testing.T) {
 	if got := a.sessionNotesPromptBlock(); got != "" {
 		t.Fatalf("prompt block should be empty after session change, got %q", got)
 	}
-	if a.notes.Len() != 0 {
-		t.Fatalf("notes leaked across session change: %d", a.notes.Len())
+	if a.work.notes.Len() != 0 {
+		t.Fatalf("notes leaked across session change: %d", a.work.notes.Len())
 	}
 }
 
@@ -259,7 +259,7 @@ func TestSessionNotesSaveFailureWarnsWithoutFalseSuccess(t *testing.T) {
 	if !warned {
 		t.Fatalf("expected a visible save-failure warning, got %v", ui.results)
 	}
-	if a.notes.Len() != 1 {
+	if a.work.notes.Len() != 1 {
 		t.Fatalf("note must be kept in memory despite save failure")
 	}
 	found := false
@@ -374,7 +374,7 @@ func TestSessionNotesIsolatedRoundTrip(t *testing.T) {
 	fresh, _ := newTestAgent(t, "", fakeClient{})
 	fresh.sess = loaded
 	fresh.RestoreWorkState(ws)
-	if _, ok := fresh.notes.Get("iso-note"); !ok {
+	if _, ok := fresh.work.notes.Get("iso-note"); !ok {
 		t.Fatalf("isolated notes not restored into agent")
 	}
 }
@@ -431,7 +431,7 @@ func TestSessionNotesNormalSessionSaveLoadRestoreAndCompaction(t *testing.T) {
 	}
 	b := New(cfg, fakeClient{}, tools.NewRegistry(), permissions.NewManager(cfg), loaded, &recordingUI{})
 	b.RestoreWorkState(ws)
-	if _, ok := b.notes.Get("flaky-cause"); !ok {
+	if _, ok := b.work.notes.Get("flaky-cause"); !ok {
 		t.Fatalf("notes missing after resume restore")
 	}
 

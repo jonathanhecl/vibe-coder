@@ -56,9 +56,9 @@ func (a *Agent) buildResumeCheckpoint() *resumeCheckpoint {
 		strings.TrimSpace(mission.Goal) != ""
 
 	a.mu.RLock()
-	goal := strings.TrimSpace(a.currentGoal)
-	current := a.resume
-	paused := a.checklistPaused
+	goal := strings.TrimSpace(a.work.currentGoal)
+	current := a.work.resume
+	paused := a.work.checklistPaused
 	a.mu.RUnlock()
 
 	if next == "" && !missionResumable {
@@ -115,16 +115,16 @@ func (a *Agent) applyResumeCheckpoint(saved *resumeCheckpoint) {
 	if cp == nil && saved != nil && strings.TrimSpace(saved.NextAction) != "" && strings.TrimSpace(saved.StopReason) != "" {
 		restored := *saved
 		a.mu.Lock()
-		a.resume = &restored
-		if strings.TrimSpace(a.currentGoal) == "" {
-			a.currentGoal = restored.Goal
+		a.work.resume = &restored
+		if strings.TrimSpace(a.work.currentGoal) == "" {
+			a.work.currentGoal = restored.Goal
 		}
 		a.mu.Unlock()
 		return
 	}
 	if cp == nil {
 		a.mu.Lock()
-		a.resume = nil
+		a.work.resume = nil
 		a.mu.Unlock()
 		return
 	}
@@ -132,8 +132,8 @@ func (a *Agent) applyResumeCheckpoint(saved *resumeCheckpoint) {
 		if goal := strings.TrimSpace(saved.Goal); goal != "" {
 			cp.Goal = goal
 			a.mu.Lock()
-			if strings.TrimSpace(a.currentGoal) == "" {
-				a.currentGoal = goal
+			if strings.TrimSpace(a.work.currentGoal) == "" {
+				a.work.currentGoal = goal
 			}
 			a.mu.Unlock()
 		}
@@ -143,7 +143,7 @@ func (a *Agent) applyResumeCheckpoint(saved *resumeCheckpoint) {
 		cp.StopReason = saved.StopReason
 	}
 	a.mu.Lock()
-	a.resume = cp
+	a.work.resume = cp
 	a.mu.Unlock()
 }
 
@@ -194,11 +194,11 @@ func (a *Agent) beginContinuation() (resumeCheckpoint, bool) {
 		return resumeCheckpoint{}, false
 	}
 	if mission := a.MissionSnapshot(); mission.Status == tools.MissionStatusBlocked {
-		a.mission.Resume()
+		a.work.mission.Resume()
 	}
 	a.mu.Lock()
-	a.currentGoal = cp.Goal
-	a.resume = cp
+	a.work.currentGoal = cp.Goal
+	a.work.resume = cp
 	a.mu.Unlock()
 	return *cp, true
 }
@@ -209,14 +209,14 @@ func (a *Agent) beginContinuation() (resumeCheckpoint, bool) {
 func (a *Agent) finishRunCheckpoint(err error) {
 	if err == nil && !a.hasDurableWork() {
 		a.mu.Lock()
-		a.resume = nil
+		a.work.resume = nil
 		a.mu.Unlock()
 		return
 	}
 	cp := a.buildResumeCheckpoint()
 	if cp == nil && IsIterationCapErr(err) {
 		a.mu.RLock()
-		goal := strings.TrimSpace(a.currentGoal)
+		goal := strings.TrimSpace(a.work.currentGoal)
 		a.mu.RUnlock()
 		if goal == "" && a.sess != nil {
 			goal = strings.TrimSpace(extractPriorGoal(a.sess))
@@ -230,13 +230,13 @@ func (a *Agent) finishRunCheckpoint(err error) {
 	}
 	if cp == nil {
 		a.mu.Lock()
-		a.resume = nil
+		a.work.resume = nil
 		a.mu.Unlock()
 		return
 	}
 	cp.StopReason = resumeStopReason(err)
 	a.mu.Lock()
-	a.resume = cp
+	a.work.resume = cp
 	a.mu.Unlock()
 }
 

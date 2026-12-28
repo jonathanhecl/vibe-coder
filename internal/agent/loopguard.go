@@ -280,7 +280,7 @@ func (a *Agent) noteInspection(toolName string, params map[string]any, output st
 	target, kind := inspectionTarget(toolName, params)
 	key := a.inspectionEvidenceKey(toolName, params)
 	refetch := false
-	if idx, ok := a.inspectionResultMsg[key]; ok && !a.isMessageVisibleInWire(idx, a.sess.Generation()) {
+	if idx, ok := a.guards.resultMsg[key]; ok && !a.isMessageVisibleInWire(idx, a.sess.Generation()) {
 		refetch = true
 	}
 	fresh := a.markInspectionEvidence(key)
@@ -309,10 +309,10 @@ func (a *Agent) noteInspection(toolName string, params map[string]any, output st
 		if toolName == "Read" && !cacheHit {
 			a.rememberCoverage(target, params, output)
 		}
-		if a.inspectionResultMsg == nil {
-			a.inspectionResultMsg = make(map[string]int)
+		if a.guards.resultMsg == nil {
+			a.guards.resultMsg = make(map[string]int)
 		}
-		a.inspectionResultMsg[key] = a.sess.MessageCount() - 1
+		a.guards.resultMsg[key] = a.sess.MessageCount() - 1
 	}
 	return novel, verdict, note
 }
@@ -329,7 +329,7 @@ func (a *Agent) readBringsNewLines(path string, requested lineRange) (bool, stri
 	}
 	span := end - start + 1
 	remaining := []lineRange{{start: start, end: end}}
-	for _, covered := range a.inspectionCoverage[path] {
+	for _, covered := range a.guards.coverage[path] {
 		if !a.isMessageVisibleInWire(covered.msg, a.sess.Generation()) {
 			continue
 		}
@@ -382,15 +382,15 @@ func (a *Agent) rememberCoverage(path string, params map[string]any, output stri
 	if last, ok := truncatedAtLine(output); ok && last >= r.start && last < r.end {
 		r.end = last
 	}
-	list := a.inspectionCoverage[path]
+	list := a.guards.coverage[path]
 	list = append(list, coveredRange{span: r, msg: a.sess.MessageCount() - 1})
 	if len(list) > inspectionTrailMax*8 {
 		list = list[len(list)-inspectionTrailMax*8:]
 	}
-	if a.inspectionCoverage == nil {
-		a.inspectionCoverage = make(map[string][]coveredRange)
+	if a.guards.coverage == nil {
+		a.guards.coverage = make(map[string][]coveredRange)
 	}
-	a.inspectionCoverage[path] = list
+	a.guards.coverage[path] = list
 }
 
 // truncatedAtLine reads the resume point a cut Read reports ("[read truncated at
@@ -423,9 +423,9 @@ func (a *Agent) clearInspectionEvidence() {
 	if a == nil {
 		return
 	}
-	a.inspectionSeen = nil
-	a.inspectionCoverage = nil
-	a.inspectionResultMsg = nil
+	a.guards.seen = nil
+	a.guards.coverage = nil
+	a.guards.resultMsg = nil
 }
 
 // resetInspectionEvidence starts a turn with no memory of earlier inspections.
@@ -434,8 +434,8 @@ func (a *Agent) resetInspectionEvidence() {
 		return
 	}
 	a.clearInspectionEvidence()
-	a.inspectionRecords = nil
-	a.inspectionTotals = inspectionTotals{}
+	a.guards.records = nil
+	a.guards.totals = inspectionTotals{}
 }
 
 // markInspectionEvidence records one read-only fingerprint and reports whether it
@@ -444,13 +444,13 @@ func (a *Agent) markInspectionEvidence(sig string) bool {
 	if a == nil || strings.TrimSpace(sig) == "" {
 		return false
 	}
-	if a.inspectionSeen == nil {
-		a.inspectionSeen = make(map[string]struct{})
+	if a.guards.seen == nil {
+		a.guards.seen = make(map[string]struct{})
 	}
-	if _, seen := a.inspectionSeen[sig]; seen {
+	if _, seen := a.guards.seen[sig]; seen {
 		return false
 	}
-	a.inspectionSeen[sig] = struct{}{}
+	a.guards.seen[sig] = struct{}{}
 	return true
 }
 
@@ -538,9 +538,9 @@ func (a *Agent) recordInspection(toolName string, params map[string]any, verdict
 	if toolName == "Read" {
 		rec.Range = reportCallRangeParams(params)
 	}
-	a.inspectionRecords = append(a.inspectionRecords, rec)
-	if len(a.inspectionRecords) > inspectionTrailMax {
-		a.inspectionRecords = a.inspectionRecords[len(a.inspectionRecords)-inspectionTrailMax:]
+	a.guards.records = append(a.guards.records, rec)
+	if len(a.guards.records) > inspectionTrailMax {
+		a.guards.records = a.guards.records[len(a.guards.records)-inspectionTrailMax:]
 	}
 }
 
@@ -569,13 +569,13 @@ type inspectionTotals struct {
 func (a *Agent) countInspection(verdict string) {
 	switch verdict {
 	case inspectionVerdictNovel:
-		a.inspectionTotals.Novel++
+		a.guards.totals.Novel++
 	case inspectionVerdictRefetch:
-		a.inspectionTotals.Refetch++
+		a.guards.totals.Refetch++
 	case inspectionVerdictCommand:
-		a.inspectionTotals.Commands++
+		a.guards.totals.Commands++
 	default:
-		a.inspectionTotals.Repeat++
+		a.guards.totals.Repeat++
 	}
 }
 
@@ -584,12 +584,12 @@ func (a *Agent) inspectionSummarySnapshot() inspectionSummary {
 	if a == nil {
 		return s
 	}
-	s.Novel = a.inspectionTotals.Novel
-	s.Repeat = a.inspectionTotals.Repeat
-	s.Refetch = a.inspectionTotals.Refetch
-	s.Commands = a.inspectionTotals.Commands
+	s.Novel = a.guards.totals.Novel
+	s.Repeat = a.guards.totals.Repeat
+	s.Refetch = a.guards.totals.Refetch
+	s.Commands = a.guards.totals.Commands
 	s.Inspections = s.Novel + s.Repeat + s.Refetch + s.Commands
-	s.Streak, s.Distinct = a.inspection.snapshot()
+	s.Streak, s.Distinct = a.guards.inspection.snapshot()
 	return s
 }
 
@@ -608,8 +608,8 @@ func (a *Agent) recoverNoProgress(ctx context.Context, err error, retries *int) 
 	}
 	*retries = *retries + 1
 	detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrNoProgress.Error()+":"))
-	a.noProgress.reset()
-	a.inspection.reset()
+	a.guards.noProgress.reset()
+	a.guards.inspection.reset()
 	reportPath, reportBody := a.writeAnomalyReport("repeated-call", detail)
 	a.ui.ShowToolResult("RECOVERY", anomalyRecoveryMessage(
 		"repeated tool call detected; asking the model to change its approach", reportPath, reportBody), false, nil)

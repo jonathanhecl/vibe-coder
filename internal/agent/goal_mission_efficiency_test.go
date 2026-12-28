@@ -24,9 +24,9 @@ func TestRuntimeStateNoteDedupsGoalWhenMissionActive(t *testing.T) {
 	t.Parallel()
 	ag, _, reg := newTurnAgent(t, &fakeClient{})
 	seedChecklist(t, reg, []tools.TodoItem{{ID: "1", Content: "open step", Status: tools.TodoStatusPending}})
-	ag.currentGoal = "do the thing"
+	ag.work.currentGoal = "do the thing"
 	ag.StartMission("do the thing")
-	ag.mission.IncrementTurns()
+	ag.work.mission.IncrementTurns()
 	note := ag.runtimeStateNote()
 	if strings.Count(note, "do the thing") > 1 {
 		t.Fatalf("goal duplicated with active mission: %q", note)

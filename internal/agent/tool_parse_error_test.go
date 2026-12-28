@@ -167,7 +167,7 @@ func TestExecuteToolParseErrorNamesOutputLimitTruncation(t *testing.T) {
 	t.Parallel()
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, false)
 	ag.cfg.MaxTokens = 8192
-	ag.lastStop = turnStop{Reason: llm.StopReasonLength}
+	ag.wire.lastStop = turnStop{Reason: llm.StopReasonLength}
 	params := map[string]any{
 		tools.ParseErrorKey: "unexpected end of JSON input",
 		tools.RawArgsKey:    `{"file_path":"/tmp/x","contents":"` + strings.Repeat("a", 30000),
@@ -198,7 +198,7 @@ func TestExecuteToolParseErrorNamesInterruptedStream(t *testing.T) {
 	t.Parallel()
 	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionDeny, false)
 	ag.cfg.MaxTokens = 0
-	ag.lastStop = turnStop{Interrupted: true}
+	ag.wire.lastStop = turnStop{Interrupted: true}
 	params := map[string]any{
 		tools.ParseErrorKey: "unexpected end of JSON input",
 		tools.RawArgsKey:    `{"file_path":"/tmp/x","contents":"` + strings.Repeat("a", 30000),

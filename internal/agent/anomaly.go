@@ -261,30 +261,30 @@ func (a *Agent) writeInspectionAccounting(b *strings.Builder) {
 		other = 0
 	}
 	fmt.Fprintf(b, "- this turn: %d inspections (%d novel, %d repeat, %d refetch, %d read-only commands), %d concrete actions, %d other tool calls\n",
-		sum.Inspections, sum.Novel, sum.Repeat, sum.Refetch, sum.Commands, int(a.turnConcreteCalls.Load()), other)
+		sum.Inspections, sum.Novel, sum.Repeat, sum.Refetch, sum.Commands, int(a.guards.concreteCalls.Load()), other)
 	last := "none this turn"
-	if a.lastConcreteCall > 0 {
-		last = fmt.Sprintf("call #%d", a.lastConcreteCall)
+	if a.guards.lastConcreteCall > 0 {
+		last = fmt.Sprintf("call #%d", a.guards.lastConcreteCall)
 	}
 	fmt.Fprintf(b, "- streak %d, distinct %d, last concrete action: %s\n", sum.Streak, sum.Distinct, last)
-	if !a.turnStarted.IsZero() {
-		fmt.Fprintf(b, "- turn elapsed: %s\n", time.Since(a.turnStarted).Round(time.Second))
+	if !a.guards.started.IsZero() {
+		fmt.Fprintf(b, "- turn elapsed: %s\n", time.Since(a.guards.started).Round(time.Second))
 	}
 }
 
 // writeInspectionTrail prints the guard's per-call verdict, which is the data a
 // nudge needs: it shows exactly which call advanced the streak and why.
 func (a *Agent) writeInspectionTrail(b *strings.Builder, nextPathID func(string) string) {
-	if a == nil || len(a.inspectionRecords) == 0 {
+	if a == nil || len(a.guards.records) == 0 {
 		return
 	}
 	const shown = 16
 	start := 0
-	if len(a.inspectionRecords) > shown {
-		start = len(a.inspectionRecords) - shown
+	if len(a.guards.records) > shown {
+		start = len(a.guards.records) - shown
 	}
 	b.WriteString("\n## inspection trail\n")
-	for _, rec := range a.inspectionRecords[start:] {
+	for _, rec := range a.guards.records[start:] {
 		parts := []string{fmt.Sprintf("#%d", rec.Call), rec.Tool}
 		switch rec.Kind {
 		case "path":
@@ -335,7 +335,7 @@ func (a *Agent) turnNarrationStats() (blocks, duplicates, longest int) {
 		return 0, 0, 0
 	}
 	hist := a.sess.MessagesReadOnly()
-	start := a.turnStartMessage
+	start := a.guards.startMessage
 	if start < 0 || start > len(hist) {
 		start = 0
 	}
@@ -603,7 +603,7 @@ func (a *Agent) currentGoalSnapshot() string {
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return strings.TrimSpace(a.currentGoal)
+	return strings.TrimSpace(a.work.currentGoal)
 }
 
 // providerKindForReport names the protocol, never the endpoint: a hostname can

@@ -115,8 +115,8 @@ func TestRuntimeStateNoteIncludesMissionTurns(t *testing.T) {
 	t.Parallel()
 	ag := newTodoTestAgent(t)
 	ag.StartMission("long job")
-	ag.mission.IncrementTurns()
-	ag.mission.IncrementTurns()
+	ag.work.mission.IncrementTurns()
+	ag.work.mission.IncrementTurns()
 
 	note := ag.runtimeStateNote()
 	if !strings.Contains(note, "Mission continuation turns so far: 2") {

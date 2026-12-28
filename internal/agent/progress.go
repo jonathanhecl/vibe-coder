@@ -73,9 +73,9 @@ func (a *Agent) wireContextCompressed() bool {
 		return false
 	}
 	gen := a.sess.Generation()
-	a.wireMu.Lock()
-	defer a.wireMu.Unlock()
-	return a.wire.set && a.wire.gen == gen && (a.wire.start > 0 || a.wire.maskBefore > 0)
+	a.wire.mu.Lock()
+	defer a.wire.mu.Unlock()
+	return a.wire.state.set && a.wire.state.gen == gen && (a.wire.state.start > 0 || a.wire.state.maskBefore > 0)
 }
 
 // shouldAnchorGoal reports whether the current request should carry the active
@@ -137,7 +137,7 @@ func (a *Agent) runtimeStateNote() string {
 	}
 	if a.shouldAnchorGoal() {
 		a.mu.RLock()
-		goal := strings.TrimSpace(a.currentGoal)
+		goal := strings.TrimSpace(a.work.currentGoal)
 		a.mu.RUnlock()
 		// When a mission is active its block already carries the goal;
 		// skip the duplicate only when identical, so follow-up refinements

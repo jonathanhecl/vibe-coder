@@ -200,9 +200,9 @@ func TestMaskHysteresisBoundaries(t *testing.T) {
 	build = func() (int, int) {
 		hist := sess.MessagesReadOnly()
 		gen := sess.Generation()
-		ag.wireMu.Lock()
+		ag.wire.mu.Lock()
 		mb := ag.maskBeforeLocked(hist, gen, 0)
-		ag.wireMu.Unlock()
+		ag.wire.mu.Unlock()
 		return mb, len(toolTurnStarts(hist))
 	}
 	// Prime state with K turns.
@@ -245,20 +245,20 @@ func TestMaskResetOnGenerationChange(t *testing.T) {
 		addNativeToolTurn(sess, strings.Repeat("x", 600))
 	}
 	hist := sess.MessagesReadOnly()
-	ag.wireMu.Lock()
+	ag.wire.mu.Lock()
 	_ = ag.maskBeforeLocked(hist, sess.Generation(), 0)
 	// Fake drift: pretend an append built up many unmasked turns, then a
 	// compaction rewrote the transcript (generation bump resets state).
-	ag.wire.maskBefore = 999
-	ag.wireMu.Unlock()
+	ag.wire.state.maskBefore = 999
+	ag.wire.mu.Unlock()
 	sess.Clear()
 	for i := 0; i < 2; i++ {
 		addNativeToolTurn(sess, "short")
 	}
 	hist = sess.MessagesReadOnly()
-	ag.wireMu.Lock()
+	ag.wire.mu.Lock()
 	mb := ag.maskBeforeLocked(hist, sess.Generation(), 0)
-	ag.wireMu.Unlock()
+	ag.wire.mu.Unlock()
 	if mb != -1 {
 		t.Fatalf("maskBefore=%d after generation change, want -1 (nothing masked)", mb)
 	}
@@ -391,7 +391,7 @@ func TestCompactBestEffortFiresWhenMaskedTooBig(t *testing.T) {
 	if sess.Generation() == genBefore {
 		t.Fatal("compaction did not fire despite oversized masked transcript")
 	}
-	if !ag.compactedPending.Load() {
+	if !ag.wire.compactedPending.Load() {
 		t.Fatal("compactedPending not set for next metrics entry")
 	}
 }
@@ -412,7 +412,7 @@ func TestRecordChatAttemptIncludesToolSchemaInCalibration(t *testing.T) {
 		t.Fatal("expected positive toolSchemaTokens with default tools registered")
 	}
 	// Provider reports exact 1:1 token usage including system + tool schemas + transcript.
-	ag.lastUsage = &llm.Usage{
+	ag.wire.lastUsage = &llm.Usage{
 		PromptTokens:     sysEst + schemaEst + wstats.TranscriptTokensEst,
 		CompletionTokens: 16,
 	}
@@ -445,9 +445,9 @@ func TestCalibratedTokensAffectComputeBudgetAndWindow(t *testing.T) {
 	}
 
 	// Force window recompute under the 2x calibration.
-	ag.wireMu.Lock()
-	ag.wire.set = false
-	ag.wireMu.Unlock()
+	ag.wire.mu.Lock()
+	ag.wire.state.set = false
+	ag.wire.mu.Unlock()
 	_, statsAfter := ag.buildOllamaMessages(context.Background(), "SYS")
 	if statsAfter.WindowStart <= statsBefore.WindowStart {
 		t.Fatalf("expected calibrated window to trim earlier: before=%d after=%d", statsBefore.WindowStart, statsAfter.WindowStart)

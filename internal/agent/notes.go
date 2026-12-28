@@ -29,14 +29,14 @@ func (a *Agent) ensureNotesSession() {
 	}
 	id := a.sess.ID()
 	a.mu.Lock()
-	if a.notesSessionID == id {
+	if a.work.notesSessionID == id {
 		a.mu.Unlock()
 		return
 	}
-	a.notesSessionID = id
+	a.work.notesSessionID = id
 	a.mu.Unlock()
-	if a.notes != nil {
-		a.notes.Restore(nil)
+	if a.work.notes != nil {
+		a.work.notes.Restore(nil)
 	}
 }
 
@@ -46,10 +46,10 @@ func (a *Agent) ensureNotesSession() {
 // active notes exist.
 func (a *Agent) sessionNotesPromptBlock() string {
 	a.ensureNotesSession()
-	if a.notes == nil {
+	if a.work.notes == nil {
 		return ""
 	}
-	notes := a.notes.Snapshot()
+	notes := a.work.notes.Snapshot()
 	active := make([]tools.SessionNote, 0, len(notes))
 	for _, n := range notes {
 		if n.Status == tools.SessionNoteStatusActive {

@@ -40,7 +40,7 @@ func TestWorkStatePersistsResumeCheckpoint(t *testing.T) {
 		{ID: "2", Content: "write part 5", Status: tools.TodoStatusPending},
 	})
 	ag.mu.Lock()
-	ag.currentGoal = "write the five parts"
+	ag.work.currentGoal = "write the five parts"
 	ag.mu.Unlock()
 	ag.PersistWorkState()
 
@@ -94,7 +94,7 @@ func TestRunContinuationAddsNoUserMessageAndCarriesCheckpoint(t *testing.T) {
 	})
 	ag.sess.AddUser("write the five parts")
 	ag.mu.Lock()
-	ag.currentGoal = "write the five parts"
+	ag.work.currentGoal = "write the five parts"
 	ag.mu.Unlock()
 	ag.PersistWorkState()
 
@@ -134,7 +134,7 @@ func TestRunContinuationWithoutTranscriptCarriesCheckpoint(t *testing.T) {
 		{ID: "1", Content: "write part 4", Status: tools.TodoStatusPending},
 	})
 	ag.mu.Lock()
-	ag.currentGoal = "write the five parts"
+	ag.work.currentGoal = "write the five parts"
 	ag.mu.Unlock()
 	ag.PersistWorkState()
 
@@ -156,8 +156,8 @@ func TestRunContinuationWithoutTranscriptCarriesCheckpoint(t *testing.T) {
 
 func TestRunContinuationReactivatesBlockedMission(t *testing.T) {
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
-	snap := ag.mission.Start("finish the migration")
-	ag.mission.Block("needs a decision")
+	snap := ag.work.mission.Start("finish the migration")
+	ag.work.mission.Block("needs a decision")
 	if ag.MissionSnapshot().Status != tools.MissionStatusBlocked {
 		t.Fatalf("setup mission status = %q", ag.MissionSnapshot().Status)
 	}
@@ -177,7 +177,7 @@ func TestRunContinuationReactivatesBlockedMission(t *testing.T) {
 func TestIterationCapWithoutChecklistLeavesResumeCursor(t *testing.T) {
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
 	ag.mu.Lock()
-	ag.currentGoal = "write the five parts"
+	ag.work.currentGoal = "write the five parts"
 	ag.mu.Unlock()
 
 	ag.finishRunCheckpoint(errors.New("iteration cap reached (50): the turn used its steps"))

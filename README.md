@@ -1248,25 +1248,28 @@ packages:
 
 1. **Config** (`internal/config`) loads settings with the precedence
    `defaults < vibe-coder.env < environment < CLI flags`.
-2. **Agent** (`internal/agent`) runs the multi-turn loop: chat once,
-   parse tool calls, execute, feed results back, repeat. Capped at 50
-   iterations with 2 retries.
-3. **Session** (`internal/session`) stores the transcript as append-only
+2. **Agent** (`internal/agent`) runs the multi-turn loop over three cohesive
+   internal subcomponents (`workState`, `turnGuards`, `wirePipeline`), keeping
+   chat transport separate from send-time wire assembly and caching.
+3. **Autonomous runner** (`internal/runner`) owns outer turn execution,
+   empty-response retries, `/goal` mission loops, auto-continue, and step-cap
+   wrap-up turns independently of `cmd/vibe`.
+4. **Session** (`internal/session`) stores the transcript as append-only
    JSONL. It compacts automatically via the sidecar when the token estimate
    exceeds 70 % of the context window or message count exceeds 300.
-4. **Tools** (`internal/tools`) register themselves into a central
+5. **Tools** (`internal/tools`) register themselves into a central
    registry. The agent exposes their schemas to the model through the system
    prompt. MCP tools are discovered at startup — each server independently,
    best effort — and injected dynamically.
-5. **TUI** (`internal/tui`) abstracts rendering behind a `UI` interface.
+6. **TUI** (`internal/tui`) abstracts rendering behind a `UI` interface.
    `HybridUI` is the default (a Bubble Tea + Lipgloss composer over the plain
    transcript); `PlainUI` alone is the classic prompt, selected with `--cli`.
-6. **LLM port & provider adapters** (`internal/llm`, `internal/ollama`,
+7. **LLM port & provider adapters** (`internal/llm`, `internal/ollama`,
    `internal/openai`) define provider-neutral interfaces (`Client`, `Embedder`,
    `ModelInspector`, `ToolSupportChecker`) and shared domain types in
    `internal/llm`, while `internal/ollama` (native NDJSON) and
    `internal/openai` (`/v1` SSE) act as pure backend adapters.
-7. **Safety & OS sandbox** (`internal/safety`, `internal/sandbox`) enforce a
+8. **Safety & OS sandbox** (`internal/safety`, `internal/sandbox`) enforce a
    strict environment allowlist (`CleanEnv`) and native OS isolation
    (macOS Seatbelt, Linux `bwrap`) across shell tools and auto-tests.
 

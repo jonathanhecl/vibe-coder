@@ -135,7 +135,7 @@ func TestResolveStaleChecklistDiscardClearsWorkKeepsNotesAndTranscript(t *testin
 	if m := restored.MissionSnapshot(); m.Status == tools.MissionStatusActive || m.Status == tools.MissionStatusBlocked {
 		t.Fatalf("mission should stay cleared, got %+v", m)
 	}
-	if n, ok := restored.notes.Get("note"); !ok || n.Content != "keep me" {
+	if n, ok := restored.work.notes.Get("note"); !ok || n.Content != "keep me" {
 		t.Fatalf("session note not preserved: %+v (found=%v)", n, ok)
 	}
 }

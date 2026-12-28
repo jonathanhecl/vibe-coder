@@ -108,17 +108,17 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	a.ensureNotesSession()
 
 	a.resetTurnToolCalls()
-	a.turnStartMessage = a.sess.MessageCount()
-	a.turnStarted = time.Now()
+	a.guards.startMessage = a.sess.MessageCount()
+	a.guards.started = time.Now()
 	// The repeated-call budget is per turn: a streak left by an earlier request
 	// must not abort this one on its first identical call.
-	a.noProgress.reset()
+	a.guards.noProgress.reset()
 	// The inspection-only budget is also scoped to this turn, and with it the
 	// set of read-only calls and the line spans already covered.
-	a.inspection.reset()
+	a.guards.inspection.reset()
 	a.resetInspectionEvidence()
 	// The repeated-answer budget is per turn for the same reason.
-	a.replyRepeat.reset()
+	a.guards.replyRepeat.reset()
 	var resumed *resumeCheckpoint
 	if continuation {
 		cp, ok := a.beginContinuation()
@@ -137,7 +137,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	if explicitContinue {
 		a.setChecklistPaused(false)
 		if !continuation && a.MissionSnapshot().Status == tools.MissionStatusBlocked {
-			a.mission.Resume()
+			a.work.mission.Resume()
 		}
 	} else if a.MissionActive() {
 		a.setChecklistPaused(false)
@@ -450,7 +450,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 			// stall no other guard can see: there is no tool call to compare
 			// and the reply is not empty. Name the repetition, point at the
 			// next item, then stop instead of asking up to MaxIterations times.
-			streak := a.replyRepeat.observe(reply)
+			streak := a.guards.replyRepeat.observe(reply)
 			if streak > maxRepeatedReplies {
 				a.compactBestEffort(ctx)
 				return repeatedReplyErr(streak, a.nextPendingTodo())

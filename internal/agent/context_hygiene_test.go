@@ -109,8 +109,8 @@ func TestBuildOllamaMessagesWrapsRunContextInSingleRuntimeReminder(t *testing.T)
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
 	ag.sess.AddUser("remove shortcut")
 	ag.mu.Lock()
-	ag.currentGoal = "remove shortcut"
-	ag.runContextBlocks = []string{"[RAG Context]\n// keep.go:1-2\npackage keep"}
+	ag.work.currentGoal = "remove shortcut"
+	ag.work.runContextBlocks = []string{"[RAG Context]\n// keep.go:1-2\npackage keep"}
 	ag.mu.Unlock()
 
 	msgs, _ := ag.buildOllamaMessages(context.Background(), "SYS")
@@ -132,7 +132,7 @@ func TestBuildOllamaMessagesWrapsRunContextInSingleRuntimeReminder(t *testing.T)
 func TestInvalidateRunContextAfterEditDropsMatchingRAGChunks(t *testing.T) {
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
 	ag.mu.Lock()
-	ag.runContextBlocks = []string{
+	ag.work.runContextBlocks = []string{
 		"[RAG Context]\n// internal/app/shortcut.go:10-20\ncreateShortcut()\n// internal/app/other.go:1-5\nkeepMe()",
 	}
 	ag.mu.Unlock()
@@ -200,8 +200,8 @@ func TestRefreshRecalledMemoryUsesPagedModeWithoutLegacySessionMemory(t *testing
 	}
 
 	ag.mu.Lock()
-	ag.currentGoal = "desktop shortcut"
-	ag.runContextBlocks = []string{"[Session memory]\n- stale legacy memory"}
+	ag.work.currentGoal = "desktop shortcut"
+	ag.work.runContextBlocks = []string{"[Session memory]\n- stale legacy memory"}
 	ag.mu.Unlock()
 
 	ag.refreshRecalledMemory(ctx)
@@ -217,8 +217,8 @@ func TestRefreshRecalledMemoryUsesPagedModeWithoutLegacySessionMemory(t *testing
 func TestBuildOllamaMessagesCombinedTailEmptyHist(t *testing.T) {
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
 	ag.mu.Lock()
-	ag.currentGoal = "resume task"
-	ag.runContextBlocks = []string{"# Resume checkpoint\nNext action: step 2"}
+	ag.work.currentGoal = "resume task"
+	ag.work.runContextBlocks = []string{"# Resume checkpoint\nNext action: step 2"}
 	ag.mu.Unlock()
 
 	msgs, _ := ag.buildOllamaMessages(context.Background(), "SYS")

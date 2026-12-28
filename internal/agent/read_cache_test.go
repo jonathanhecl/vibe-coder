@@ -97,13 +97,13 @@ func TestReadCacheAllowsReReadAfterMaskOrCompaction(t *testing.T) {
 	}
 
 	// Simulate masking past message 0: the earlier Read is no longer visible verbatim.
-	ag.wireMu.Lock()
-	ag.wire = wireState{
+	ag.wire.mu.Lock()
+	ag.wire.state = wireState{
 		set:        true,
 		gen:        sess.Generation(),
 		maskBefore: sess.MessageCount(),
 	}
-	ag.wireMu.Unlock()
+	ag.wire.mu.Unlock()
 
 	afterMask, _, err := ag.executeTool(context.Background(), readTool, "Read", map[string]any{"file_path": path}, toolExecutionMode{})
 	if err != nil || strings.Contains(afterMask.Output, "[already in context]") || !strings.Contains(afterMask.Output, "hello world") {

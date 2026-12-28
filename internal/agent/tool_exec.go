@@ -308,7 +308,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	if !mode.skipSessionRecord && a.MissionActive() {
 		observeMissionTool(ctx, toolName, toolParams, result, callSig, outputSig, inspection, concrete)
 	}
-	if _, loop := a.noProgress.observe(callSig, outputSig); loop {
+	if _, loop := a.guards.noProgress.observe(callSig, outputSig); loop {
 		return result, toolRan, fmt.Errorf("%w: %s produced identical output %d times in a row", ErrNoProgress, toolName, noProgressLimit)
 	}
 	// A read-only call is evidence when it inspects something new: a file range
@@ -335,7 +335,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 			a.noteConcreteAction()
 		}
 	}
-	step := a.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
+	step := a.guards.inspection.observe(inspection, concrete, !result.IsError, newEvidence)
 	if inspection && !result.IsError && !mode.skipSessionRecord {
 		a.countInspection(verdict)
 		a.recordInspection(toolName, toolParams, verdict, note, step)
@@ -502,7 +502,7 @@ func (a *Agent) rescuePathParam(ctx context.Context, toolName string, params map
 	a.mu.RLock()
 	side := a.side
 	decider := a.decider
-	goal := a.currentGoal
+	goal := a.work.currentGoal
 	a.mu.RUnlock()
 
 	cands := a.paths.Candidates(raw)
@@ -713,7 +713,7 @@ func (a *Agent) truncationNote(rawBytes int) (note, hint string) {
 	if a == nil {
 		return "", ""
 	}
-	if a.lastStop.truncated() {
+	if a.wire.lastStop.truncated() {
 		limit := "the provider's output limit"
 		if a.cfg != nil && a.cfg.MaxTokens > 0 {
 			limit = fmt.Sprintf("the max_tokens budget (%d)", a.cfg.MaxTokens)
@@ -721,7 +721,7 @@ func (a *Agent) truncationNote(rawBytes int) (note, hint string) {
 		return fmt.Sprintf("\nthe reply was cut at %s in the middle of this call, so %d bytes of arguments arrived and the JSON never closed: this is truncation, not a malformed call", limit, rawBytes),
 			"The previous tool call was truncated at the output limit, not malformed. Retry it split into smaller calls: for a large file write, use several Write calls with append=true, or build the file with a Bash heredoc in chunks."
 	}
-	if a.lastStop.Interrupted {
+	if a.wire.lastStop.Interrupted {
 		return fmt.Sprintf("\nthe response stream ended before the provider finished this call (%d bytes of arguments arrived): the connection was cut, so the JSON never closed", rawBytes),
 			"The previous tool call was cut by an interrupted response stream, not malformed. Repeat the same call; if it keeps happening, check the provider connection."
 	}

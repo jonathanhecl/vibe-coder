@@ -53,12 +53,12 @@ func (a *Agent) ResolveStaleChecklist(now time.Time, discard bool) bool {
 		store.Reset()
 		m := a.MissionSnapshot()
 		if m.Status == tools.MissionStatusActive || m.Status == tools.MissionStatusBlocked {
-			a.mission.Restore(tools.Mission{})
+			a.work.mission.Restore(tools.Mission{})
 		}
 		a.mu.Lock()
-		a.resume = nil
-		a.currentGoal = ""
-		a.checklistPaused = false
+		a.work.resume = nil
+		a.work.currentGoal = ""
+		a.work.checklistPaused = false
 		a.mu.Unlock()
 		if a.perm != nil {
 			a.perm.SetUnattended(false)

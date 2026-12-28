@@ -13,8 +13,8 @@ import (
 // place.
 func TestCapContinuationPromptConverges(t *testing.T) {
 	ag := newMissionAgent(t)
-	ag.turnStarted = time.Now().Add(-4 * time.Minute)
-	ag.turnToolCalls.Store(38)
+	ag.guards.started = time.Now().Add(-4 * time.Minute)
+	ag.guards.toolCalls.Store(38)
 	ag.todoWriteTool().Store().Replace([]tools.TodoItem{
 		{ID: "1", Content: "Finish the migration", Status: tools.TodoStatusPending},
 	})

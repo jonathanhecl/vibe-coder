@@ -33,7 +33,7 @@ func TestNewUserPromptNotHijackedByStalePendingTodos(t *testing.T) {
 		{ID: "2", Content: "run stale tests", Status: tools.TodoStatusPending},
 	})
 	ag.mu.Lock()
-	ag.currentGoal = "finish the old refactor"
+	ag.work.currentGoal = "finish the old refactor"
 	ag.mu.Unlock()
 	ag.PersistWorkState()
 
@@ -224,7 +224,7 @@ func TestRuntimeStateNoteAnchorsFollowUpGoalEvenWithActiveMissionAndNotes(t *tes
 	ag, _, _ := newTurnAgent(t, &fakeClient{})
 	ag.StartMission("download dataset")
 	ag.mu.Lock()
-	ag.currentGoal = "download the lightweight JSON mirror only"
+	ag.work.currentGoal = "download the lightweight JSON mirror only"
 	ag.mu.Unlock()
 
 	notesTool := ag.reg.Get("SessionNotes")

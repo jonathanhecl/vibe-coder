@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
@@ -58,7 +57,7 @@ func (a *Agent) LastStopReason() string {
 	if a == nil {
 		return ""
 	}
-	return a.lastStop.Reason
+	return a.wire.lastStop.Reason
 }
 
 type Agent struct {
@@ -81,109 +80,32 @@ type Agent struct {
 	autoTest    *gitx.AutoTest
 	// diagnostics is the language server consulted after every successful edit.
 	// Nil (the default) disables the automatic diagnostics path.
-	diagnostics diagnosticsSource
-	rag         ragProvider
-	paths       *pathMemory
-	side        *sidecar.Pool
-	// visionRole is the model explicitly bound to the vision role
-	// (/setmodel vision). When set it describes images before the main
-	// model and the sidecar are consulted.
-	visionRole       *visionrole.Describer
-	decider          decision.Decider
-	currentGoal      string            // verbatim text of the user's request for this Run()
-	resume           *resumeCheckpoint // durable continuation cursor; guarded by mu
-	checklistPaused  bool              // pauses leftover pending TODOs from restored sessions or earlier turns so a new unrelated user message is never hijacked; guarded by mu
-	runContextBlocks []string          // ephemeral RAG/memory blocks for the active Run(); guarded by mu
-	ctxStore         *contextfiles.Store
-	imgCache         *vision.Cache
-	lastImage        string // newest user-attached image path; guarded by mu
-	// mission is the agent-declared long-running goal. While active, the
-	// runtime keeps starting turns until the agent completes or blocks it.
-	mission *tools.MissionStore
-	// notes is the per-session working-notes store behind the SessionNotes
-	// tool. notesSessionID records which session owns the current notes so a
-	// session switch (/new, resume, Clear) cannot leak them into the new one.
-	notes          *tools.NoteStore
-	notesSessionID string
-	// turnToolCalls counts tool executions in the current Run so the mission
-	// loop can detect a turn that did no work at all (a stall) without imposing
-	// an arbitrary turn limit.
-	turnToolCalls atomic.Int32
-	// noProgress stops a run that keeps repeating the same tool call with
-	// identical output, so an active mission cannot spin forever.
-	noProgress noProgressGuard
-	// inspection stops the broader stall where different read-only commands
-	// keep inspecting state without taking any concrete action.
-	inspection inspectionGuard
-	// replyRepeat stops a turn that keeps restating the same visible answer
-	// while the checklist does not move (the text-only version of the same
-	// stall: no tool call to compare, so noProgressGuard never sees it).
-	replyRepeat replyRepeatGuard
-	// descCacheStore memoizes sidecar-generated image descriptions
-	// ("borrowed vision") per file revision.
+	diagnostics    diagnosticsSource
+	rag            ragProvider
+	paths          *pathMemory
+	side           *sidecar.Pool
+	visionRole     *visionrole.Describer
+	decider        decision.Decider
+	ctxStore       *contextfiles.Store
+	imgCache       *vision.Cache
+	lastImage      string // newest user-attached image path; guarded by mu
 	descCacheStore *vision.Cache
-	// metrics records one entry per model request (token usage, prompt
-	// section sizes). It writes a JSONL file unless the session is
-	// temporal or metrics are disabled; the in-memory summary always runs.
-	metrics *metrics.Recorder
-	// metricsSeq numbers the recorded entries within this agent.
-	metricsSeq int
+	metrics        *metrics.Recorder
+	metricsSeq     int
 	// busyRetryFirst/busyRetryNext override how long chatOnce waits before
 	// retrying a model that reports it is busy (zero uses the defaults: 30s
 	// then 60s). Tests shorten them so the retry path runs without real sleeps.
 	busyRetryFirst time.Duration
 	busyRetryNext  time.Duration
-	// lastUsage holds the provider-reported token usage of the most recent
-	// chat stream (nil until the first done chunk with usage arrives).
-	lastUsage *llm.Usage
-	// compactionCount and lastCompactionErr explain a thrashing session in the
-	// anomaly report: a compaction that keeps failing is why reads get elided
-	// and the model asks for them again.
-	compactionCount   int
-	lastCompactionErr string
-	// inspectionSeen fingerprints the read-only calls already made this turn, so
-	// a new range or query counts as evidence and a repeated one as churn.
-	inspectionSeen map[string]struct{}
-	// inspectionCoverage records which file spans a Read already returned this
-	// turn, tagged with the transcript index of each result, so a re-read is
-	// judged by coverage and a result the wire elided is not "already seen".
-	inspectionCoverage map[string][]coveredRange
-	// inspectionResultMsg maps an evidence key to the transcript index of its
-	// result, which is how a re-fetch after wire masking is told apart from a
-	// loop.
-	inspectionResultMsg map[string]int
-	// inspectionRecords is the per-turn trail the anomaly report prints, so a
-	// nudge can be audited call by call.
-	inspectionRecords []inspectionRecord
-	// inspectionTotals counts every scored inspection of the turn; the trail is
-	// a window and must not be used for totals.
-	inspectionTotals inspectionTotals
-	// turnStartMessage is the transcript index where the current turn began,
-	// used to count the narration it produced; turnStarted is when it began.
-	turnStartMessage int
-	turnStarted      time.Time
-	// turnConcreteCalls counts successful state-changing calls this turn, and
-	// lastConcreteCall is the call number of the most recent one.
-	turnConcreteCalls atomic.Int32
-	lastConcreteCall  int
-	// lastStop records how the provider ended the reply that just streamed,
-	// so a tool call whose arguments end mid-JSON is reported as truncation
-	// instead of a malformed call.
-	lastStop turnStop
-	// wire tracks the send-time transcript window: the session generation it
-	// was computed for, the masking frontier, and the sticky window start.
-	wireMu sync.Mutex
-	wire   wireState
-	// reads tracks unchanged files whose Read results are still visible in the
-	// current wire window so redundant re-reads short-circuit.
-	reads readCache
-	// compactedPending marks that a compaction rewrote the transcript since
-	// the last recorded metrics entry, so the next entry carries
-	// Entry.Compacted.
-	compactedPending atomic.Bool
 
-	// sysPrompt caches the stable system prompt until disk/registry inputs change.
-	sysPrompt promptCache
+	// work holds durable and per-run task state (goal, mission, notes, resume
+	// checkpoint, checklist pause flag, and ephemeral run context blocks).
+	work workState
+	// guards holds per-turn anti-loop guards and inspection accounting state.
+	guards turnGuards
+	// wire holds send-time transcript windowing, read/prompt caches, compaction
+	// diagnostics, and last-reply provider metadata.
+	wire wirePipeline
 	// vmem holds the optional per-session experimental paged context graph.
 	vmem vmemRuntime
 }
@@ -233,6 +155,10 @@ func New(
 	sess *session.Session,
 	ui tui.UI,
 ) *Agent {
+	sessID := ""
+	if sess != nil {
+		sessID = sess.ID()
+	}
 	a := &Agent{
 		cfg:      cfg,
 		client:   client,
@@ -244,8 +170,7 @@ func New(
 		autoTest: gitx.NewAutoTest(cfg.Cwd),
 		paths:    newPathMemory(cfg.Cwd),
 		side:     sidecar.New(cfg, client),
-		mission:  tools.NewMissionStore(),
-		notes:    tools.NewNoteStore(),
+		work:     newWorkState(sessID),
 	}
 	if a.autoTest != nil && cfg != nil {
 		a.autoTest.SetSandboxPolicy(func() sandbox.Policy {
@@ -259,16 +184,13 @@ func New(
 			}
 		})
 	}
-	if sess != nil {
-		a.notesSessionID = sess.ID()
-	}
 	// Lazily resolved on each record: the session id can change (resume,
 	// /new) and temporal/isolated state lives on cfg.
 	a.metrics = metrics.NewRecorder(func() string { return a.MetricsPath() })
 	a.decider = decision.FromConfig(cfg)
 	// Mission tools were retired in favor of TodoWrite + /goal autonomous mode.
 	if reg != nil {
-		reg.Register(tools.NewSessionNotesTool(a.notes))
+		reg.Register(tools.NewSessionNotesTool(a.work.notes))
 		// One shared output cap for every tool that honors it, derived from
 		// the harness tuning knob (or 15% of the context window on auto).
 		reg.SetOutputLimit(tools.OutputLimitBytes(cfg))
