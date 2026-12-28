@@ -66,7 +66,7 @@ func runSwarmCommand(c *Ctx, args []string) error {
 	default:
 		objective := strings.TrimSpace(strings.Join(args, " "))
 		fmt.Fprintf(c.Out, "%s %s\n", st.BoldCyan("[swarm] Coordinator starting:"), st.BrightWhite(objective))
-		fmt.Fprintln(c.Out, st.Dim("Routing readers/verifiers to speed tier and isolating authors in git worktrees..."))
+		fmt.Fprintln(c.Out, st.Dim("Planning swarm execution..."))
 		return nil
 	}
 }
@@ -82,7 +82,15 @@ func printSwarmStatus(c *Ctx, snap swarm.Snapshot) {
 	if snap.Active {
 		state = "active"
 	}
-	fmt.Fprintf(c.Out, "Swarm (%s): %d/%d done", state, snap.DoneCount, snap.TotalCount)
+	profileTag := ""
+	if p := strings.TrimSpace(snap.Profile); p != "" {
+		if snap.TotalPhases > 1 && snap.Phase > 0 {
+			profileTag = fmt.Sprintf(" [%s P%d/%d]", p, snap.Phase, snap.TotalPhases)
+		} else {
+			profileTag = fmt.Sprintf(" [%s]", p)
+		}
+	}
+	fmt.Fprintf(c.Out, "Swarm (%s)%s: %d/%d done", state, profileTag, snap.DoneCount, snap.TotalCount)
 	if snap.FailedCount > 0 {
 		fmt.Fprintf(c.Out, ", %d failed", snap.FailedCount)
 	}
@@ -93,12 +101,19 @@ func printSwarmStatus(c *Ctx, snap swarm.Snapshot) {
 	if snap.Goal != "" {
 		fmt.Fprintf(c.Out, "Goal: %s\n", snap.Goal)
 	}
+	if note := strings.TrimSpace(snap.PlanNote); note != "" {
+		fmt.Fprintf(c.Out, "Plan: %s\n", note)
+	}
 	for _, w := range snap.Workers {
 		iso := ""
 		if w.Isolated {
 			iso = " · worktree"
 		}
-		fmt.Fprintf(c.Out, "  - %-12s [%-5s] %-9s %s%s\n", w.ID, w.ModelName, w.State, w.Title, iso)
+		tag := w.ModelName
+		if w.OrigTier != "" && w.OrigTier != swarm.TierAuto && !strings.EqualFold(string(w.OrigTier), w.ModelName) {
+			tag = fmt.Sprintf("%s->%s", w.OrigTier, w.ModelName)
+		}
+		fmt.Fprintf(c.Out, "  - %-12s [%-5s] %-9s %s%s\n", w.ID, tag, w.State, w.Title, iso)
 	}
 	fmt.Fprintln(c.Out, st.Dim("Use /swarm inspect <worker-id> to view a worker's full output."))
 }

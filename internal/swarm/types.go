@@ -57,6 +57,16 @@ func ParseModelTier(raw string) (ModelTier, bool) {
 	}
 }
 
+// ExecutionProfile identifies the scheduling strategy chosen for a swarm batch.
+type ExecutionProfile string
+
+const (
+	ProfileParallel    ExecutionProfile = "parallel"
+	ProfilePhased      ExecutionProfile = "phased"
+	ProfileSingleModel ExecutionProfile = "single-model"
+	ProfileSequential  ExecutionProfile = "sequential"
+)
+
 // WorkerState describes a worker's lifecycle phase.
 type WorkerState string
 
@@ -84,6 +94,7 @@ type WorkerStatus struct {
 	Role         Role
 	Title        string
 	Tier         ModelTier
+	OrigTier     ModelTier
 	ModelName    string
 	State        WorkerState
 	Activity     string
@@ -115,6 +126,10 @@ func (w WorkerStatus) Elapsed(now time.Time) time.Duration {
 type Snapshot struct {
 	Goal        string
 	Active      bool
+	Profile     string
+	PlanNote    string
+	Phase       int
+	TotalPhases int
 	StartedAt   time.Time
 	FinishedAt  time.Time
 	Workers     []WorkerStatus

@@ -17,7 +17,14 @@ func swarmEndpoints(cfg *config.Config, mainClient, fastClient llm.Client, fastM
 	if cfg != nil {
 		mainURL = cfg.EffectiveModelEndpoint()
 		mainModel = cfg.Model
-		speedURL = cfg.EffectiveSidecarEndpoint()
+		if cfg.RoleInUse(config.RoleRabbit) {
+			if provider, ok := cfg.RoleProvider(config.RoleRabbit); ok && strings.TrimSpace(provider.Endpoint) != "" {
+				speedURL = strings.TrimSpace(provider.Endpoint)
+			}
+		}
+		if speedURL == "" {
+			speedURL = cfg.EffectiveSidecarEndpoint()
+		}
 		if speedURL == "" {
 			speedURL = mainURL
 		}
@@ -45,6 +52,7 @@ func buildSwarmManager(cfg *config.Config, mainClient, fastClient llm.Client, fa
 		AppCfg: cfg,
 		Main:   mainEP,
 		Speed:  speedEP,
+		Prober: swarm.NewProber(),
 		Observer: func(snap swarm.Snapshot) {
 			if uiBox == nil {
 				return
@@ -72,13 +80,17 @@ func buildSwarmManager(cfg *config.Config, mainClient, fastClient llm.Client, fa
 				})
 			}
 			reporter.ShowSwarm(tui.SwarmSnapshot{
-				Goal:    snap.Goal,
-				Active:  snap.Active,
-				Done:    snap.DoneCount,
-				Total:   snap.TotalCount,
-				Failed:  snap.FailedCount,
-				Elapsed: snap.Elapsed(now),
-				Workers: workers,
+				Goal:        snap.Goal,
+				Active:      snap.Active,
+				Profile:     snap.Profile,
+				PlanNote:    snap.PlanNote,
+				Phase:       snap.Phase,
+				TotalPhases: snap.TotalPhases,
+				Done:        snap.DoneCount,
+				Total:       snap.TotalCount,
+				Failed:      snap.FailedCount,
+				Elapsed:     snap.Elapsed(now),
+				Workers:     workers,
 			})
 		},
 	})

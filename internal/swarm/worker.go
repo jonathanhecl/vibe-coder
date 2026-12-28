@@ -2,13 +2,18 @@ package swarm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"net"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/llm"
@@ -16,20 +21,67 @@ import (
 )
 
 const (
-	defaultWorkerTurns   = 6
-	maxWorkerTurns       = 12
-	maxWorkerInvokes     = 4
-	maxWorkerObsChars    = 6000
-	defaultWorkerNumCtx  = 16384
-	defaultWorkerNumPred = 2048
-	workerTemperature    = 0.1
+	defaultWorkerTurns     = 6
+	maxWorkerTurns         = 12
+	maxWorkerInvokes       = 4
+	maxWorkerObsChars      = 6000
+	defaultWorkerNumCtx    = 8192
+	authorWorkerNumCtx     = 16384
+	cpuReaderNumCtx        = 4096
+	cpuOtherNumCtx         = 8192
+	minWorkerNumCtx        = 2048
+	readerWorkerNumPred    = 1024
+	verifierWorkerNumPred  = 1536
+	authorWorkerNumPred    = 4096
+	workerTemperature      = 0.1
+	defaultWorkerIdleLimit = 90 * time.Second
+	workerChatRetries      = 1
+	workerNoProgressLimit  = 3
 )
 
-var workerInvokeRe = regexp.MustCompile(`(?is)<invoke[^>]*name=["']([A-Za-z0-9_:-]+)["'][^>]*>`)
+var (
+	workerInvokeRe = regexp.MustCompile(`(?is)<invoke[^>]*name=["']([A-Za-z0-9_:-]+)["'][^>]*>`)
+	// Overridable in tests for deterministic timeout/retry checks.
+	workerTurnTimeoutOverride time.Duration
+	workerIdleTimeoutOverride time.Duration
+	workerRetryDelayOverride  time.Duration
+)
+
+// workerRunOptions passes per-worker scheduling, probe, permission delegation,
+// and root-synchronization settings from Manager into runWorker.
+type workerRunOptions struct {
+	HostKey   string
+	HostLimit int
+	Probe     ModelProbe
+	HasProbe  bool
+	Prober    ProbeProvider
+	ToolExec  func(ctx context.Context, name string, params map[string]any) (string, error)
+	RootLock  *sync.RWMutex
+}
 
 type workerCall struct {
 	name   string
 	params map[string]any
+}
+
+type workerNoProgressGuard struct {
+	call   string
+	output string
+	streak int
+}
+
+func (g *workerNoProgressGuard) observe(toolName string, params map[string]any, output string) (int, bool) {
+	pbytes, _ := json.Marshal(params)
+	csum := sha256.Sum256(append([]byte(toolName+"\x00"), pbytes...))
+	osum := sha256.Sum256([]byte(output))
+	ckey := hex.EncodeToString(csum[:8])
+	okey := hex.EncodeToString(osum[:8])
+	if ckey == g.call && okey == g.output {
+		g.streak++
+	} else {
+		g.call, g.output, g.streak = ckey, okey, 1
+	}
+	return g.streak, g.streak >= workerNoProgressLimit
 }
 
 func buildWorkerTools(appCfg *config.Config, role Role, workDir string) map[string]tools.Tool {
@@ -45,7 +97,6 @@ func buildWorkerTools(appCfg *config.Config, role Role, workDir string) map[stri
 		allowed["Edit"] = tools.NewEditTool()
 	case RoleVerifier:
 		bash := tools.NewBashTool()
-		bash.SetConfig(appCfg)
 		if workDir != "" {
 			bash.SetWorkDir(workDir)
 		}
@@ -115,43 +166,18 @@ func buildWorkerSystemPrompt(role Role, workDir string, allowed map[string]tools
 }
 
 func scopeWorkerParams(toolName string, params map[string]any, workDir string) (map[string]any, error) {
-	if workDir == "" {
+	if strings.TrimSpace(workDir) == "" {
 		return params, nil
 	}
 	copied := make(map[string]any, len(params))
 	for k, v := range params {
 		copied[k] = v
 	}
-	rootAbs, err := filepath.Abs(workDir)
-	if err != nil {
-		return nil, err
-	}
-	rootAbs = filepath.Clean(rootAbs)
-
-	scopePath := func(raw string) (string, error) {
-		p := strings.TrimSpace(raw)
-		if p == "" {
-			return rootAbs, nil
-		}
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(rootAbs, p)
-		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return "", err
-		}
-		abs = filepath.Clean(abs)
-		rel, err := filepath.Rel(rootAbs, abs)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return "", fmt.Errorf("path %q escapes worker workspace %s", raw, rootAbs)
-		}
-		return abs, nil
-	}
 
 	switch toolName {
 	case "Read", "Write", "Edit":
 		if fp, ok := copied["file_path"].(string); ok && strings.TrimSpace(fp) != "" {
-			scoped, err := scopePath(fp)
+			scoped, err := tools.ValidatePathWithinRoot(workDir, fp)
 			if err != nil {
 				return nil, err
 			}
@@ -165,7 +191,7 @@ func scopeWorkerParams(toolName string, params map[string]any, workDir string) (
 				if !ok {
 					continue
 				}
-				scoped, err := scopePath(s)
+				scoped, err := tools.ValidatePathWithinRoot(workDir, s)
 				if err != nil {
 					return nil, err
 				}
@@ -175,7 +201,7 @@ func scopeWorkerParams(toolName string, params map[string]any, workDir string) (
 		}
 	case "Glob", "Grep":
 		raw, _ := copied["path"].(string)
-		scoped, err := scopePath(raw)
+		scoped, err := tools.ValidatePathWithinRoot(workDir, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -184,19 +210,190 @@ func scopeWorkerParams(toolName string, params map[string]any, workDir string) (
 	return copied, nil
 }
 
+func resolveWorkerNumCtx(appCfg *config.Config, role Role, opts workerRunOptions) int {
+	numCtx := defaultWorkerNumCtx
+	if role == RoleAuthor {
+		numCtx = authorWorkerNumCtx
+	}
+	if appCfg != nil && appCfg.ContextWindow > 0 && appCfg.ContextWindow < numCtx {
+		numCtx = appCfg.ContextWindow
+	}
+	if opts.HasProbe {
+		if opts.Probe.Residency == ResidencyCPU || opts.Probe.Residency == ResidencyMixed {
+			capCtx := cpuOtherNumCtx
+			if role == RoleReader {
+				capCtx = cpuReaderNumCtx
+			}
+			if numCtx > capCtx {
+				numCtx = capCtx
+			}
+		}
+		if opts.Probe.Caps.TrainedCtxLength > 0 && numCtx > opts.Probe.Caps.TrainedCtxLength {
+			numCtx = opts.Probe.Caps.TrainedCtxLength
+		}
+		// Never shrink below the currently loaded Ollama context length, which
+		// would force an expensive KV-cache reload mid-swarm.
+		if opts.Probe.Caps.LiveCtxLength > numCtx {
+			numCtx = opts.Probe.Caps.LiveCtxLength
+		}
+	}
+	if numCtx < minWorkerNumCtx {
+		numCtx = minWorkerNumCtx
+	}
+	return numCtx
+}
+
+func resolveWorkerNumPredict(appCfg *config.Config, role Role) int {
+	if appCfg != nil && appCfg.MaxTokens > 0 {
+		return appCfg.MaxTokens
+	}
+	switch role {
+	case RoleAuthor:
+		return authorWorkerNumPred
+	case RoleVerifier:
+		return verifierWorkerNumPred
+	default:
+		return readerWorkerNumPred
+	}
+}
+
+func resolveWorkerThink(appCfg *config.Config, role Role, ep ModelEndpoint, opts workerRunOptions) *llm.ThinkSetting {
+	if role == RoleReader || (role == RoleVerifier && strings.EqualFold(ep.Label, "speed")) {
+		return llm.ThinkOff()
+	}
+	level := ""
+	noThink := false
+	known := false
+	supported := false
+	if appCfg != nil {
+		level = appCfg.OllamaThinkLevel
+		noThink = appCfg.OllamaNoThink
+	}
+	if opts.HasProbe && opts.Probe.Caps.Thinking != "" && opts.Probe.Caps.Thinking != CapUnknown {
+		known = true
+		supported = opts.Probe.Caps.Thinking == CapConfirmed || opts.Probe.Caps.Thinking == CapInferred
+	} else if appCfg != nil && appCfg.ThinkingKnown {
+		known = true
+		supported = appCfg.ThinkingSupported
+	}
+	if known && !supported {
+		return nil
+	}
+	return llm.ResolveThinkSetting(level, noThink, known, supported)
+}
+
+func workerToolsSupported(appCfg *config.Config, ep ModelEndpoint, opts workerRunOptions) bool {
+	if u, ok := ep.Client.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(ep.Model) {
+		return false
+	}
+	if opts.HasProbe && (opts.Probe.Caps.RuntimeToolsOff || opts.Probe.Caps.Tools == CapUnsupported) {
+		return false
+	}
+	if appCfg != nil && appCfg.ToolsByModel != nil {
+		model := strings.TrimSpace(ep.Model)
+		if supported, ok := appCfg.ToolsByModel[model]; ok && !supported {
+			return false
+		}
+		if supported, ok := appCfg.ToolsByModel[strings.ToLower(model)]; ok && !supported {
+			return false
+		}
+	}
+	if appCfg != nil && appCfg.Model == ep.Model && appCfg.ToolsKnown && !appCfg.ToolsSupported {
+		return false
+	}
+	return true
+}
+
+func resolveWorkerKeepAlive(appCfg *config.Config, ep ModelEndpoint) int {
+	if appCfg == nil {
+		return 300
+	}
+	role := config.RoleSidecar
+	if strings.EqualFold(ep.Label, "main") {
+		role = config.RoleMain
+	}
+	ka := appCfg.KeepAliveFor(role)
+	if role != config.RoleMain && ka < 0 {
+		return 300
+	}
+	return ka
+}
+
+func resolveWorkerTurnTimeout(appCfg *config.Config) time.Duration {
+	if workerTurnTimeoutOverride > 0 {
+		return workerTurnTimeoutOverride
+	}
+	if appCfg != nil {
+		return appCfg.EffectiveChatTimeout()
+	}
+	return 15 * time.Minute
+}
+
+func resolveWorkerIdleTimeout(turnTimeout time.Duration, opts workerRunOptions) time.Duration {
+	if workerIdleTimeoutOverride > 0 {
+		return workerIdleTimeoutOverride
+	}
+	idle := defaultWorkerIdleLimit
+	if opts.HasProbe && opts.Probe.Healthy && opts.Probe.TTFT > 0 {
+		if scaled := opts.Probe.TTFT * 10; scaled > idle {
+			idle = scaled
+		}
+	}
+	if idle > turnTimeout && turnTimeout > 0 {
+		idle = turnTimeout
+	}
+	return idle
+}
+
+func isWorkerTransientError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		switch {
+		case errors.Is(e, syscall.ECONNREFUSED),
+			errors.Is(e, syscall.ECONNRESET),
+			errors.Is(e, syscall.ETIMEDOUT),
+			errors.Is(e, syscall.EHOSTUNREACH):
+			return true
+		}
+		msg := strings.ToLower(e.Error())
+		if strings.Contains(msg, "connection refused") ||
+			strings.Contains(msg, "connection reset") ||
+			strings.Contains(msg, "broken pipe") ||
+			strings.Contains(msg, "temporary") ||
+			strings.Contains(msg, "busy") ||
+			strings.Contains(msg, "503") ||
+			strings.Contains(msg, "502") ||
+			strings.Contains(msg, "429") {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) runWorker(
 	ctx context.Context,
 	spec TaskSpec,
 	ep ModelEndpoint,
 	workDir string,
+	opts workerRunOptions,
 	onProgress func(activity string, turns int),
 ) (string, error) {
 	if ep.Client == nil || strings.TrimSpace(ep.Model) == "" {
 		return "", fmt.Errorf("no model endpoint configured for worker %s", spec.ID)
 	}
-	allowed := buildWorkerTools(m.appCfg(), spec.Role, workDir)
+	appCfg := m.appCfg()
+	allowed := buildWorkerTools(appCfg, spec.Role, workDir)
 	chatTools := buildWorkerChatTools(allowed)
-	if u, ok := ep.Client.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(ep.Model) {
+	if !workerToolsSupported(appCfg, ep, opts) {
 		chatTools = nil
 	}
 
@@ -205,30 +402,65 @@ func (m *Manager) runWorker(
 		{Role: "user", Content: spec.Prompt},
 	}
 
-	numCtx := defaultWorkerNumCtx
-	if cfg := m.appCfg(); cfg != nil && cfg.ContextWindow > 0 && cfg.ContextWindow < numCtx {
-		numCtx = cfg.ContextWindow
-	}
-	keepAlive := 300
-	if cfg := m.appCfg(); cfg != nil {
-		role := config.RoleSidecar
-		if ep.Label == "main" {
-			role = config.RoleMain
-		}
-		keepAlive = cfg.KeepAliveFor(role)
+	numCtx := resolveWorkerNumCtx(appCfg, spec.Role, opts)
+	numPredict := resolveWorkerNumPredict(appCfg, spec.Role)
+	think := resolveWorkerThink(appCfg, spec.Role, ep, opts)
+	keepAlive := resolveWorkerKeepAlive(appCfg, ep)
+	turnTimeout := resolveWorkerTurnTimeout(appCfg)
+	idleTimeout := resolveWorkerIdleTimeout(turnTimeout, opts)
+
+	hostKey := strings.TrimSpace(opts.HostKey)
+	if hostKey == "" {
+		hostKey = CanonicalHostKey(ep.EndpointKey)
 	}
 
+	var guard workerNoProgressGuard
 	lastReply := ""
+	lastHadCalls := false
 	for turn := 0; turn < spec.MaxTurns; turn++ {
 		if ctx.Err() != nil {
 			return lastReply, ctx.Err()
 		}
-		onProgress(fmt.Sprintf("thinking (%s)", ep.Label), turn+1)
 
-		reply, nativeCalls, err := m.workerChat(ctx, ep, messages, chatTools, numCtx, keepAlive)
-		if err != nil {
-			return lastReply, err
+		var reply string
+		var nativeCalls []workerCall
+		var err error
+		emptyRetried := false
+		for attempt := 0; attempt <= workerChatRetries; attempt++ {
+			reply, nativeCalls, err = m.workerChat(ctx, ep, hostKey, opts, messages, chatTools, numCtx, numPredict, keepAlive, think, turnTimeout, idleTimeout, func(activity string) {
+				if onProgress != nil {
+					onProgress(activity, turn+1)
+				}
+			})
+			if err != nil {
+				if attempt < workerChatRetries && isWorkerTransientError(err) && ctx.Err() == nil {
+					delay := workerRetryDelayOverride
+					if delay <= 0 {
+						delay = 250 * time.Millisecond
+					}
+					select {
+					case <-ctx.Done():
+						return lastReply, ctx.Err()
+					case <-time.After(delay):
+					}
+					continue
+				}
+				return lastReply, err
+			}
+			if strings.TrimSpace(reply) == "" && len(nativeCalls) == 0 {
+				if !emptyRetried && attempt < workerChatRetries {
+					emptyRetried = true
+					messages = append(messages, llm.Message{
+						Role:    "user",
+						Content: "Your previous response was empty. Reply with a concise factual summary or call an available tool.",
+					})
+					continue
+				}
+				return lastReply, fmt.Errorf("worker %s returned empty response", spec.ID)
+			}
+			break
 		}
+
 		lastReply = strings.TrimSpace(reply)
 
 		var calls []workerCall
@@ -238,6 +470,7 @@ func (m *Manager) runWorker(
 		} else {
 			calls = parseWorkerInvokes(reply, maxWorkerInvokes)
 		}
+		lastHadCalls = len(calls) > 0
 		if len(calls) == 0 {
 			return lastReply, nil
 		}
@@ -262,19 +495,44 @@ func (m *Manager) runWorker(
 			if ctx.Err() != nil {
 				return lastReply, ctx.Err()
 			}
-			onProgress(formatWorkerActivity(c.name, c.params), turn+1)
+			if onProgress != nil {
+				onProgress(formatWorkerActivity(c.name, c.params), turn+1)
+			}
 			t, ok := allowed[c.name]
 			var out string
 			if !ok {
 				out = fmt.Sprintf("Error: tool %q is not available to %s workers", c.name, spec.Role)
-			} else if scoped, err := scopeWorkerParams(c.name, c.params, workDir); err != nil {
-				out = "Error: " + err.Error()
+			} else if scoped, scopeErr := scopeWorkerParams(c.name, c.params, workDir); scopeErr != nil {
+				out = "Error: " + scopeErr.Error()
 			} else {
-				res := t.Execute(ctx, scoped)
-				out = truncateWorkerOutput(res.Output)
-				if res.IsError && res.HintsForModel != "" {
-					out += "\nHint: " + res.HintsForModel
+				execTool := func() string {
+					if opts.ToolExec != nil {
+						resOut, execErr := opts.ToolExec(ctx, c.name, scoped)
+						if execErr != nil {
+							if strings.TrimSpace(resOut) != "" {
+								return truncateWorkerOutput(resOut)
+							}
+							return "Error: " + execErr.Error()
+						}
+						return truncateWorkerOutput(resOut)
+					}
+					res := t.Execute(ctx, scoped)
+					resOut := truncateWorkerOutput(res.Output)
+					if res.IsError && res.HintsForModel != "" {
+						resOut += "\nHint: " + res.HintsForModel
+					}
+					return resOut
 				}
+				if spec.Role == RoleVerifier && c.name == "Bash" && opts.RootLock != nil {
+					opts.RootLock.RLock()
+					out = execTool()
+					opts.RootLock.RUnlock()
+				} else {
+					out = execTool()
+				}
+			}
+			if streak, looped := guard.observe(c.name, c.params, out); looped {
+				return lastReply, fmt.Errorf("worker %s stopped: no progress (%s repeated %d times with identical output)", spec.ID, c.name, streak)
 			}
 			if isNative {
 				messages = append(messages, llm.Message{Role: "tool", ToolName: c.name, Content: out})
@@ -289,49 +547,124 @@ func (m *Manager) runWorker(
 	if lastReply == "" {
 		return "", fmt.Errorf("worker reached turn limit (%d) without a final answer", spec.MaxTurns)
 	}
+	if lastHadCalls {
+		return lastReply + "\n\n[Worker reached its turn limit before producing a final summary.]", nil
+	}
 	return lastReply, nil
 }
 
 func (m *Manager) workerChat(
 	ctx context.Context,
 	ep ModelEndpoint,
+	hostKey string,
+	opts workerRunOptions,
 	messages []llm.Message,
 	chatTools []llm.ChatTool,
-	numCtx, keepAlive int,
+	numCtx, numPredict, keepAlive int,
+	think *llm.ThinkSetting,
+	turnTimeout, idleTimeout time.Duration,
+	onActivity func(string),
 ) (string, []workerCall, error) {
-	release, err := m.scheduler().Acquire(ctx, ep.EndpointKey)
+	if onActivity != nil {
+		onActivity("waiting (gpu)")
+	}
+	release, err := m.scheduler().AcquireModel(ctx, hostKey, ep.Model, opts.HostLimit)
 	if err != nil {
 		return "", nil, err
 	}
 	defer release()
 
-	stream, err := ep.Client.Chat(ctx, llm.ChatRequest{
+	if onActivity != nil {
+		onActivity(fmt.Sprintf("thinking (%s)", ep.Label))
+	}
+
+	turnCtx := ctx
+	var cancel context.CancelFunc
+	if turnTimeout > 0 {
+		turnCtx, cancel = context.WithTimeout(ctx, turnTimeout)
+	} else {
+		turnCtx, cancel = context.WithCancel(ctx)
+	}
+	// Cancel the provider stream before release() frees the GPU slot (LIFO defers).
+	defer cancel()
+
+	start := time.Now()
+	stream, err := ep.Client.Chat(turnCtx, llm.ChatRequest{
 		Model:     ep.Model,
 		Messages:  messages,
 		Stream:    true,
+		Think:     think,
 		Tools:     chatTools,
 		KeepAlive: keepAlive,
 		Options: llm.ChatOptions{
 			NumCtx:      numCtx,
-			NumPredict:  defaultWorkerNumPred,
+			NumPredict:  numPredict,
 			Temperature: workerTemperature,
 		},
 	})
 	if err != nil {
 		return "", nil, err
 	}
+
 	var b strings.Builder
 	var rawCalls []llm.MessageToolCall
-	for chunk := range stream {
-		if chunk.Err != nil {
-			return "", nil, chunk.Err
+	var ttft time.Duration
+	var lastUsage *llm.Usage
+
+	var timer *time.Timer
+	var timerCh <-chan time.Time
+	if idleTimeout > 0 {
+		timer = time.NewTimer(idleTimeout)
+		defer timer.Stop()
+		timerCh = timer.C
+	}
+	resetIdle := func() {
+		if timer == nil {
+			return
 		}
-		rawCalls = llm.MergeToolCalls(rawCalls, chunk.ToolCalls)
-		b.WriteString(chunk.Delta)
-		if chunk.Done {
-			break
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(idleTimeout)
+	}
+
+	for {
+		select {
+		case <-turnCtx.Done():
+			return "", nil, turnCtx.Err()
+		case <-timerCh:
+			return "", nil, fmt.Errorf("worker stream stalled (no chunk for %s): %w", idleTimeout, context.DeadlineExceeded)
+		case chunk, ok := <-stream:
+			if !ok {
+				goto streamDone
+			}
+			resetIdle()
+			if chunk.Err != nil {
+				return "", nil, chunk.Err
+			}
+			if ttft == 0 && (chunk.Delta != "" || chunk.Thinking != "" || len(chunk.ToolCalls) > 0) {
+				ttft = time.Since(start)
+			}
+			if chunk.Usage != nil {
+				u := *chunk.Usage
+				lastUsage = &u
+			}
+			rawCalls = llm.MergeToolCalls(rawCalls, chunk.ToolCalls)
+			b.WriteString(chunk.Delta)
+			if chunk.Done {
+				goto streamDone
+			}
 		}
 	}
+
+streamDone:
+	if opts.Prober != nil && lastUsage != nil {
+		opts.Prober.RecordUsage(hostKey, ep.Model, ttft, *lastUsage)
+	}
+
 	calls := make([]workerCall, 0, len(rawCalls))
 	for _, rc := range rawCalls {
 		name := strings.TrimSpace(rc.Function.Name)
@@ -348,22 +681,20 @@ func (m *Manager) workerChat(
 }
 
 func parseWorkerInvokes(reply string, maxCalls int) []workerCall {
+	if maxCalls <= 0 || !strings.Contains(strings.ToLower(reply), "<invoke") {
+		return nil
+	}
 	var out []workerCall
-	remaining := reply
-	for len(out) < maxCalls {
-		loc := workerInvokeRe.FindStringSubmatchIndex(remaining)
-		if loc == nil {
+	for _, loc := range workerInvokeRe.FindAllStringSubmatchIndex(reply, -1) {
+		if len(loc) < 4 || len(out) >= maxCalls {
 			break
 		}
-		name := strings.TrimSpace(remaining[loc[2]:loc[3]])
-		after := remaining[loc[1]:]
-		endIdx := strings.Index(strings.ToLower(after), "</invoke>")
-		if endIdx < 0 {
-			break
+		name := strings.TrimSpace(reply[loc[2]:loc[3]])
+		if name == "" {
+			continue
 		}
-		body := strings.TrimSpace(after[:endIdx])
-		remaining = after[endIdx+len("</invoke>"):]
-		if body == "" {
+		body, _, ok := scanWorkerBalancedJSON(reply, loc[1])
+		if !ok {
 			continue
 		}
 		var params map[string]any
@@ -372,11 +703,50 @@ func parseWorkerInvokes(reply string, maxCalls int) []workerCall {
 		} else if err := json.Unmarshal([]byte(body), &params); err != nil {
 			continue
 		}
-		if name != "" {
-			out = append(out, workerCall{name: name, params: params})
-		}
+		out = append(out, workerCall{name: name, params: params})
 	}
 	return out
+}
+
+func scanWorkerBalancedJSON(s string, start int) (string, int, bool) {
+	i := start
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+		i++
+	}
+	if i >= len(s) || s[i] != '{' {
+		return "", i, false
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for j := i; j < len(s); j++ {
+		c := s[j]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return s[i : j+1], j + 1, true
+			}
+		}
+	}
+	return "", len(s), false
 }
 
 func formatWorkerActivity(toolName string, params map[string]any) string {
@@ -387,9 +757,7 @@ func formatWorkerActivity(toolName string, params map[string]any) string {
 			break
 		}
 	}
-	if len(target) > 40 {
-		target = target[:39] + "…"
-	}
+	target = truncateRunes(target, 40)
 	if target == "" {
 		return toolName
 	}
@@ -397,8 +765,9 @@ func formatWorkerActivity(toolName string, params map[string]any) string {
 }
 
 func truncateWorkerOutput(out string) string {
-	if len(out) <= maxWorkerObsChars {
+	runes := []rune(out)
+	if len(runes) <= maxWorkerObsChars {
 		return out
 	}
-	return out[:maxWorkerObsChars] + "\n...[truncated]..."
+	return string(runes[:maxWorkerObsChars]) + "\n...[truncated]..."
 }
