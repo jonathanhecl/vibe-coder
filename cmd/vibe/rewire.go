@@ -8,6 +8,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/slash"
+	"github.com/jonathanhecl/vibe-coder/internal/swarm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 )
 
@@ -29,7 +30,12 @@ func makeProviderRewirer(
 	reg *tools.Registry,
 	uiBox *uiHolder,
 	slashCtx *slash.Ctx,
+	swarmMgr ...*swarm.Manager,
 ) func() {
+	var sw *swarm.Manager
+	if len(swarmMgr) > 0 {
+		sw = swarmMgr[0]
+	}
 	lastMainKey := mainTargetKey(cfg)
 	return func() {
 		if cfg == nil {
@@ -75,6 +81,10 @@ func makeProviderRewirer(
 			if sub, ok := reg.Get("SubAgent").(*tools.SubAgentTool); ok {
 				sub.SetClient(mainClient)
 				sub.SetFastClient(fastClient, fastModel)
+			}
+			if sw != nil {
+				mainEP, speedEP := swarmEndpoints(cfg, mainClient, fastClient, fastModel)
+				sw.Rewire(mainEP, speedEP)
 			}
 			if di, ok := reg.Get("DescribeImage").(*tools.DescribeImageTool); ok {
 				di.Rewire(mainClient, sidePool, visionRole)

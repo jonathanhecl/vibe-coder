@@ -91,6 +91,8 @@ func helpGroups() []helpGroup {
 			{"/code", "exit plan mode and return to coding mode"},
 			{"/approve", "exit plan mode and resume act mode in the same chat"},
 			{"/goal <objective>", "start autonomous goal mode (unattended, continues until done)"},
+			{"/swarm <objective>", "run a local-first worker swarm (speed for read/verify, worktrees for authors)"},
+			{"/swarm status|inspect <id>", "inspect the latest swarm overview or one worker's output"},
 			{"/mission", "show active autonomous goal status (alias for /goal status/control)"},
 			{"/mission start <goal>", "start autonomous goal mode (alias for /goal)"},
 			{"/mission done [summary]", "mark the active goal complete (e.g. you did the work yourself)"},

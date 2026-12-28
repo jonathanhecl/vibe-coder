@@ -40,9 +40,9 @@ type Watcher struct {
 
 var ignoredDirs = map[string]struct{}{
 	".git": {}, "node_modules": {}, "dist": {}, "target": {}, "vendor": {}, "build": {}, ".vibe-coder": {},
-	// Folder-local scratch and pasted media of isolated/temporal runs: they
+	// Folder-local scratch, pasted media, and swarm worktrees: they
 	// change constantly and are not project edits.
-	".vibe-tmp": {}, ".vibe-isolated-media": {},
+	".vibe-tmp": {}, ".vibe-isolated-media": {}, ".vibe-swarm": {},
 }
 
 func New(cwd string) *Watcher {

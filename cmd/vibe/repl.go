@@ -17,6 +17,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/runner"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/slash"
+	"github.com/jonathanhecl/vibe-coder/internal/swarm"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -54,7 +55,7 @@ func runInitialPrompt(rootCtx context.Context, cfg *config.Config, ag *agent.Age
 	), nil
 }
 
-func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client llm.Client, ag *agent.Agent, sess *session.Session, perm *permissions.Manager, reg *tools.Registry, uiBox *uiHolder, ctxStore *contextfiles.Store, mcpMgr *mcp.Manager, lspMgr *lsp.Manager) {
+func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client llm.Client, ag *agent.Agent, sess *session.Session, perm *permissions.Manager, reg *tools.Registry, uiBox *uiHolder, ctxStore *contextfiles.Store, mcpMgr *mcp.Manager, lspMgr *lsp.Manager, swarmMgr *swarm.Manager) {
 	// Model listing (/models) should come from the default provider, not from
 	// the main model's chat client, so capabilities match the provider's API.
 	// The main client stays available for live capability probes.
@@ -75,9 +76,10 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client llm.
 		Prompter:      uiBox.Get(),
 		MCP:           mcpMgr,
 		LSP:           lspMgr,
+		Swarm:         swarmMgr,
 	}
 	slashCtx.OnUIChange = makeUISwitcher(cfg, ag, sess, reg, uiBox, slashCtx)
-	slashCtx.OnProvidersChange = makeProviderRewirer(cfg, ag, sess, perm, reg, uiBox, slashCtx)
+	slashCtx.OnProvidersChange = makeProviderRewirer(cfg, ag, sess, perm, reg, uiBox, slashCtx, swarmMgr)
 	wireImageAttacher(uiBox.Get(), slashCtx)
 	// Slash commands typed while the agent works are executed by the runtime
 	// at the next safe point in the loop, never sent to the model as prompts.
@@ -203,6 +205,12 @@ func handleInputLine(rootCtx context.Context, slashCtx *slash.Ctx, ag *agent.Age
 				_ = slashCtx.Session.Save()
 				return false
 			}
+		}
+		if task, ok := slash.SwarmTaskFromSlash(line); ok {
+			prompt := slash.FormatSwarmPrompt(task)
+			finishTurn(rootCtx, slashCtx.Cfg, slashCtx.Session, ag, ui, runPrompt(rootCtx, ag, ui, prompt))
+			_ = slashCtx.Session.Save()
+			return false
 		}
 		return false
 	}

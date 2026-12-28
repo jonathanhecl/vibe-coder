@@ -145,7 +145,7 @@ stale work.
 - **Tasks**: `TodoWrite` (live to-do panel).
 - **Notes**: `SessionNotes` (`upsert`/`get`/`list`) — durable per-session working notes; e.g. `{"action":"upsert","id":"root-cause","kind":"fact","content":"timeout is the 30s client default","evidence":"internal/client.go:42"}`.
 - **Questions**: `AskUserQuestion` for interactive multi-choice prompts.
-- **Orchestration**: `SubAgent` (bounded ReAct loop over Read/Glob/Grep, opt-in writes) and `ParallelAgents` (explicit model calls only).
+- **Orchestration**: `SubAgent` (bounded ReAct loop over Read/Glob/Grep, opt-in writes), `ParallelAgents` (explicit model calls only), and `Swarm` (local-first hub-and-spoke worker pool with `speed`/`main` routing, per-endpoint GPU-safe scheduling, isolated `git worktree` authors, and a compact overview card).
 - **Git**: `GitStatus`, `GitDiff`, `GitUndo` (restore the latest vibe-coder checkpoint).
 - **All file-search tools** skip heavy directories (`.git`, `node_modules`, `vendor`, etc.) and respect cancellation.
 
@@ -992,6 +992,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 - `/offline [on|off|status]` — toggle or set offline mode; blocks network tools (`WebSearch`, `WebFetch`, `HTTPRequest`) and external shell commands (curl, wget, etc., verified via the decision model or regex heuristics) while keeping `localhost` accessible
 - `/webguard [on|off|status]` — toggle or inspect the experimental web-content prompt-injection guard (default on); fetched content is sanitized, flagged, and framed as untrusted data
 - `/sandbox [auto|on|off|status]` — inspect or change the OS-level shell sandbox mode (`auto`, `on`, or `off`) at runtime
+- `/swarm <objective>` — decompose and run a local-first worker swarm (`reader`/`verifier` on the `speed`/sidecar tier, `author` on `main` in isolated `git worktree`s, per-endpoint GPU-safe scheduling, and a compact overview panel); `/swarm status` shows the latest run and `/swarm inspect <worker-id>` prints one worker's full output
 
 ### Git
 
@@ -1275,6 +1276,10 @@ packages:
 8. **Safety & OS sandbox** (`internal/safety`, `internal/sandbox`) enforce a
    strict environment allowlist (`CleanEnv`) and native OS isolation
    (macOS Seatbelt, Linux `bwrap`) across shell tools and auto-tests.
+9. **Local-first swarm** (`internal/swarm`) coordinates typed workers
+   (`reader`, `author`, `verifier`) with per-endpoint inference scheduling,
+   `speed`/`main` model routing, `git worktree` isolation for authors, and
+   compact overview cards via `tui.SwarmReporter`.
 
 ## Contributing
 

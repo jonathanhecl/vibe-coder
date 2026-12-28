@@ -12,6 +12,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/mcp"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
+	"github.com/jonathanhecl/vibe-coder/internal/swarm"
 )
 
 type Ctx struct {
@@ -41,6 +42,8 @@ type Ctx struct {
 	// used by the Diagnostics tool. Optional: when nil the row reports that no
 	// server resolved for this workspace.
 	LSP LSPReporter
+	// Swarm is the session's local-first worker orchestrator, backing /swarm.
+	Swarm *swarm.Manager
 	// OnUIChange hot-swaps the active terminal UI when /ui switches modes.
 	OnUIChange func(mode string) error
 	// OnProvidersChange hot-rewires live clients and role consumers whenever
@@ -320,6 +323,8 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 		return true, false, nil
 	case "/goal":
 		return true, false, runGoalCommand(c, fields[1:])
+	case "/swarm":
+		return true, false, runSwarmCommand(c, fields[1:])
 	case "/mission":
 		return true, false, runMissionCommand(c, fields[1:])
 	case "/review":

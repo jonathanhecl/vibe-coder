@@ -40,6 +40,9 @@ type BashTool struct {
 	// cfg supplies the active OS sandbox policy. Nil keeps commands unsandboxed
 	// (used by isolated unit tests that construct NewBashTool directly).
 	cfg *config.Config
+	// workDir overrides the working directory and sandbox workspace root when
+	// set (used by swarm workers running inside isolated git worktrees).
+	workDir string
 	// maxOut caps the combined stdout+stderr returned to the model.
 	// Zero keeps the historical 30KB head/tail budget.
 	maxOut int
@@ -49,6 +52,9 @@ func NewBashTool() *BashTool { return &BashTool{} }
 
 // SetConfig binds runtime configuration (including OS sandbox policy).
 func (t *BashTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
+
+// SetWorkDir overrides cmd.Dir and the sandbox workspace root for this tool.
+func (t *BashTool) SetWorkDir(dir string) { t.workDir = strings.TrimSpace(dir) }
 
 // SetMaxOutputBytes sets the output cap; output longer than it is kept as
 // head and tail halves with a truncation marker in between.
@@ -122,6 +128,9 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) Result {
 	defer cancel()
 
 	policy := sandboxPolicyFromConfig(t.cfg)
+	if t.workDir != "" {
+		policy.Workspace = t.workDir
+	}
 	var cmd *exec.Cmd
 	var sandboxed bool
 	var cmdErr error
@@ -132,6 +141,9 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) Result {
 	}
 	if cmdErr != nil {
 		return errResult(cmdErr.Error())
+	}
+	if t.workDir != "" {
+		cmd.Dir = t.workDir
 	}
 	cmd.Env = safety.CleanEnv()
 	if sandboxed {

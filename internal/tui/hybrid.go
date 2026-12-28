@@ -60,6 +60,7 @@ type HybridUI struct {
 	thinkStart        time.Time
 	thinkBuf          strings.Builder
 	thinkRenderedRows int
+	swarmRenderedRows int
 	// thinkLastPaint throttles live repaints of the panel while the run-time
 	// footer is on screen: repainting on every streamed token would erase and
 	// redraw the footer hundreds of times per second.
@@ -189,6 +190,12 @@ func (h *HybridUI) ShowToolCall(name string, params map[string]any) {
 
 func (h *HybridUI) ShowToolResult(name, output string, isError bool, toolParams map[string]any) {
 	h.showToolResult(name, output, isError, toolParams)
+}
+
+var _ SwarmReporter = (*HybridUI)(nil)
+
+func (h *HybridUI) ShowSwarm(snap SwarmSnapshot) {
+	h.showSwarm(snap)
 }
 
 func (h *HybridUI) ShowTodos(items []TodoItem) {

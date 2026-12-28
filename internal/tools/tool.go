@@ -32,7 +32,7 @@ func EffectOf(tool Tool) Effect {
 	case *BashTool, *InteractiveBashTool, *SendInputTool, *TerminateSessionTool, *HTTPRequestTool,
 		*BackgroundRunTool, *BackgroundKillTool:
 		return EffectExecute
-	case *SubAgentTool, *ParallelAgentsTool:
+	case *SubAgentTool, *ParallelAgentsTool, *SwarmTool:
 		return EffectDelegate
 	default:
 		return EffectUnknown

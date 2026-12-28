@@ -45,7 +45,36 @@ var (
 	_ LiveCapture   = (*PlainUI)(nil)
 	_ EditTracker   = (*PlainUI)(nil)
 	_ EditSummary   = (*PlainUI)(nil)
+	_ SwarmReporter = (*PlainUI)(nil)
 )
+
+// SwarmWorkerView is the compact, overview-only state of one swarm worker.
+type SwarmWorkerView struct {
+	ID       string
+	Role     string
+	ModelTag string
+	Title    string
+	State    string // queued | running | done | failed | cancelled
+	Activity string
+	Elapsed  time.Duration
+	Isolated bool
+}
+
+// SwarmSnapshot carries the summarized swarm state rendered in the TUI card.
+type SwarmSnapshot struct {
+	Goal    string
+	Active  bool
+	Done    int
+	Total   int
+	Failed  int
+	Elapsed time.Duration
+	Workers []SwarmWorkerView
+}
+
+// SwarmReporter is implemented by UIs that display compact swarm overview cards.
+type SwarmReporter interface {
+	ShowSwarm(snap SwarmSnapshot)
+}
 
 // ImageAttacher is implemented by a UI that can attach a clipboard image to the
 // prompt being typed (Ctrl+G). The runtime wires the clipboard through it; a UI

@@ -427,6 +427,23 @@ func delegateAllowsWrites(toolName string, params map[string]any) bool {
 		}
 		return false
 	}
+	if toolName == "Swarm" {
+		tasks, ok := params["tasks"].([]any)
+		if !ok {
+			return false
+		}
+		for _, item := range tasks {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			role := strings.ToLower(strings.TrimSpace(asString(m["role"])))
+			if role == "author" || role == "verifier" || role == "writer" || role == "coder" || role == "editor" || role == "tester" {
+				return true
+			}
+		}
+		return false
+	}
 	return false
 }
 

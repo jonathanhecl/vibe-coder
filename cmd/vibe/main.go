@@ -203,6 +203,8 @@ func runMain() error {
 	sub.SetFastClient(fastClient, fastModel)
 	reg.Register(sub)
 	reg.Register(tools.NewParallelAgentsTool(sub))
+	swarmMgr := buildSwarmManager(cfg, client, fastClient, fastModel, uiBox)
+	reg.Register(tools.NewSwarmTool(swarmMgr))
 	perm := permissions.NewManager(cfg)
 	// Discovered skill roots are read-only for the agent: Read/Glob/Grep
 	// under them run prompt-free; writes still prompt.
@@ -387,7 +389,7 @@ func runMain() error {
 		reportPendingWork(ag, uiBox.Get())
 	}
 	logger.Infof("Entering interactive REPL loop.")
-	runInteractiveREPL(rootCtx, cfg, client, ag, sess, perm, reg, uiBox, ctxStore, mcpMgr, lspMgr)
+	runInteractiveREPL(rootCtx, cfg, client, ag, sess, perm, reg, uiBox, ctxStore, mcpMgr, lspMgr, swarmMgr)
 	logger.Infof("Exiting interactive REPL loop, finishing execution.")
 	return nil
 }
