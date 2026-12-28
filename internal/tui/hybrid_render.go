@@ -97,6 +97,7 @@ func (h *HybridUI) paintThinkingLiveLocked() {
 			_, _ = fmt.Fprintf(h.plain.out, "%s\n", box)
 		}
 	})
+	h.swarmRenderedRows = 0
 	h.thinkRenderedRows = rows
 	h.thinkLastPaint = time.Now()
 }
@@ -129,6 +130,7 @@ func (h *HybridUI) repaintThinkingBoxLocked(settled, withElapsed bool) {
 			_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\r\x1b[J%s\n", rows, box)
 		})
 	}
+	h.swarmRenderedRows = 0
 	h.thinkRenderedRows = rows
 }
 
@@ -405,6 +407,7 @@ func (h *HybridUI) streamAssistant(text string) {
 
 		if visible != "" {
 			h.closeHybridThinkingLocked(true)
+			h.swarmRenderedRows = 0
 			if !h.plain.streamingAssistant {
 				hdr := hybridAsstBuildStyle.Render("● assistant")
 				if h.plain.planMode {
@@ -448,6 +451,7 @@ func (h *HybridUI) endAssistant(usage TurnUsage) {
 		rest = stripToolEnvelopes(rest)
 		if rest != "" {
 			h.closeHybridThinkingLocked(true)
+			h.swarmRenderedRows = 0
 			h.plain.ensureMarkdownLocked()
 			h.plain.markdown.Write(h.plain.out, rest)
 			h.plain.assistantHadVisible = true
@@ -471,6 +475,7 @@ func (h *HybridUI) endAssistant(usage TurnUsage) {
 		if speed := formatTokensPerSecond(usage); speed != "" {
 			footer += hybridFooterDimStyle.Render(" · ") + hybridFooterSpdStyle.Render(speed)
 		}
+		h.swarmRenderedRows = 0
 		_, _ = fmt.Fprintf(h.plain.out, "  %s\n", footer)
 		h.plain.assistantLines++
 	}
@@ -482,6 +487,7 @@ func (h *HybridUI) endAssistant(usage TurnUsage) {
 			h.plain.capture.withFooterHidden(func() {
 				_, _ = fmt.Fprintf(h.plain.out, "\x1b[%dA\x1b[J", rows)
 			})
+			h.swarmRenderedRows = 0
 		}
 	}
 	if !h.plain.assistantHadVisible {
@@ -497,6 +503,7 @@ func (h *HybridUI) showToolCall(name string, params map[string]any) {
 		h.plain.stopSpinner()
 		h.plain.mu.Lock()
 		h.closeHybridThinkingLocked(false)
+		h.swarmRenderedRows = 0
 		h.plain.mu.Unlock()
 	}
 	h.plain.ShowToolCall(name, params)
@@ -616,6 +623,7 @@ func (h *HybridUI) showToolResult(name, output string, isError bool, toolParams 
 
 	card := renderLeftRailBlock(body.String(), borderColor, 1, h.terminalCols())
 
+	h.swarmRenderedRows = 0
 	_, _ = fmt.Fprintln(h.plain.out, card)
 
 	h.plain.pendingActive = false
@@ -732,6 +740,7 @@ func (h *HybridUI) showTodos(items []TodoItem) {
 	boxWidth := h.hybridBoxWidth()
 	panel := renderRoundedBox(lines, lipgloss.NewStyle().Foreground(lipgloss.Color("63")), boxWidth)
 
+	h.swarmRenderedRows = 0
 	_, _ = fmt.Fprintf(h.plain.out, "\n%s\n", panel)
 }
 
@@ -748,6 +757,7 @@ func (h *HybridUI) EchoContinuation(text string) {
 	panel := renderTitledBox([]string{body}, lipgloss.NewStyle().Foreground(lipgloss.Color("154")), h.hybridBoxWidth(), title)
 	h.plain.mu.Lock()
 	defer h.plain.mu.Unlock()
+	h.swarmRenderedRows = 0
 	_, _ = fmt.Fprintln(h.plain.out, panel)
 }
 

@@ -62,13 +62,17 @@ type SwarmWorkerView struct {
 
 // SwarmSnapshot carries the summarized swarm state rendered in the TUI card.
 type SwarmSnapshot struct {
-	Goal    string
-	Active  bool
-	Done    int
-	Total   int
-	Failed  int
-	Elapsed time.Duration
-	Workers []SwarmWorkerView
+	Goal        string
+	Profile     string
+	PlanNote    string
+	Phase       int
+	TotalPhases int
+	Active      bool
+	Done        int
+	Total       int
+	Failed      int
+	Elapsed     time.Duration
+	Workers     []SwarmWorkerView
 }
 
 // SwarmReporter is implemented by UIs that display compact swarm overview cards.
