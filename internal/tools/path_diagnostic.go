@@ -42,6 +42,9 @@ func validateExistingFileForRead(path string) validationResult {
 	if info.IsDir() {
 		return validationResult{UserError: "PATH ERROR: path is a directory; expected a file.", AssistantHints: assistantPathHints(path, "read", nil)}
 	}
+	if pst, perr := os.Lstat(filepath.Dir(path)); perr == nil && pst.Mode()&os.ModeSymlink != 0 {
+		return validationResult{UserError: "refusing to read through symlink parent directory"}
+	}
 	return validationResult{}
 }
 
@@ -61,6 +64,19 @@ func validateWriteTargetPath(path string) validationResult {
 		return validationResult{UserError: fmt.Sprintf("PATH ERROR: invalid path: %v.", err), AssistantHints: assistantPathHints(path, "write", err)}
 	}
 
+	parent := filepath.Dir(path)
+	pst, perr := os.Lstat(parent)
+	if perr == nil {
+		if pst.Mode()&os.ModeSymlink != 0 {
+			return validationResult{UserError: "refusing to write through symlink parent directory"}
+		}
+		if !pst.IsDir() {
+			return validationResult{UserError: fmt.Sprintf("PATH ERROR: parent %q is not a directory.", parent), AssistantHints: assistantPathHints(parent, "write parent", nil)}
+		}
+	} else if !errors.Is(perr, os.ErrNotExist) {
+		return validationResult{UserError: fmt.Sprintf("PATH ERROR: cannot access parent directory %q: %v.", parent, perr), AssistantHints: assistantPathHints(parent, "write parent", perr)}
+	}
+
 	info, err := os.Lstat(path)
 	if err == nil {
 		if info.IsDir() {
@@ -71,19 +87,64 @@ func validateWriteTargetPath(path string) validationResult {
 	if !errors.Is(err, os.ErrNotExist) {
 		return validationResult{UserError: fmt.Sprintf("PATH ERROR: cannot access path: %v.", err), AssistantHints: assistantPathHints(path, "write", err)}
 	}
-
-	parent := filepath.Dir(path)
-	pst, perr := os.Lstat(parent)
-	if perr != nil {
-		if errors.Is(perr, os.ErrNotExist) {
-			return validationResult{}
-		}
-		return validationResult{UserError: fmt.Sprintf("PATH ERROR: cannot access parent directory %q: %v.", parent, perr), AssistantHints: assistantPathHints(parent, "write parent", perr)}
-	}
-	if !pst.IsDir() {
-		return validationResult{UserError: fmt.Sprintf("PATH ERROR: parent %q is not a directory.", parent), AssistantHints: assistantPathHints(parent, "write parent", nil)}
-	}
 	return validationResult{}
+}
+
+// ValidatePathWithinRoot resolves raw against root and rejects lexical escapes
+// and any symlink component strictly below root (avoiding false positives on
+// platform root symlinks such as /var -> /private/var).
+func ValidatePathWithinRoot(root, raw string) (string, error) {
+	rootAbs, err := filepath.Abs(strings.TrimSpace(root))
+	if err != nil {
+		return "", err
+	}
+	rootAbs = filepath.Clean(rootAbs)
+	rootCanon := rootAbs
+	if eval, err := filepath.EvalSymlinks(rootAbs); err == nil && eval != "" {
+		rootCanon = filepath.Clean(eval)
+	}
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return rootAbs, nil
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(rootAbs, p)
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+	rel, err := filepath.Rel(rootAbs, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		// Allow paths already given using the canonicalized root prefix.
+		relCanon, cerr := filepath.Rel(rootCanon, abs)
+		if cerr != nil || relCanon == ".." || strings.HasPrefix(relCanon, ".."+string(os.PathSeparator)) {
+			return "", fmt.Errorf("path %q escapes workspace %s", raw, rootAbs)
+		}
+		rel = relCanon
+		abs = filepath.Join(rootAbs, rel)
+	}
+	if rel != "." {
+		cur := rootAbs
+		for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+			if part == "" || part == "." {
+				continue
+			}
+			cur = filepath.Join(cur, part)
+			info, lerr := os.Lstat(cur)
+			if lerr != nil {
+				if errors.Is(lerr, os.ErrNotExist) {
+					break
+				}
+				return "", lerr
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return "", fmt.Errorf("path %q traverses symlink %s", raw, cur)
+			}
+		}
+	}
+	return abs, nil
 }
 
 func agentPathPreamble(summary string) string {

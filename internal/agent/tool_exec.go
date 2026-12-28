@@ -37,9 +37,28 @@ const (
 func (o toolOutcome) ran() bool { return o == toolRan }
 
 func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName string, toolParams map[string]any, mode toolExecutionMode) (tools.Result, toolOutcome, error) {
+	return a.executeToolWithLock(ctx, tool, toolName, toolParams, mode, false)
+}
+
+func (a *Agent) executeToolWithLock(ctx context.Context, tool tools.Tool, toolName string, toolParams map[string]any, mode toolExecutionMode, lockDelegated bool) (tools.Result, toolOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return tools.Result{}, toolBlocked, err
 	}
+	locked := false
+	lock := func() {
+		if lockDelegated && !locked {
+			a.delegatedMu.Lock()
+			locked = true
+		}
+	}
+	unlock := func() {
+		if lockDelegated && locked {
+			locked = false
+			a.delegatedMu.Unlock()
+		}
+	}
+	lock()
+	defer unlock()
 	toolName = tool.Name()
 	logger.Infof("Tool execution request: tool=%s, params=%+v", toolName, toolParams)
 	// A truncated JSON argument string (e.g. a 30KB Write cut by num_predict)
@@ -167,7 +186,17 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 			copied["merge"] = false
 			execParams = copied
 		}
+		// Release delegatedMu across slow non-checkpointed tool executions
+		// (such as Bash or delegated calls) so concurrent workers only
+		// serialize permission prompts and shared agent state.
+		releaseAroundExec := lockDelegated && toolName != "Write" && toolName != "Edit"
+		if releaseAroundExec {
+			unlock()
+		}
 		result = tool.Execute(tools.WithExecutor(ctx, a.executeDelegatedTool), execParams)
+		if releaseAroundExec {
+			lock()
+		}
 	}
 	if result.IsError && !strings.Contains(result.Output, "attempted args") {
 		if summary := tools.AttemptedArgsSummary(toolParams); summary != "" {

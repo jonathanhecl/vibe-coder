@@ -59,6 +59,9 @@ func (t *WriteTool) Execute(_ context.Context, params map[string]any) Result {
 		return Result{Output: agentPathPreamble(fmt.Sprintf("create parent dir: %v", err)), HintsForModel: assistantPathHints(parent, "mkdir parent", err), IsError: true}
 	}
 	if appendMode {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return errResult("refusing to append through symlink")
+		}
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if err != nil {
 			return errResult(fmt.Sprintf("open file for append: %v", err))

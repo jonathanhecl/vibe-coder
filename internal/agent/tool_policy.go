@@ -25,20 +25,26 @@ func (a *Agent) toolModeBlock(tool tools.Tool, params map[string]any) string {
 		}
 		return fmt.Sprintf("%s blocked in plan mode. Only read-only tools and Write/Edit inside <cwd>/.vibe-coder/plans/ are allowed.", tool.Name())
 	}
+	if tool.Name() == "Swarm" && delegateAllowsWrites(tool.Name(), params) {
+		if a.InReviewMode() {
+			return "Swarm blocked in review mode. Only reader tasks are allowed."
+		}
+		if a.InPlanMode() {
+			return "Swarm blocked in plan mode. Only reader tasks are allowed."
+		}
+	}
 	return ""
 }
 
 func (a *Agent) executeDelegatedTool(ctx context.Context, requested tools.Tool, params map[string]any) (tools.Result, error) {
-	a.delegatedMu.Lock()
-	defer a.delegatedMu.Unlock()
 	tool := a.reg.Get(requested.Name())
 	if tool == nil {
 		return tools.Result{}, fmt.Errorf("delegated tool is unavailable: %s", requested.Name())
 	}
-	result, outcome, err := a.executeTool(ctx, tool, tool.Name(), params, toolExecutionMode{
+	result, outcome, err := a.executeToolWithLock(ctx, tool, tool.Name(), params, toolExecutionMode{
 		showPermissionDeniedResult: true,
 		skipSessionRecord:          true,
-	})
+	}, true)
 	if err != nil {
 		return result, err
 	}

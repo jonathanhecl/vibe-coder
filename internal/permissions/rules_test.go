@@ -56,14 +56,26 @@ func TestRestoreRulesRejectsCorruptState(t *testing.T) {
 // same rule the persistent loader enforces.
 func TestRestoreRulesDropsArbitraryCommandAllow(t *testing.T) {
 	restored := NewManager(&config.Config{})
-	if err := restored.RestoreRules([]byte(`{"saved":{"bash":"allow","read":"allow"}}`)); err != nil {
+	if err := restored.RestoreRules([]byte(`{"saved":{"bash":"allow","swarm":"allow","read":"allow"}}`)); err != nil {
 		t.Fatalf("restore failed: %v", err)
 	}
 	raw := string(restored.SnapshotRules())
 	if strings.Contains(raw, `"bash"`) {
 		t.Fatalf("an allow for a shell tool must not be restored: %s", raw)
 	}
+	if strings.Contains(raw, `"swarm"`) {
+		t.Fatalf("an allow for swarm must not be restored: %s", raw)
+	}
 	if !strings.Contains(raw, `"read"`) {
 		t.Fatalf("the safe allow was dropped: %s", raw)
+	}
+}
+
+func TestAllowAllSwarmDoesNotPersist(t *testing.T) {
+	m := NewManager(&config.Config{})
+	m.AllowAll("Swarm")
+	raw := string(m.SnapshotRules())
+	if strings.Contains(raw, `"swarm":"allow"`) {
+		t.Fatalf("AllowAll(Swarm) must not persist allow rule: %s", raw)
 	}
 }

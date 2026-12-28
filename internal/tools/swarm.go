@@ -17,11 +17,25 @@ type SwarmTaskSpec struct {
 	MaxTurns int
 }
 
+// SwarmRequest bundles a swarm batch goal, tasks, and optional per-call tool
+// authorization callback bridged from the parent agent's executor context.
+type SwarmRequest struct {
+	Goal     string
+	Tasks    []SwarmTaskSpec
+	ToolExec func(ctx context.Context, name string, params map[string]any) (string, error)
+}
+
 // SwarmExecutor executes a batch of swarm tasks and returns a concise
 // coordinator-facing Markdown summary. Kept as an interface in internal/tools
 // so internal/swarm can import internal/tools without an import cycle.
 type SwarmExecutor interface {
 	RunBatchSummary(ctx context.Context, goal string, specs []SwarmTaskSpec) (string, error)
+}
+
+// SwarmRequestExecutor is an optional extension of SwarmExecutor that accepts
+// a full SwarmRequest including the parent authorization callback.
+type SwarmRequestExecutor interface {
+	RunBatchRequest(ctx context.Context, req SwarmRequest) (string, error)
 }
 
 // SwarmTool exposes local-first swarm orchestration to the coordinator model.
@@ -111,6 +125,8 @@ func (t *SwarmTool) Execute(ctx context.Context, params map[string]any) Result {
 			maxTurns = int(v)
 		case int:
 			maxTurns = v
+		case int64:
+			maxTurns = int(v)
 		}
 		specs = append(specs, SwarmTaskSpec{
 			ID:       strings.TrimSpace(asStringParam(m, "id")),
@@ -124,7 +140,18 @@ func (t *SwarmTool) Execute(ctx context.Context, params map[string]any) Result {
 	if len(specs) == 0 {
 		return errResult("at least one valid task with a prompt is required")
 	}
-	summary, err := t.exec.RunBatchSummary(ctx, goal, specs)
+	req := SwarmRequest{
+		Goal:     goal,
+		Tasks:    specs,
+		ToolExec: swarmToolExecFromContext(ctx),
+	}
+	var summary string
+	var err error
+	if re, ok := t.exec.(SwarmRequestExecutor); ok {
+		summary, err = re.RunBatchRequest(ctx, req)
+	} else {
+		summary, err = t.exec.RunBatchSummary(ctx, req.Goal, req.Tasks)
+	}
 	if err != nil {
 		if summary != "" {
 			return Result{Output: summary + "\n\n(swarm error: " + err.Error() + ")", IsError: true}
@@ -132,4 +159,43 @@ func (t *SwarmTool) Execute(ctx context.Context, params map[string]any) Result {
 		return errResult(fmt.Sprintf("swarm failed: %v", err))
 	}
 	return Result{Output: summary}
+}
+
+func swarmToolExecFromContext(ctx context.Context) func(ctx context.Context, name string, params map[string]any) (string, error) {
+	exec := executorFromContext(ctx)
+	if exec == nil {
+		return nil
+	}
+	return func(callCtx context.Context, name string, params map[string]any) (string, error) {
+		tool := swarmNamedTool(name)
+		if tool == nil {
+			return "", fmt.Errorf("tool %q is not available to swarm workers", name)
+		}
+		res, err := exec(callCtx, tool, params)
+		if err != nil {
+			return res.Output, err
+		}
+		return res.Output, nil
+	}
+}
+
+func swarmNamedTool(name string) Tool {
+	switch name {
+	case "Read":
+		return NewReadTool()
+	case "ReadMany":
+		return NewReadManyTool()
+	case "Glob":
+		return NewGlobTool()
+	case "Grep":
+		return NewGrepTool()
+	case "Write":
+		return NewWriteTool()
+	case "Edit":
+		return NewEditTool()
+	case "Bash":
+		return NewBashTool()
+	default:
+		return nil
+	}
 }

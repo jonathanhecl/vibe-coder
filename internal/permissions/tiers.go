@@ -71,7 +71,7 @@ func normalizeTool(tool string) string {
 // and therefore must never be granted persistent "allow" permissions.
 func isArbitraryCommandTool(tool string) bool {
 	switch normalizeTool(tool) {
-	case "bash", "interactivebash", "sendinput", "backgroundrun":
+	case "bash", "interactivebash", "sendinput", "backgroundrun", "swarm":
 		return true
 	}
 	return false
