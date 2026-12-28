@@ -150,9 +150,11 @@ func runPromoteCommand(c *Ctx) error {
 		if err := c.Session.Save(); err != nil {
 			return err
 		}
+		syncPagedContext(c)
 		fmt.Fprintf(c.Out, "Temporal session promoted to permanent and saved (%s)\n", c.Session.ID())
 		return nil
 	}
+	syncPagedContext(c)
 	fmt.Fprintln(c.Out, "Temporal session promoted to permanent (no messages to save yet)")
 	return nil
 }

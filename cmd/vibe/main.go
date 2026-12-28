@@ -35,32 +35,52 @@ import (
 
 const maxExternalEmptyRetries = 2
 
+type exitCodeError struct {
+	code int
+	err  error
+}
+
+func (e exitCodeError) Error() string {
+	if e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
 func main() {
+	if err := runMain(); err != nil {
+		var coded exitCodeError
+		if errors.As(err, &coded) {
+			if coded.err != nil {
+				logger.Errorf("Fatal error: %v", coded.err)
+				fmt.Fprintf(os.Stderr, "error: %v\n", coded.err)
+			}
+			os.Exit(coded.code)
+		}
+		exitWithError(err)
+	}
+}
+
+func runMain() error {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		cfg, err := config.Load(nil)
 		if err != nil {
-			exitWithError(err)
+			return err
 		}
-		if err := mcp.RunCLI(cfg.ConfigDir, cfg.Cwd, os.Args[2:]); err != nil {
-			exitWithError(err)
-		}
-		return
+		return mcp.RunCLI(cfg.ConfigDir, cfg.Cwd, os.Args[2:])
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "skill" || os.Args[1] == "skills") {
 		cfg, err := config.Load(nil)
 		if err != nil {
-			exitWithError(err)
+			return err
 		}
-		if err := skills.RunCLI(cfg, os.Args[2:]); err != nil {
-			exitWithError(err)
-		}
-		return
+		return skills.RunCLI(cfg, os.Args[2:])
 	}
 
 	args, persistModelSettings := extractPersistDirective(os.Args[1:])
 	cfg, err := config.Load(args)
 	if err != nil {
-		exitWithError(err)
+		return err
 	}
 
 	closer, logErr := logger.Init(cfg.LogPath())
@@ -110,7 +130,7 @@ func main() {
 	if persistModelSettings {
 		cfg.PersistSidecarOffFromSave(true)
 		if err := config.SaveModelSettings(cfg); err != nil {
-			exitWithError(fmt.Errorf("failed to save model settings: %w", err))
+			return fmt.Errorf("failed to save model settings: %w", err)
 		}
 		fmt.Fprintf(os.Stdout, "Saved model settings to %s\n", cfg.ConfigFile)
 	}
@@ -118,12 +138,12 @@ func main() {
 	binName := filepath.Base(os.Args[0])
 	if cfg.ShowHelp {
 		fmt.Fprint(os.Stdout, config.Usage(binName))
-		return
+		return nil
 	}
 
 	if cfg.ShowVer {
 		fmt.Fprintf(os.Stdout, "vibe %s\n", version.Value)
-		return
+		return nil
 	}
 
 	if shouldRunFirstRunOnboarding(cfg, persistModelSettings) {
@@ -132,9 +152,9 @@ func main() {
 			if errors.Is(err, onboarding.ErrInterrupted) {
 				logger.Infof("Onboarding interrupted by user.")
 				fmt.Fprintln(os.Stdout, "\nBye.")
-				os.Exit(130)
+				return exitCodeError{code: 130}
 			}
-			exitWithError(fmt.Errorf("first-run setup failed: %w", err))
+			return fmt.Errorf("first-run setup failed: %w", err)
 		}
 		logger.Infof("Onboarding flow completed successfully.")
 	}
@@ -152,7 +172,7 @@ func main() {
 	preloadSessionContexts(cfg, ctxStore)
 	ui, err := tui.NewFromMode(cfg)
 	if err != nil {
-		exitWithError(err)
+		return err
 	}
 	wireHybridSlashCommands(ui)
 	uiBox := newUIHolder(ui)
@@ -281,22 +301,22 @@ func main() {
 		defer ragClose()
 	}
 	if ragErr != nil {
-		exitWithError(ragErr)
+		return ragErr
 	}
 	if ragHandled {
 		logger.Infof("RAG hand-off completed.")
 		if strings.TrimSpace(ragMsg) != "" {
 			fmt.Fprintln(os.Stdout, ragMsg)
 		}
-		return
+		return nil
 	}
 
 	if cfg.ListSessions {
 		logger.Infof("Listing available models from host...")
 		if err := printAvailableModels(rootCtx, client); err != nil {
-			exitWithError(err)
+			return err
 		}
-		return
+		return nil
 	}
 
 	if cfg.SessionHistoryRAGEnabled() && strings.TrimSpace(cfg.ContextEngine) == "" {
@@ -305,7 +325,7 @@ func main() {
 
 	resumed, err := resolveSession(cfg, sess)
 	if err != nil {
-		exitWithError(err)
+		return err
 	}
 	applyIsolatedPermissions(cfg, sess, perm)
 	if resumed {
@@ -349,12 +369,12 @@ func main() {
 		logger.Infof("Running one-shot prompt flow: %q", cfg.Prompt)
 		shouldContinue, err := runInitialPrompt(rootCtx, cfg, ag, sess, ui, resumed, mcpMgr, offlineModels)
 		if err != nil {
-			exitWithError(err)
+			return err
 		}
 		bannerPrinted = true
 		if !shouldContinue {
 			logger.Infof("One-shot prompt completed without continuation.")
-			return
+			return nil
 		}
 		cfg.Prompt = ""
 	}
@@ -369,6 +389,7 @@ func main() {
 	logger.Infof("Entering interactive REPL loop.")
 	runInteractiveREPL(rootCtx, cfg, client, ag, sess, perm, reg, uiBox, ctxStore, mcpMgr, lspMgr)
 	logger.Infof("Exiting interactive REPL loop, finishing execution.")
+	return nil
 }
 
 // seedIsolatedPromptHistory loads the transcript's user prompts into the

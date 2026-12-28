@@ -154,3 +154,43 @@ func TestMemorySlashCommandsAndResumeSync(t *testing.T) {
 	// Verify SyncPagedContext error handling on non-paged mock doesn't panic.
 	_ = ag.SyncPagedContext(context.Background())
 }
+
+func TestPromoteSyncsVMemFromMemoryToDisk(t *testing.T) {
+	t.Parallel()
+	ctx, out, ag := newRealMemorySlashCtx(t)
+	ctx.Cfg.Temporal = true
+	ctx.Session.AddUser("remember this temporal note")
+	ctx.Session.AddAssistant("saved in memory for now")
+
+	if _, _, err := Dispatch(ctx, "/memory on hybrid"); err != nil {
+		t.Fatalf("/memory on hybrid: %v", err)
+	}
+	if got := ctx.Session.VMemDBPath(); got != ":memory:" {
+		t.Fatalf("expected :memory: before promote, got %q", got)
+	}
+
+	out.Reset()
+	if _, _, err := Dispatch(ctx, "/promote"); err != nil {
+		t.Fatalf("/promote: %v", err)
+	}
+	if ctx.Cfg.Temporal {
+		t.Fatal("expected Temporal to be false after /promote")
+	}
+	dbPath := ctx.Session.VMemDBPath()
+	if dbPath == "" || dbPath == ":memory:" {
+		t.Fatalf("expected on-disk vmem DB path after /promote, got %q", dbPath)
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("expected promoted vmem DB file at %s: %v", dbPath, err)
+	}
+	out.Reset()
+	if _, _, err := Dispatch(ctx, "/memory status"); err != nil {
+		t.Fatalf("/memory status: %v", err)
+	}
+	if !strings.Contains(out.String(), dbPath) {
+		t.Fatalf("expected /memory status to report promoted DB path %s, got:\n%s", dbPath, out.String())
+	}
+	if ag.PagedMemoryMode() != "hybrid" {
+		t.Fatalf("expected hybrid mode preserved after /promote, got %q", ag.PagedMemoryMode())
+	}
+}

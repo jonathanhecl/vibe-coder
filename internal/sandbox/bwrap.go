@@ -3,6 +3,7 @@ package sandbox
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -27,6 +28,21 @@ func BuildBwrapArgs(policy Policy, name string, args ...string) ([]string, error
 	}
 
 	wsCanon := resolveCanonicalPath(policy.Workspace)
+	// Protect sensitive workspace files even inside a writable workspace mount,
+	// matching macOS Seatbelt's last-match-wins write denials.
+	if wsCanon != "" {
+		for _, protected := range []string{
+			filepath.Join(wsCanon, ".git", "hooks"),
+			filepath.Join(wsCanon, "vibe-coder.env"),
+		} {
+			if err := validateBwrapPath(protected); err != nil {
+				return nil, err
+			}
+			if _, err := os.Stat(protected); err == nil {
+				out = append(out, "--ro-bind", protected, protected)
+			}
+		}
+	}
 	seenDeny := map[string]struct{}{}
 	for _, raw := range effectiveDenyReadPaths(policy) {
 		canon := resolveCanonicalPath(raw)

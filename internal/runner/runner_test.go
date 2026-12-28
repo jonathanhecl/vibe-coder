@@ -171,3 +171,11 @@ func TestRunTurnWithEmptyRetryInteractiveDeclineAndNonTTY(t *testing.T) {
 		}
 	})
 }
+
+func TestRunPromptNilAgentReturnsError(t *testing.T) {
+	t.Parallel()
+	r := New(nil, nil, nil, nil, Hooks{})
+	if err := r.RunPrompt(context.Background(), "hello"); err == nil {
+		t.Fatal("expected error when agent is nil")
+	}
+}

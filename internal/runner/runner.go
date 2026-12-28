@@ -368,6 +368,9 @@ func (r *Runner) RunContinuationWithEmptyRetry(rootCtx context.Context) error {
 
 func (r *Runner) runPromptWithStarter(rootCtx context.Context, start func(context.Context) error) error {
 	ag := r.Agent
+	if ag == nil {
+		return fmt.Errorf("agent is not initialized")
+	}
 	rootCtx, progress := ag.TrackMissionProgress(rootCtx)
 	err := start(rootCtx)
 	r.saveMissionProgress()

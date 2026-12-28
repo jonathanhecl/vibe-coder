@@ -323,7 +323,7 @@ func (a *Agent) nativeChatTools() []llm.ChatTool {
 		return nil
 	}
 	if cli := a.getClient(); a.cfg != nil && cli != nil {
-		if u, ok := cli.(interface{ ToolsUnsupported(model string) bool }); ok && u.ToolsUnsupported(a.cfg.Model) {
+		if u, ok := cli.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(a.cfg.Model) {
 			return nil
 		}
 	}

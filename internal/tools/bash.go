@@ -189,9 +189,25 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) Result {
 			}
 		}
 		return Result{
-			Output:  fmt.Sprintf("%s\n(exit error: %v)", trimmed, err),
-			IsError: true,
+			Output:        fmt.Sprintf("%s\n(exit error: %v)", trimmed, err),
+			HintsForModel: sandboxFailureHint(sandboxed, trimmed),
+			IsError:       true,
 		}
 	}
 	return Result{Output: strings.TrimRight(output, "\n")}
+}
+
+// sandboxFailureHint explains OS sandbox denials so local models do not loop
+// trying chmod/sudo when writes outside the workspace are blocked.
+func sandboxFailureHint(sandboxed bool, output string) string {
+	if !sandboxed {
+		return ""
+	}
+	lower := strings.ToLower(output)
+	if strings.Contains(lower, "operation not permitted") ||
+		strings.Contains(lower, "read-only file system") ||
+		strings.Contains(lower, "permission denied") {
+		return "The OS shell sandbox blocked this operation (writes are restricted to the workspace and temp directory, and sensitive credential paths are unreadable). Do not retry with chmod or sudo; stay within the workspace, or ask the user to allow the path with --sandbox-write <path> or switch modes with /sandbox off."
+	}
+	return ""
 }

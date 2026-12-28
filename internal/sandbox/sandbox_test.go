@@ -123,12 +123,17 @@ func TestBuildBwrapArgs(t *testing.T) {
 	root := t.TempDir()
 	ws := filepath.Join(root, "ws")
 	tmp := filepath.Join(root, "tmp")
+	hooksDir := filepath.Join(ws, ".git", "hooks")
+	envFile := filepath.Join(ws, "vibe-coder.env")
 	secretDir := filepath.Join(root, "ssh")
 	secretFile := filepath.Join(root, "netrc")
-	for _, d := range []string{ws, tmp, secretDir} {
+	for _, d := range []string{ws, tmp, hooksDir, secretDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(envFile, []byte("MODEL=test\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(secretFile, []byte("pw"), 0o600); err != nil {
 		t.Fatal(err)
@@ -145,11 +150,15 @@ func TestBuildBwrapArgs(t *testing.T) {
 		t.Fatalf("BuildBwrapArgs: %v", err)
 	}
 	joined := strings.Join(args, " ")
+	hooksCanon := resolveCanonicalPath(hooksDir)
+	envCanon := resolveCanonicalPath(envFile)
 	for _, want := range []string{
 		"--die-with-parent",
 		"--ro-bind / /",
 		"--bind " + resolveCanonicalPath(ws) + " " + resolveCanonicalPath(ws),
 		"--bind " + resolveCanonicalPath(tmp) + " " + resolveCanonicalPath(tmp),
+		"--ro-bind " + hooksCanon + " " + hooksCanon,
+		"--ro-bind " + envCanon + " " + envCanon,
 		"--tmpfs " + resolveCanonicalPath(secretDir),
 		"--ro-bind /dev/null " + resolveCanonicalPath(secretFile),
 		"--unshare-net",
