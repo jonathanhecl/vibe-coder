@@ -74,13 +74,6 @@ func (a *Agent) transcriptFullAt(budget int) int {
 		if a.cfg.Harness.CompactAtPercent > 0 {
 			pct = a.cfg.Harness.CompactAtPercent
 		}
-		// Experimental RAG-for-session-history mode compacts sooner: the raw
-		// older turns are demoted into the in-memory store and recalled on
-		// demand, while only a recent verbatim tail plus a summary stay on the
-		// wire.
-		if a.cfg.SessionHistoryRAGEnabled() && pct > 50 {
-			pct = 50
-		}
 	}
 	return budget * pct / 100
 }

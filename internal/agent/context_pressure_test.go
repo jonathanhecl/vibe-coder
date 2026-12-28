@@ -93,11 +93,12 @@ func TestTranscriptFullAtFollowsHarnessConfig(t *testing.T) {
 		t.Fatalf("configured limit = %d, want %d", got, want)
 	}
 
-	// The experimental session-history mode compacts sooner on purpose.
+	// Legacy --rag-mode context now aliases to vmem and no longer overrides
+	// CompactAtPercent down to 50%.
 	ag.cfg.Harness.CompactAtPercent = 85
 	ag.cfg.RAGMode = "context"
-	if got, want := ag.transcriptFullAt(1000), 500; got != want {
-		t.Fatalf("session-history RAG limit = %d, want %d", got, want)
+	if got, want := ag.transcriptFullAt(1000), 850; got != want {
+		t.Fatalf("legacy rag-mode context limit = %d, want %d", got, want)
 	}
 
 	if got := ag.transcriptFullAt(0); got != 0 {

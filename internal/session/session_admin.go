@@ -67,15 +67,10 @@ func DeleteSession(cfg *config.Config, id string) error {
 			return fmt.Errorf("remove work state sidecar: %w", err)
 		}
 	}
-	if sidecar, err := memoryPath(dir, sanitized); err == nil {
-		if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove memory sidecar: %w", err)
-		}
-	}
-	for _, suffix := range []string{".vmem.db", ".vmem.db-wal", ".vmem.db-shm"} {
-		vmemPath := filepath.Join(dir, sanitized+suffix)
-		if err := os.Remove(vmemPath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove vmem db: %w", err)
+	for _, suffix := range []string{".mem.json", ".vmem.db", ".vmem.db-wal", ".vmem.db-shm"} {
+		sidecarPath := filepath.Join(dir, sanitized+suffix)
+		if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove session sidecar (%s): %w", suffix, err)
 		}
 	}
 	// Pasted images live in the session media dir and are referenced by

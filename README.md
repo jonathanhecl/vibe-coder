@@ -1254,9 +1254,12 @@ packages:
 3. **Autonomous runner** (`internal/runner`) owns outer turn execution,
    empty-response retries, `/goal` mission loops, auto-continue, and step-cap
    wrap-up turns independently of `cmd/vibe`.
-4. **Session** (`internal/session`) stores the transcript as append-only
-   JSONL. It compacts automatically via the sidecar when the token estimate
-   exceeds 70 % of the context window or message count exceeds 300.
+4. **Session & memory** (`internal/session`, `internal/contextfiles`,
+   `internal/rag`, `internal/vmem`) follow a 3-layer model: pinned user
+   instructions (`contextfiles`), working memory (`SessionNotes` + `TodoWrite`
+   + resume checkpoint in JSONL), and bounded retrieval (`internal/rag` for
+   workspace code + `internal/vmem` for archived session recall, sharing one
+   token budget and unified post-edit invalidation).
 5. **Tools** (`internal/tools`) register themselves into a central
    registry. The agent exposes their schemas to the model through the system
    prompt. MCP tools are discovered at startup — each server independently,

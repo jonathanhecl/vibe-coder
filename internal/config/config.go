@@ -428,7 +428,7 @@ Flags:
   --context string          Pin a .md/.txt guide file as persistent session instruction (repeatable)
   --skills-dirs string      Extra directories scanned for skills (path-list separated)
   --rag                     Enable RAG mode
-  --rag-mode string         RAG mode type (code|context|chat|hybrid; context is experimental session-history RAG)
+  --rag-mode string         Codebase RAG mode (code); session memory values (context|chat|hybrid|rag|session) now alias to --context-engine paged-hybrid
   --rag-path string         RAG path
   --rag-topk int            RAG top-k chunks
   --rag-index string        Build/index RAG path and exit
@@ -612,13 +612,9 @@ func (c *Config) IsSidecarOpenAI() bool {
 	return IsOpenAIEndpoint(c.rawSidecarEndpoint())
 }
 
-// SessionHistoryRAGEnabled reports whether the experimental RAG-for-session-
-// history strategy is active. It reuses the otherwise-unused RAGMode field so
-// callers can opt in with --rag-mode context (or chat/hybrid/rag/session).
-// Unlike file RAG (cfg.RAG), which is about retrieving codebase chunks, this
-// mode changes how prior chat turns are carried into the next request: it
-// compacts earlier, keeps only a recent verbatim tail, and recalls relevant
-// demoted history through the in-memory session memory.
+// SessionHistoryRAGEnabled reports whether a legacy session-history RAG flag
+// (--rag-mode context|chat|hybrid|rag|session) was set. Legacy .mem.json recall
+// is retired; PagedContextMode maps these values to vmem "hybrid".
 func (c *Config) SessionHistoryRAGEnabled() bool {
 	if c == nil {
 		return false
@@ -630,14 +626,19 @@ func (c *Config) SessionHistoryRAGEnabled() bool {
 	return false
 }
 
-// PagedContextMode resolves the experimental per-session paged context graph
-// engine setting. It returns (enabled, retrieval) where retrieval is "hybrid"
-// or "pull" when enabled, and "" otherwise.
+// PagedContextMode resolves the per-session paged context graph (vmem) engine
+// setting. It returns (enabled, retrieval) where retrieval is "hybrid" or
+// "pull" when enabled, and "" otherwise. Legacy --rag-mode context aliases to
+// "hybrid" when ContextEngine is unset.
 func (c *Config) PagedContextMode() (bool, string) {
 	if c == nil {
 		return false, ""
 	}
-	switch strings.ToLower(strings.TrimSpace(c.ContextEngine)) {
+	raw := strings.ToLower(strings.TrimSpace(c.ContextEngine))
+	if raw == "" && c.SessionHistoryRAGEnabled() {
+		return true, "hybrid"
+	}
+	switch raw {
 	case "paged", "paged-hybrid", "hybrid", "on":
 		return true, "hybrid"
 	case "paged-pull", "pull":

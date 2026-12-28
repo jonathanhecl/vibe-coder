@@ -418,6 +418,22 @@ func (s *Store) MarkStale(ctx context.Context, id string) error {
 	return err
 }
 
+// MarkPathStale marks active file-snapshot nodes matching entityPath as stale
+// immediately after an edit or write so recall never serves pre-edit content.
+func (s *Store) MarkPathStale(ctx context.Context, entityPath string) error {
+	trimmed := strings.TrimSpace(entityPath)
+	if trimmed == "" {
+		return nil
+	}
+	clean := filepath.Clean(trimmed)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE nodes SET status = ? WHERE entity_path = ? AND status = ? AND content_hash != ''`,
+		string(StatusStale), clean, string(StatusActive))
+	return err
+}
+
 // GetNode fetches one node along with its incident edges and entity refs.
 func (s *Store) GetNode(ctx context.Context, id string) (Node, []Edge, []EntityRef, error) {
 	s.mu.Lock()

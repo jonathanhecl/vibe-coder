@@ -299,12 +299,8 @@ func main() {
 		return
 	}
 
-	if cfg.SessionHistoryRAGEnabled() {
-		if _, ok := client.(llm.Embedder); !ok {
-			fmt.Fprintln(os.Stderr, "warning: experimental RAG context mode is enabled, but the main model client has no embedder; history recall stays disabled and compaction drops demoted turns")
-		} else {
-			fmt.Fprintln(os.Stdout, "Experimental RAG context mode enabled (session history via recall).")
-		}
+	if cfg.SessionHistoryRAGEnabled() && strings.TrimSpace(cfg.ContextEngine) == "" {
+		fmt.Fprintln(os.Stderr, "note: --rag-mode context is deprecated and now routes to the paged session memory engine (vmem, paged-hybrid).")
 	}
 
 	resumed, err := resolveSession(cfg, sess)

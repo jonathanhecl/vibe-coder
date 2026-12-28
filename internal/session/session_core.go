@@ -2,7 +2,6 @@ package session
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -80,9 +79,6 @@ type Session struct {
 	// lastSavedRevision is the revision successfully persisted by Save.
 	// Save skips the rewrite when nothing changed since (0 = never saved).
 	lastSavedRevision uint64
-	// mem stores history demoted by compaction so it can be recalled by goal
-	// instead of being dropped. Nil until a client with embeddings is set.
-	mem *sessionMemory
 	// calibrator corrects the coarse token estimate with the ratio learned
 	// from the provider's real prompt token counts.
 	calibrator *TokenCalibrator
@@ -236,16 +232,7 @@ func (s *Session) UserPrompts() []string {
 func (s *Session) SetClient(client llm.Client) {
 	s.mu.Lock()
 	s.client = client
-	mem := s.mem
-	cfg := s.cfg
-	if mem == nil {
-		mem = newSessionMemory(cfg, client)
-		s.mem = mem
-		s.mu.Unlock()
-		return
-	}
 	s.mu.Unlock()
-	mem.bind(cfg, client)
 }
 
 // SetSidecarClient sets the optional dedicated client for the sidecar role so
@@ -258,42 +245,6 @@ func (s *Session) SetSidecarClient(client llm.Client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sideClient = client
-}
-
-// ensureMemory returns the demotion store, building it from the current client
-// when it was not set yet. Callers must not hold s.mu.
-func (s *Session) ensureMemory() *sessionMemory {
-	s.mu.RLock()
-	mem := s.mem
-	client := s.client
-	cfg := s.cfg
-	s.mu.RUnlock()
-	if mem != nil {
-		return mem
-	}
-	mem = newSessionMemory(cfg, client)
-	s.mu.Lock()
-	s.mem = mem
-	s.mu.Unlock()
-	return mem
-}
-
-// Recall returns a memory block with the history most related to query that
-// earlier compaction demoted, or an empty string when there is nothing to
-// recall. It never fails: an unavailable or failing embedder yields "".
-func (s *Session) Recall(ctx context.Context, query string, k int) string {
-	return s.ensureMemory().recall(ctx, query, k)
-}
-
-// MemoryCount reports how many demoted fragments are currently recallable.
-func (s *Session) MemoryCount() int {
-	s.mu.RLock()
-	mem := s.mem
-	s.mu.RUnlock()
-	if mem == nil {
-		return 0
-	}
-	return mem.count()
 }
 
 func (s *Session) AddUser(content string) {

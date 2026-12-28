@@ -42,56 +42,7 @@ func (a *Agent) prepareRunContext(ctx context.Context, userInput, goal string, s
 	// demoted instead of dropped by windowStartForBudget.
 	a.compactBestEffort(ctx)
 
-	// Experimental session-history RAG: make earlier turns recallable before
-	// the first compaction, including sessions resumed from disk.
-	if a.cfg != nil && a.cfg.SessionHistoryRAGEnabled() && a.sess != nil {
-		a.sess.HydrateMemory(ctx)
-	}
-
-	ephemeral := append([]string(nil), prefix...)
-	if rag := a.getRAG(); rag != nil && a.cfg.RAG {
-		k := a.cfg.RAGTopK
-		if k <= 0 {
-			k = 3
-		}
-		// A raw request is a poor retrieval query: it carries instructions and
-		// phrasing. When the sidecar is available it is rewritten into a short
-		// keyword query first, in one gated call; the original request is kept
-		// whenever the rewrite is unavailable or unusable.
-		query := userInput
-		if strings.TrimSpace(query) == "" {
-			query = goal
-		}
-		if side := a.side; side != nil {
-			if rewritten := side.RewriteQuery(ctx, query); rewritten != "" {
-				query = rewritten
-			}
-		}
-		// RAG is additive context for the active run. Keep it ephemeral on the
-		// wire rather than appending to the permanent transcript so multi-turn
-		// sessions do not accumulate stale retrieval blocks.
-		if ctxText, err := a.retrieveContext(ctx, rag, query, k); err == nil && strings.TrimSpace(ctxText) != "" {
-			ephemeral = append(ephemeral, strings.TrimSpace(ctxText))
-		}
-	}
-
-	// Paged context graph (experimental per-session mode): in hybrid mode,
-	// auto-recall relevant active episodes/decisions into ephemeral wire context;
-	// in pull mode, only the compact TOC is shown in runtimeStateNote().
-	// Legacy flat session recall is skipped while paged mode is active.
-	if a.pagedContextActive() {
-		if block := a.vmemAutoRecall(ctx, goal); strings.TrimSpace(block) != "" {
-			ephemeral = append(ephemeral, strings.TrimSpace(block))
-		}
-	} else if a.recallMemoryWanted() {
-		k := a.cfg.RAGTopK
-		if k <= 0 {
-			k = 3
-		}
-		if block := a.sess.Recall(ctx, goal, k); strings.TrimSpace(block) != "" {
-			ephemeral = append(ephemeral, strings.TrimSpace(block))
-		}
-	}
+	ephemeral := a.collectRunContext(ctx, userInput, goal, prefix)
 
 	if len(ephemeral) > 0 {
 		a.mu.Lock()
@@ -287,31 +238,6 @@ func (a *Agent) injectCompletedBackgroundTasks() {
 	}
 }
 
-// recallMemoryWanted reports whether recalling demoted history is worth an
-// embedding call this turn: right after a compaction, or once the live
-// transcript is past half the context window. It is a cheap gate (a flag and
-// the session's running token estimate), so tiered memory never becomes a
-// mandatory per-turn cost.
-func (a *Agent) recallMemoryWanted() bool {
-	if a.sess == nil || a.cfg == nil {
-		return false
-	}
-	// Experimental RAG-for-session-history mode: always recall demoted
-	// history so prior turns can be retrieved on demand. It still degrades
-	// safely to empty when there is no embedder or no entries yet.
-	if a.cfg.SessionHistoryRAGEnabled() {
-		if a.sess.MemoryCount() > 0 {
-			return true
-		}
-		// Allow the first recall to run once compaction has created entries.
-		return a.wire.compactedPending.Load()
-	}
-	if a.wire.compactedPending.Load() {
-		return true
-	}
-	return a.cfg.ContextWindow > 0 && a.sess.TokenEstimate() > a.cfg.ContextWindow/2
-}
-
 func (a *Agent) handleEmptyChatResponse(ctx context.Context, retries *int) (bool, error) {
 	if a.hasActivePendingTodos() && *retries < 1 {
 		*retries++
@@ -348,9 +274,6 @@ func (a *Agent) compactBestEffort(ctx context.Context) {
 	budget := a.computeBudget(a.buildSystemPrompt())
 	masked, _ := maskToolResults(hist, a.maskBeforeForState(hist, gen, budget.Transcript))
 	histLimit := 300
-	if a.cfg.SessionHistoryRAGEnabled() {
-		histLimit = 120
-	}
 	if a.calibratedTranscriptCost(masked) <= a.transcriptFullAt(budget.Transcript) && len(hist) <= histLimit {
 		return
 	}
@@ -389,25 +312,21 @@ func (a *Agent) refreshRecalledMemory(ctx context.Context) {
 	if goal == "" {
 		return
 	}
-	var prefix, block string
-	if a.pagedContextActive() {
-		prefix = "[Paged memory recall]"
-		block = strings.TrimSpace(a.vmemAutoRecall(ctx, goal))
-	} else {
-		k := a.cfg.RAGTopK
-		if k <= 0 {
-			k = 3
-		}
-		prefix = "[Session memory]"
-		block = strings.TrimSpace(a.sess.Recall(ctx, goal, k))
+	if !a.pagedContextActive() {
+		return
 	}
+	block := strings.TrimSpace(a.vmemAutoRecall(ctx, goal))
 	if block == "" {
 		return
+	}
+	budget := a.recallBudgetChars()
+	if len(block) > budget {
+		block = clipRecallBlock(block, budget)
 	}
 	updated := make([]string, 0, len(existing)+1)
 	for _, b := range existing {
 		tb := strings.TrimSpace(b)
-		if strings.HasPrefix(tb, prefix) || (a.pagedContextActive() && strings.HasPrefix(tb, "[Session memory]")) {
+		if strings.HasPrefix(tb, "[Paged memory recall]") || strings.HasPrefix(tb, "[Session memory]") {
 			continue
 		}
 		updated = append(updated, b)

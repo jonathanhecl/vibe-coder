@@ -191,3 +191,75 @@ func TestStoreMemoryModeAndDiskStalenessOnExpand(t *testing.T) {
 		t.Fatalf("unexpected ExpandNode on episode: ep=%+v children=%+v", gotEp, children)
 	}
 }
+
+func TestStoreMarkPathStale(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	target := filepath.Join(t.TempDir(), "auth.go")
+	other := filepath.Join(t.TempDir(), "other.go")
+
+	snap, err := st.AddNode(ctx, Node{
+		Level:       0,
+		Kind:        KindFileSnapshot,
+		Title:       "auth.go",
+		Content:     "package auth",
+		EntityPath:  target,
+		ContentHash: "abc123",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := st.AddNode(ctx, Node{
+		Level:      1,
+		Kind:       KindDecision,
+		Title:      "decision referencing auth.go",
+		Content:    "use opaque tokens",
+		EntityPath: target,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSnap, err := st.AddNode(ctx, Node{
+		Level:       0,
+		Kind:        KindFileSnapshot,
+		Title:       "other.go",
+		Content:     "package other",
+		EntityPath:  other,
+		ContentHash: "def456",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.MarkPathStale(ctx, target); err != nil {
+		t.Fatalf("MarkPathStale: %v", err)
+	}
+
+	gotSnap, _, _, err := st.GetNode(ctx, snap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSnap.Status != StatusStale {
+		t.Fatalf("expected snapshot status %q, got %q", StatusStale, gotSnap.Status)
+	}
+	gotNote, _, _, err := st.GetNode(ctx, note.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotNote.Status != StatusActive {
+		t.Fatalf("expected non-snapshot decision to remain %q, got %q", StatusActive, gotNote.Status)
+	}
+	gotOther, _, _, err := st.GetNode(ctx, otherSnap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotOther.Status != StatusActive {
+		t.Fatalf("expected unrelated snapshot to remain %q, got %q", StatusActive, gotOther.Status)
+	}
+}

@@ -272,8 +272,7 @@ func (a *Agent) executeTool(ctx context.Context, tool tools.Tool, toolName strin
 	}
 
 	if !result.IsError && (toolName == "Write" || toolName == "Edit") {
-		a.invalidateReadCache(asString(toolParams["file_path"]))
-		a.invalidateRunContextAfterEdit(asString(toolParams["file_path"]))
+		a.invalidateAfterEdit(ctx, asString(toolParams["file_path"]))
 		if w := a.getWatcher(); w != nil {
 			w.RefreshSnapshot()
 		}

@@ -100,12 +100,6 @@ func (s *Session) CompactTo(ctx context.Context, keepTailTokens int) error {
 	revision := s.revision
 	s.mu.RUnlock()
 
-	// Demote the discarded history into the session memory so it can be
-	// recalled by goal later instead of being lost. This runs outside the lock
-	// (it embeds over the network) and never fails compaction: an unavailable
-	// or failing embedder simply keeps nothing.
-	s.ensureMemory().demote(ctx, demoteTexts(old))
-
 	var summary string
 	for _, target := range compactionTargets(cfg, client, sideClient) {
 		summary = requestCompactionSummary(ctx, old, cfg, target)
@@ -211,6 +205,22 @@ const maxConfirmedChoiceAnchors = 12
 
 // extractConfirmedUserChoices collects user answers from prior AskUserQuestion
 // observations and previous choice anchors in chronological order.
+func parseToolObservationEnvelope(content string) (toolName, body string) {
+	if !strings.HasPrefix(content, "[tool_result name=") {
+		return "", ""
+	}
+	end := strings.IndexByte(content, ']')
+	if end < 0 {
+		return "", ""
+	}
+	toolName = strings.TrimSpace(content[len("[tool_result name="):end])
+	body = content[end+1:]
+	if closeIdx := strings.LastIndex(body, "[/tool_result]"); closeIdx >= 0 {
+		body = body[:closeIdx]
+	}
+	return toolName, strings.TrimSpace(body)
+}
+
 func extractConfirmedUserChoices(msgs []Message) []string {
 	var collected []string
 	seen := make(map[string]struct{})
