@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/safety"
+	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 )
 
 const (
@@ -60,8 +61,13 @@ func ResetDefaultManager() {
 	defaultManager = NewManager()
 }
 
-// Start begins a new interactive session for the given command.
+// Start begins a new interactive session for the given command without OS sandboxing.
 func (m *Manager) Start(command string) (*Session, error) {
+	return m.StartWithPolicy(command, sandbox.Policy{Mode: sandbox.ModeOff})
+}
+
+// StartWithPolicy begins a new interactive session applying policy when spawning the shell.
+func (m *Manager) StartWithPolicy(command string, policy sandbox.Policy) (*Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -73,7 +79,7 @@ func (m *Manager) Start(command string) (*Session, error) {
 	}
 
 	id := generateSessionID()
-	sess, err := newSession(id, command)
+	sess, err := newSession(id, command, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -163,14 +169,22 @@ type Session struct {
 	wg           sync.WaitGroup
 }
 
-func newSession(id, command string) (*Session, error) {
+func newSession(id, command string, policy sandbox.Policy) (*Session, error) {
 	var cmd *exec.Cmd
+	var sandboxed bool
+	var err error
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd", "/C", command)
+		cmd, sandboxed, err = sandbox.Command(nil, policy, "cmd", "/C", command)
 	} else {
-		cmd = exec.Command("sh", "-c", command)
+		cmd, sandboxed, err = sandbox.Command(nil, policy, "sh", "-c", command)
+	}
+	if err != nil {
+		return nil, err
 	}
 	cmd.Env = safety.CleanEnv()
+	if sandboxed {
+		cmd.Env = sandbox.AdjustEnv(cmd.Env, policy)
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

@@ -207,6 +207,12 @@ func applyConfigFile(cfg *Config, path string) error {
 			if b, ok := parseBoolish(value); ok {
 				cfg.WebGuard.Enabled = b
 			}
+		case "SANDBOX", "SANDBOX_MODE":
+			if mode, err := parseSandboxMode(value, key); err == nil {
+				cfg.Sandbox.Mode = mode
+			}
+		case "SANDBOX_WRITE_PATHS":
+			cfg.Sandbox.WritePaths = normalizeSkillsDirs(cfg.Cwd, splitPathList(value))
 		}
 	}
 

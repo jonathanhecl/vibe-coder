@@ -170,7 +170,8 @@ stale work.
 - **Persistent permissions** — saved as `TOOL_PERMISSIONS` in `vibe-coder.env` (skips `Bash:allow`; legacy `permissions.json` is migrated).
 - **Catastrophic commands are always confirmed**: `rm -rf /`, `rm -rf ~`/`$HOME`/`*`/`.`/`..`, a recursive delete of a system root or of the workspace itself, `sudo`/`doas`/`su`, `mkfs*`, `fdisk`, `dd of=/dev/*`, `shutdown`/`reboot`/`halt`, a fork bomb, `curl … | sh`, `> /dev/sd*`, recursive `chmod`/`chown` on a system root, `git push --force`, `git filter-branch`, and `npm`/`cargo publish`. Wrappers cannot launder them: `nice sudo rm -rf /`, `bash -c 'rm -rf /'` and `xargs rm` are judged by the command they run, never by the wrapper name.
 - **Dangerous-command blocklist** (`rm -rf /`, `> /dev/sda`, etc.) and **protected-path guard** (`/proc`, `/sys`, `~/.ssh/id_*`, `~/.aws/credentials`, etc.). This is a second, independent layer applied at execution time: the permission gate decides whether to ask, the blocklist refuses outright what an agent has no legitimate reason to run.
-- **Environment scrubbing** — shell tools and auto-tests run with `safety.CleanEnv()` to strip secrets.
+- **Environment scrubbing** — shell tools and auto-tests run with `safety.CleanEnv()`, a strict allowlist that drops unknown variables by default so secrets with unexpected names cannot leak to child processes. Opt specific variable names back in with the comma-separated `VIBE_ENV_PASSTHROUGH` environment variable.
+- **OS-level shell sandbox** — `Bash`, `InteractiveBash`, `BackgroundRun`, sub-agent `Bash`, and auto-tests run inside a native OS sandbox when available (`sandbox-exec`/Seatbelt on macOS, `bwrap`/bubblewrap on Linux), limiting writes to the workspace, temp directory, and configured extra paths while blocking reads of common credential locations (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, config dirs) and writes to `.git/hooks` and `vibe-coder.env`. In `--offline` mode, outbound non-loopback network access is also denied at the OS level. Configure with `--sandbox auto|on|off` (default `auto`, which degrades gracefully when nested or unavailable; `on` fails closed), `--no-sandbox`, `--sandbox-write <paths>`, `SANDBOX` / `SANDBOX_WRITE_PATHS`, `VIBE_CODER_SANDBOX` / `VIBE_CODER_SANDBOX_WRITE_PATHS`, or `/sandbox [auto|on|off|status]`.
 - **Plan mode** — `/plan` permits read-only tools and session task management; `Write`/`Edit` are restricted to `<cwd>/.vibe-coder/plans/`, without symlink paths. Shell commands, auto-tests, `NotebookEdit`, `GitUndo`, and unknown/MCP tool effects are blocked until act mode resumes.
 - **Review mode** — `/review <prompt>` permits read-only tools and session task management, with no file mutations or shell commands. Unknown/MCP tool effects are blocked by default.
 - **Offline mode** — `--offline` flag or `/offline` command blocks all network-tier tools (`WebSearch`, `WebFetch`, `HTTPRequest`) and external network shell commands (such as `curl`, `wget`, `git clone`, `npm install`), while permitting loopback/local requests (`localhost`, `127.0.0.1`, `::1`). Shell commands are evaluated by the decision model when active or via regex heuristics.
@@ -678,6 +679,9 @@ Legacy keys (`MODEL`, `MODEL_ENDPOINT`, `SIDECAR_MODEL`, `SIDECAR_ENDPOINT`, `OL
 - `--offline` — enable offline mode (blocks network tools and external commands while permitting localhost)
 - `--webguard` — force the experimental web-content prompt-injection guard on for this run (default on)
 - `--no-webguard` — disable the experimental web-content prompt-injection guard for this run
+- `--sandbox <auto|on|off>` — OS-level shell sandbox mode (default `auto`; `on` fails closed if no backend is available)
+- `--no-sandbox` — disable OS-level shell sandboxing for this run
+- `--sandbox-write <paths>` — extra writable paths for sandboxed commands (path-list separated)
 - `--lsp` — force language-server diagnostics on for this run (default `auto`: active when a server resolves for the workspace)
 - `--no-lsp` — disable language-server diagnostics for this run
 - `--lsp-servers <family:command,...>` — override a server command per language family (`go`, `python`, `typescript`, `rust`); an override needs no workspace marker
@@ -736,6 +740,8 @@ Web content guard (experimental; defaults < config file < env < CLI):
 
 - `WEBGUARD_ENABLED=true|false` / `VIBE_CODER_WEBGUARD_ENABLED` / `--webguard` / `--no-webguard` — sanitize and frame fetched content from `WebFetch`, `WebSearch` and `HTTPRequest` before it reaches the model (default `true`); `--webguard` forces it on and `--no-webguard` disables it for the run, and using both is an error
 - `/webguard [on|off|status]` — toggle or inspect the guard at runtime; changes apply to subsequent tool calls in the session
+- `SANDBOX=auto|on|off` / `VIBE_CODER_SANDBOX` / `--sandbox` / `--no-sandbox` — control OS-level shell isolation (Seatbelt on macOS, `bwrap` on Linux); `SANDBOX_WRITE_PATHS` / `VIBE_CODER_SANDBOX_WRITE_PATHS` / `--sandbox-write` allow extra writable paths
+- `VIBE_ENV_PASSTHROUGH=<VAR1,VAR2>` — explicitly allow selected environment variable names through the strict `safety.CleanEnv()` allowlist
 
 Per-request harness metrics (model-reported token counts, estimated prompt-section sizes, timings) are appended as JSONL to `<state-dir>/metrics/<session-id>.jsonl`; isolated and temporal sessions record nothing and keep the summary in memory only. Inspect them live with `/stats`.
 
@@ -985,6 +991,7 @@ These settings persist as `PROVIDER_<NAME>_KIND`, `PROVIDER_<NAME>_ENDPOINT`, `P
 - `/mission cancel [reason]` — stop the mission without completing it (pauses the autonomous run)
 - `/offline [on|off|status]` — toggle or set offline mode; blocks network tools (`WebSearch`, `WebFetch`, `HTTPRequest`) and external shell commands (curl, wget, etc., verified via the decision model or regex heuristics) while keeping `localhost` accessible
 - `/webguard [on|off|status]` — toggle or inspect the experimental web-content prompt-injection guard (default on); fetched content is sanitized, flagged, and framed as untrusted data
+- `/sandbox [auto|on|off|status]` — inspect or change the OS-level shell sandbox mode (`auto`, `on`, or `off`) at runtime
 
 ### Git
 
@@ -1256,6 +1263,9 @@ packages:
    transcript); `PlainUI` alone is the classic prompt, selected with `--cli`.
 6. **Ollama client** (`internal/ollama`) handles streaming NDJSON chat,
    model tags, version, and pull progress.
+7. **Safety & OS sandbox** (`internal/safety`, `internal/sandbox`) enforce a
+   strict environment allowlist (`CleanEnv`) and native OS isolation
+   (macOS Seatbelt, Linux `bwrap`) across shell tools and auto-tests.
 
 ## Contributing
 

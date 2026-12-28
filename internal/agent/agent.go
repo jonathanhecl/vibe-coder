@@ -15,6 +15,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/metrics"
 	"github.com/jonathanhecl/vibe-coder/internal/ollama"
 	"github.com/jonathanhecl/vibe-coder/internal/permissions"
+	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/sidecar"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
@@ -245,6 +246,18 @@ func New(
 		side:     sidecar.New(cfg, client),
 		mission:  tools.NewMissionStore(),
 		notes:    tools.NewNoteStore(),
+	}
+	if a.autoTest != nil && cfg != nil {
+		a.autoTest.SetSandboxPolicy(func() sandbox.Policy {
+			return sandbox.Policy{
+				Mode:            sandbox.Mode(cfg.Sandbox.EffectiveMode()),
+				Workspace:       cfg.Cwd,
+				TempDir:         cfg.LocalTempDir(),
+				ExtraWritePaths: append([]string(nil), cfg.Sandbox.WritePaths...),
+				ConfigDir:       cfg.ConfigDir,
+				DenyNetwork:     cfg.Offline,
+			}
+		})
 	}
 	if sess != nil {
 		a.notesSessionID = sess.ID()

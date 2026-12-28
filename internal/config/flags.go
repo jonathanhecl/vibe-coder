@@ -59,6 +59,9 @@ type cliOptions struct {
 	noLSPAfterEdit    bool
 	webGuard          bool
 	noWebGuard        bool
+	sandboxMode       optionalString
+	noSandbox         bool
+	sandboxWrite      optionalString
 	help              optionalBool
 	version           optionalBool
 	thinkLevel        optionalString
@@ -137,6 +140,9 @@ func parseCLI(args []string) (cliOptions, error) {
 	fs.BoolVar(&opts.noLSPAfterEdit, "no-lsp-after-edit", false, "do not check diagnostics automatically after a written file")
 	fs.BoolVar(&opts.webGuard, "webguard", false, "force the experimental web-content prompt-injection guard on for this run")
 	fs.BoolVar(&opts.noWebGuard, "no-webguard", false, "disable the experimental web-content prompt-injection guard for this run")
+	fs.Var(&opts.sandboxMode, "sandbox", "OS shell sandbox mode: auto|on|off")
+	fs.BoolVar(&opts.noSandbox, "no-sandbox", false, "disable OS shell sandboxing for this run")
+	fs.Var(&opts.sandboxWrite, "sandbox-write", "extra writable paths for sandboxed commands (path-list separated)")
 	fs.Var(&opts.help, "help", "show help")
 	fs.Var(&opts.version, "version", "show version")
 	fs.Var(&opts.thinkLevel, "think", "thinking effort: off|low|medium|high|max")
@@ -156,6 +162,16 @@ func parseCLI(args []string) (cliOptions, error) {
 	}
 	if opts.webGuard && opts.noWebGuard {
 		return opts, fmt.Errorf("cannot use both --webguard and --no-webguard")
+	}
+	if opts.sandboxMode.set {
+		norm, err := parseSandboxMode(opts.sandboxMode.value, "--sandbox")
+		if err != nil {
+			return opts, err
+		}
+		opts.sandboxMode.value = norm
+		if opts.noSandbox && norm != "off" {
+			return opts, fmt.Errorf("cannot use both --sandbox %s and --no-sandbox", norm)
+		}
 	}
 	if len(fs.Args()) > 0 {
 		return opts, fmt.Errorf("unexpected positional arguments: %s", strings.Join(fs.Args(), " "))
@@ -339,6 +355,15 @@ func applyCLI(cfg *Config, cli cliOptions) {
 	}
 	if cli.noWebGuard {
 		cfg.WebGuard.Enabled = false
+	}
+	if cli.sandboxMode.set {
+		cfg.Sandbox.Mode = cli.sandboxMode.value
+	}
+	if cli.noSandbox {
+		cfg.Sandbox.Mode = "off"
+	}
+	if cli.sandboxWrite.set {
+		cfg.Sandbox.WritePaths = normalizeSkillsDirs(cfg.Cwd, splitPathList(cli.sandboxWrite.value))
 	}
 	if cli.permissionTimeout.set {
 		cfg.PermissionTimeout = cli.permissionTimeout.value

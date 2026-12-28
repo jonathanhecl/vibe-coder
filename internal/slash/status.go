@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -178,6 +179,22 @@ func statusRows(c *Ctx) []tui.Row {
 			return st.Gray(webGuardStatusValue(c))
 		},
 	})
+	sandboxStatus := sandboxStatusInfo(c)
+	rows = append(rows, tui.Row{
+		Label: "Sandbox",
+		Plain: formatSandboxStatus(sandboxStatus),
+		Render: func(st tui.Style) string {
+			val := formatSandboxStatus(sandboxStatus)
+			switch {
+			case sandboxStatus.Mode == sandbox.ModeOff:
+				return st.Gray(val)
+			case sandboxStatus.Active:
+				return st.Green(val)
+			default:
+				return st.Yellow(val)
+			}
+		},
+	})
 
 	if c.Contexts != nil && c.Contexts.Has() {
 		rows = append(rows, tui.Row{
@@ -310,6 +327,13 @@ func webGuardStatusValue(c *Ctx) string {
 		return "on"
 	}
 	return "off"
+}
+
+func sandboxStatusInfo(c *Ctx) sandbox.Status {
+	if c.Cfg == nil {
+		return sandbox.Status{Mode: sandbox.ModeOff}
+	}
+	return sandbox.EvaluateStatus(sandbox.Mode(c.Cfg.Sandbox.EffectiveMode()))
 }
 
 func printTokens(c *Ctx) {

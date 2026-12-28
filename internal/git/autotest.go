@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/safety"
+	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 )
 
 type AutoTest struct {
@@ -21,10 +21,29 @@ type AutoTest struct {
 	mu           sync.Mutex
 	detectedName string
 	detected     bool
+	policyFn     func() sandbox.Policy
 }
 
 func NewAutoTest(cwd string) *AutoTest {
 	return &AutoTest{cwd: cwd}
+}
+
+// SetSandboxPolicy registers a callback that returns the active OS sandbox
+// policy for each auto-test invocation, allowing live /sandbox changes to apply.
+func (a *AutoTest) SetSandboxPolicy(fn func() sandbox.Policy) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.policyFn = fn
+}
+
+func (a *AutoTest) sandboxPolicy() sandbox.Policy {
+	a.mu.Lock()
+	fn := a.policyFn
+	a.mu.Unlock()
+	if fn == nil {
+		return sandbox.Policy{Mode: sandbox.ModeOff}
+	}
+	return fn()
 }
 
 func (a *AutoTest) Enabled() bool {
@@ -48,9 +67,16 @@ func (a *AutoTest) RunAfterEdit(ctx context.Context, filePath string, approve ..
 	runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, cmdArgs[0], cmdArgs[1:]...)
+	policy := a.sandboxPolicy()
+	cmd, sandboxed, cmdErr := sandbox.Command(runCtx, policy, cmdArgs[0], cmdArgs[1:]...)
+	if cmdErr != nil {
+		return fmt.Sprintf("[AUTO-TEST] %s failed: %v", name, cmdErr), true
+	}
 	cmd.Dir = a.cwd
 	cmd.Env = safety.CleanEnv()
+	if sandboxed {
+		cmd.Env = sandbox.AdjustEnv(cmd.Env, policy)
+	}
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return fmt.Sprintf("[AUTO-TEST] passed: %q", cmdArgs), false

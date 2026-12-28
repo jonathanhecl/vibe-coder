@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/safety"
+	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 )
 
 type Manager struct {
@@ -63,6 +64,11 @@ func (m *Manager) notifyListeners(task *Task) {
 // if the command completes quickly within initialWait, it returns the finished task;
 // otherwise, it returns the running task so the caller knows it is executing in the background.
 func (m *Manager) Start(command, workdir string, initialWait time.Duration) (*Task, error) {
+	return m.StartWithPolicy(command, workdir, initialWait, sandbox.Policy{Mode: sandbox.ModeOff})
+}
+
+// StartWithPolicy begins a background task applying policy when spawning the shell.
+func (m *Manager) StartWithPolicy(command, workdir string, initialWait time.Duration, policy sandbox.Policy) (*Task, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return nil, fmt.Errorf("command is required")
@@ -76,12 +82,20 @@ func (m *Manager) Start(command, workdir string, initialWait time.Duration) (*Ta
 	}
 
 	var cmd *exec.Cmd
+	var sandboxed bool
+	var err error
 	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd", "/C", command)
+		cmd, sandboxed, err = sandbox.Command(nil, policy, "cmd", "/C", command)
 	} else {
-		cmd = exec.Command("sh", "-c", command)
+		cmd, sandboxed, err = sandbox.Command(nil, policy, "sh", "-c", command)
+	}
+	if err != nil {
+		return nil, err
 	}
 	cmd.Env = safety.CleanEnv()
+	if sandboxed {
+		cmd.Env = sandbox.AdjustEnv(cmd.Env, policy)
+	}
 	if strings.TrimSpace(workdir) != "" {
 		cmd.Dir = workdir
 	}

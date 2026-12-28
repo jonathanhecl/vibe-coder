@@ -134,7 +134,13 @@ func (t *SubAgentTool) runLoop(ctx context.Context, userPrompt string, turns int
 		allowed["Edit"] = NewEditTool()
 		allowed["Bash"] = NewBashTool()
 	}
-	// Sub-agent tools obey the same configured output cap as the parent's.
+	// Sub-agent tools obey the same runtime config (including OS sandbox) and
+	// output cap as the parent's.
+	for _, tool := range allowed {
+		if ct, ok := tool.(interface{ SetConfig(*config.Config) }); ok {
+			ct.SetConfig(t.cfg)
+		}
+	}
 	if n := OutputLimitBytes(t.cfg); n > 0 {
 		for _, tool := range allowed {
 			if tl, ok := tool.(outputLimiter); ok {

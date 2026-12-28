@@ -279,6 +279,14 @@ func applyEnv(cfg *Config) {
 			cfg.WebGuard.Enabled = b
 		}
 	}
+	if v := strings.TrimSpace(envFirstNonEmpty("VIBE_CODER_SANDBOX", "SANDBOX")); v != "" {
+		if mode, err := parseSandboxMode(v, "VIBE_CODER_SANDBOX"); err == nil {
+			cfg.Sandbox.Mode = mode
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("VIBE_CODER_SANDBOX_WRITE_PATHS")); v != "" {
+		cfg.Sandbox.WritePaths = normalizeSkillsDirs(cfg.Cwd, splitPathList(v))
+	}
 	if v := strings.TrimSpace(envFirstNonEmpty("VIBE_CODER_RAG_MODE", "RAG_MODE")); v != "" {
 		cfg.RAGMode = v
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/safety"
 	"github.com/jonathanhecl/vibe-coder/internal/terminal"
 )
@@ -37,6 +38,7 @@ func stripANSI(s string) string {
 // If the command stays alive waiting for input, it returns partial output
 // together with a session_id so follow-up SendInput calls can respond.
 type InteractiveBashTool struct {
+	cfg *config.Config
 	mgr *terminal.Manager
 	// maxOut caps the terminal output returned to the model; zero keeps the
 	// historical 30KB head/tail budget.
@@ -46,6 +48,9 @@ type InteractiveBashTool struct {
 func NewInteractiveBashTool() *InteractiveBashTool {
 	return &InteractiveBashTool{mgr: terminal.DefaultManager()}
 }
+
+// SetConfig binds runtime configuration (including OS sandbox policy).
+func (t *InteractiveBashTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 // SetMaxOutputBytes sets the output cap for this tool's results.
 func (t *InteractiveBashTool) SetMaxOutputBytes(n int) { t.maxOut = n }
@@ -113,7 +118,7 @@ func (t *InteractiveBashTool) Execute(ctx context.Context, params map[string]any
 		timeoutMS = 600000
 	}
 
-	sess, err := t.mgr.Start(command)
+	sess, err := t.mgr.StartWithPolicy(command, sandboxPolicyFromConfig(t.cfg))
 	if err != nil {
 		return errResult(fmt.Sprintf("failed to start session: %v", err))
 	}

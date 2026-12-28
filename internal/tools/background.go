@@ -8,16 +8,21 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/background"
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
 // BackgroundRunTool starts a shell command asynchronously in the background.
 type BackgroundRunTool struct {
+	cfg *config.Config
 	mgr *background.Manager
 }
 
 func NewBackgroundRunTool() *BackgroundRunTool {
 	return &BackgroundRunTool{mgr: background.DefaultManager()}
 }
+
+// SetConfig binds runtime configuration (including OS sandbox policy).
+func (t *BackgroundRunTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 func (t *BackgroundRunTool) Name() string { return "BackgroundRun" }
 func (t *BackgroundRunTool) Description() string {
@@ -78,7 +83,7 @@ func (t *BackgroundRunTool) Execute(ctx context.Context, params map[string]any) 
 		initialWaitMS = 10000
 	}
 
-	task, err := t.mgr.Start(command, workdir, time.Duration(initialWaitMS)*time.Millisecond)
+	task, err := t.mgr.StartWithPolicy(command, workdir, time.Duration(initialWaitMS)*time.Millisecond, sandboxPolicyFromConfig(t.cfg))
 	if err != nil {
 		return errResult(fmt.Sprintf("failed to start background task: %v", err))
 	}

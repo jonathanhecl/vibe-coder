@@ -46,28 +46,50 @@ var protectedWriteIndicators = []string{
 	"printf ", "perl ", "python", "ruby ", "bash -c", "sh -c", "ln ",
 }
 
+// CleanEnv returns a sanitized copy of the current process environment using a
+// strict allowlist. Unknown variables are dropped by default so secrets with
+// unusual names cannot leak into child processes. Users can opt specific
+// variable names back in via the comma-separated VIBE_ENV_PASSTHROUGH variable.
 func CleanEnv() []string {
+	var extra []string
+	if raw := strings.TrimSpace(os.Getenv("VIBE_ENV_PASSTHROUGH")); raw != "" {
+		for _, item := range strings.Split(raw, ",") {
+			if name := strings.TrimSpace(item); name != "" {
+				extra = append(extra, name)
+			}
+		}
+	}
+	return CleanEnvWithPassthrough(extra)
+}
+
+// CleanEnvWithPassthrough returns a sanitized copy of the current process
+// environment keeping only allowlisted variables (plus LC_* prefixes) and the
+// exact variable names listed in extra (case-insensitive).
+func CleanEnvWithPassthrough(extra []string) []string {
 	allow := map[string]struct{}{
-		"PATH": {}, "HOME": {}, "USER": {}, "LOGNAME": {}, "SHELL": {}, "TERM": {}, "LANG": {},
+		"PATH": {}, "HOME": {}, "USER": {}, "LOGNAME": {}, "SHELL": {}, "TERM": {}, "LANG": {}, "TZ": {},
 		"TMPDIR": {}, "TMP": {}, "TEMP": {}, "DISPLAY": {}, "WAYLAND_DISPLAY": {}, "XDG_RUNTIME_DIR": {},
-		"XDG_DATA_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_CACHE_HOME": {}, "SSH_AUTH_SOCK": {}, "EDITOR": {},
-		"VISUAL": {}, "PAGER": {}, "HOSTNAME": {}, "PWD": {}, "OLDPWD": {}, "SHLVL": {}, "COLORTERM": {},
-		"TERM_PROGRAM": {}, "COLUMNS": {}, "LINES": {}, "NO_COLOR": {}, "FORCE_COLOR": {}, "CC": {}, "CXX": {},
-		"CFLAGS": {}, "LDFLAGS": {}, "PKG_CONFIG_PATH": {}, "GOPATH": {}, "GOROOT": {}, "CARGO_HOME": {},
-		"RUSTUP_HOME": {}, "JAVA_HOME": {}, "NVM_DIR": {}, "PYENV_ROOT": {}, "VIRTUAL_ENV": {}, "CONDA_DEFAULT_ENV": {},
-		"OLLAMA_HOST": {}, "PYTHONPATH": {}, "NODE_PATH": {}, "GEM_HOME": {}, "RBENV_ROOT": {},
+		"XDG_DATA_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_STATE_HOME": {},
+		"SSH_AUTH_SOCK": {}, "EDITOR": {}, "VISUAL": {}, "PAGER": {}, "HOSTNAME": {}, "PWD": {}, "OLDPWD": {},
+		"SHLVL": {}, "COLORTERM": {}, "TERM_PROGRAM": {}, "COLUMNS": {}, "LINES": {}, "NO_COLOR": {}, "FORCE_COLOR": {},
+		"CC": {}, "CXX": {}, "CFLAGS": {}, "CXXFLAGS": {}, "LDFLAGS": {}, "PKG_CONFIG_PATH": {},
+		"GOPATH": {}, "GOROOT": {}, "GOCACHE": {}, "GOMODCACHE": {}, "GOPROXY": {}, "GONOSUMDB": {},
+		"CGO_ENABLED": {}, "GOOS": {}, "GOARCH": {},
+		"CARGO_HOME": {}, "RUSTUP_HOME": {}, "JAVA_HOME": {}, "NVM_DIR": {}, "PYENV_ROOT": {},
+		"VIRTUAL_ENV": {}, "CONDA_DEFAULT_ENV": {}, "PYTHONPATH": {}, "NODE_PATH": {},
+		"NPM_CONFIG_CACHE": {}, "PNPM_HOME": {}, "BUN_INSTALL": {}, "GEM_HOME": {}, "RBENV_ROOT": {},
+		"HOMEBREW_PREFIX": {}, "HOMEBREW_CELLAR": {}, "HOMEBREW_REPOSITORY": {},
+		"OLLAMA_HOST": {}, "CI": {}, "VIBE_SANDBOX_TMPDIR": {},
 		"SYSTEMROOT": {}, "SYSTEMDRIVE": {}, "WINDIR": {}, "COMSPEC": {}, "PATHEXT": {},
 		"USERPROFILE": {}, "LOCALAPPDATA": {}, "APPDATA": {}, "PROGRAMDATA": {},
 		"PROGRAMFILES": {}, "PROGRAMFILES(X86)": {}, "PUBLIC": {}, "ALLUSERSPROFILE": {},
 		"COMMONPROGRAMFILES": {}, "COMMONPROGRAMFILES(X86)": {}, "HOMEDRIVE": {}, "HOMEPATH": {},
+		"OS": {}, "NUMBER_OF_PROCESSORS": {}, "PROCESSOR_ARCHITECTURE": {},
 	}
-	sensitivePrefixes := []string{
-		"CLAUDECODE", "CLAUDE_CODE", "ANTHROPIC", "OPENAI", "AWS_SECRET", "AWS_SESSION", "GITHUB_TOKEN",
-		"GH_TOKEN", "GITLAB_", "HF_TOKEN", "AZURE_",
-	}
-	sensitiveSubstrings := []string{
-		"_SECRET", "_TOKEN", "_KEY", "_PASSWORD", "_CREDENTIAL", "_API_KEY", "DATABASE_URL",
-		"REDIS_URL", "MONGO_URI", "PRIVATE_KEY", "_AUTH", "KUBECONFIG",
+	for _, name := range extra {
+		if trimmed := strings.ToUpper(strings.TrimSpace(name)); trimmed != "" {
+			allow[trimmed] = struct{}{}
+		}
 	}
 
 	env := os.Environ()
@@ -79,29 +101,10 @@ func CleanEnv() []string {
 			continue
 		}
 		upper := strings.ToUpper(key)
-		if upper == "PATH" {
-			hasPath = true
-		}
 		if _, ok := allow[upper]; ok || strings.HasPrefix(upper, "LC_") {
-			out = append(out, key+"="+value)
-			continue
-		}
-		block := false
-		for _, prefix := range sensitivePrefixes {
-			if strings.HasPrefix(upper, prefix) {
-				block = true
-				break
+			if upper == "PATH" {
+				hasPath = true
 			}
-		}
-		if !block {
-			for _, sub := range sensitiveSubstrings {
-				if strings.Contains(upper, sub) {
-					block = true
-					break
-				}
-			}
-		}
-		if !block {
 			out = append(out, key+"="+value)
 		}
 	}

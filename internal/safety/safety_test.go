@@ -74,6 +74,58 @@ func TestCleanEnvRetainsWindowsSystemEnv(t *testing.T) {
 	}
 }
 
+func TestCleanEnvStrictAllowlistAndPassthrough(t *testing.T) {
+	t.Setenv("CUSTOM_STRIPE_LIVE", "sk_live_123")
+	t.Setenv("INTERNAL_WEBHOOK", "https://example.invalid/hook")
+	t.Setenv("JWT_SALT", "super-salt")
+	t.Setenv("GOCACHE", "/tmp/gocache")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	t.Setenv("VIBE_SANDBOX_TMPDIR", "/tmp/vibe-tmp")
+
+	t.Run("drops unknown variables and keeps allowlist", func(t *testing.T) {
+		t.Setenv("VIBE_ENV_PASSTHROUGH", "")
+		joined := strings.Join(CleanEnv(), "\n")
+		for _, dropped := range []string{"CUSTOM_STRIPE_LIVE=", "INTERNAL_WEBHOOK=", "JWT_SALT=", "VIBE_ENV_PASSTHROUGH="} {
+			if containsLinePrefix(joined, dropped) {
+				t.Fatalf("expected %s to be dropped by strict allowlist", dropped)
+			}
+		}
+		for _, kept := range []string{"PATH=", "GOCACHE=", "LC_ALL=", "VIBE_SANDBOX_TMPDIR="} {
+			if !containsLinePrefix(joined, kept) {
+				t.Fatalf("expected %s to be kept by allowlist", kept)
+			}
+		}
+	})
+
+	t.Run("env passthrough allows only named variables", func(t *testing.T) {
+		t.Setenv("VIBE_ENV_PASSTHROUGH", " INTERNAL_WEBHOOK , custom_other ")
+		t.Setenv("CUSTOM_OTHER", "ok")
+		joined := strings.Join(CleanEnv(), "\n")
+		if !containsLinePrefix(joined, "INTERNAL_WEBHOOK=") {
+			t.Fatalf("expected INTERNAL_WEBHOOK to pass through")
+		}
+		if !containsLinePrefix(joined, "CUSTOM_OTHER=") {
+			t.Fatalf("expected CUSTOM_OTHER to pass through case-insensitively")
+		}
+		if containsLinePrefix(joined, "CUSTOM_STRIPE_LIVE=") {
+			t.Fatalf("expected CUSTOM_STRIPE_LIVE to remain dropped")
+		}
+		if containsLinePrefix(joined, "JWT_SALT=") {
+			t.Fatalf("expected JWT_SALT to remain dropped")
+		}
+	})
+
+	t.Run("CleanEnvWithPassthrough allows explicit extras", func(t *testing.T) {
+		joined := strings.Join(CleanEnvWithPassthrough([]string{"jwt_salt"}), "\n")
+		if !containsLinePrefix(joined, "JWT_SALT=") {
+			t.Fatalf("expected JWT_SALT to be kept via extra passthrough")
+		}
+		if containsLinePrefix(joined, "CUSTOM_STRIPE_LIVE=") {
+			t.Fatalf("expected CUSTOM_STRIPE_LIVE to stay dropped")
+		}
+	})
+}
+
 func TestIsProtectedPath(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

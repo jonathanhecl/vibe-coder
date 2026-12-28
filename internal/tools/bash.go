@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/safety"
+	"github.com/jonathanhecl/vibe-coder/internal/sandbox"
 )
 
 const (
@@ -35,12 +37,18 @@ func bashDefaultTimeoutMS() int64 {
 }
 
 type BashTool struct {
+	// cfg supplies the active OS sandbox policy. Nil keeps commands unsandboxed
+	// (used by isolated unit tests that construct NewBashTool directly).
+	cfg *config.Config
 	// maxOut caps the combined stdout+stderr returned to the model.
 	// Zero keeps the historical 30KB head/tail budget.
 	maxOut int
 }
 
 func NewBashTool() *BashTool { return &BashTool{} }
+
+// SetConfig binds runtime configuration (including OS sandbox policy).
+func (t *BashTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 // SetMaxOutputBytes sets the output cap; output longer than it is kept as
 // head and tail halves with a truncation marker in between.
@@ -113,13 +121,22 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) Result {
 	cmdCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
 	defer cancel()
 
+	policy := sandboxPolicyFromConfig(t.cfg)
 	var cmd *exec.Cmd
+	var sandboxed bool
+	var cmdErr error
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(cmdCtx, "cmd", "/C", command)
+		cmd, sandboxed, cmdErr = sandbox.Command(cmdCtx, policy, "cmd", "/C", command)
 	} else {
-		cmd = exec.CommandContext(cmdCtx, "sh", "-c", command)
+		cmd, sandboxed, cmdErr = sandbox.Command(cmdCtx, policy, "sh", "-c", command)
+	}
+	if cmdErr != nil {
+		return errResult(cmdErr.Error())
 	}
 	cmd.Env = safety.CleanEnv()
+	if sandboxed {
+		cmd.Env = sandbox.AdjustEnv(cmd.Env, policy)
+	}
 	configureProcessGroup(cmd)
 	// Bound Wait even if a surviving child keeps the output pipes open.
 	cmd.WaitDelay = 2 * time.Second

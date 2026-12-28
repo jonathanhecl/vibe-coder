@@ -212,6 +212,10 @@ type Config struct {
 	// settings applied to web tools. Precedence: defaults < config file < env
 	// < CLI; see webguard.go.
 	WebGuard WebGuardConfig
+	// Sandbox holds OS-level shell execution isolation settings (macOS
+	// Seatbelt, Linux bubblewrap). Precedence: defaults < config file < env
+	// < CLI; see sandbox.go.
+	Sandbox SandboxConfig
 	// SkillsDirs lists extra directories scanned for Agent Skills
 	// (<dir>/<skill-name>/SKILL.md). Sources: SKILLS_DIRS (file),
 	// VIBE_CODER_SKILLS_DIRS (env), --skills-dirs (flag); a higher source
@@ -430,6 +434,9 @@ Flags:
   --no-think                Disable model thinking (faster replies)
   --webguard                Force the experimental web-content guard on for this run (default on)
   --no-webguard             Disable the experimental web-content guard for this run
+  --sandbox <mode>          OS shell sandbox mode: auto|on|off (default auto)
+  --no-sandbox              Disable OS shell sandboxing for this run
+  --sandbox-write <paths>   Extra writable paths for sandboxed commands (path-list separated)
   --think <level>           Thinking effort: off|low|medium|high|max (default: model default)
   --hide-think              Hide Ollama thinking blocks in CLI output
   --show-think              Show Ollama thinking blocks in CLI output (overrides config/env)
@@ -504,6 +511,9 @@ func defaultConfig(cwd, configDir, stateDir string) *Config {
 		},
 		WebGuard: WebGuardConfig{
 			Enabled: defaultWebGuardEnabled,
+		},
+		Sandbox: SandboxConfig{
+			Mode: defaultSandboxMode,
 		},
 		Providers: map[string]Provider{
 			DefaultProviderName: {
