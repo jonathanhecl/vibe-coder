@@ -279,6 +279,7 @@ type Usage struct {
 	CompletionTokens   int
 	PromptEvalDuration time.Duration
 	EvalDuration       time.Duration
+	LoadDuration       time.Duration
 	TotalDuration      time.Duration
 }
 
@@ -316,6 +317,16 @@ type Model struct {
 	CapabilitiesKnown bool     `json:"-"`
 	// ContextLength is the trained context window reported by the server (0 if unknown).
 	ContextLength int `json:"-"`
+}
+
+// RunningModel describes a model currently loaded in provider memory (e.g. Ollama /api/ps).
+type RunningModel struct {
+	Name          string    `json:"name"`
+	Model         string    `json:"model"`
+	SizeBytes     int64     `json:"size_bytes"`
+	SizeVRAMBytes int64     `json:"size_vram_bytes"`
+	ContextLength int       `json:"context_length"`
+	ExpiresAt     time.Time `json:"expires_at,omitempty"`
 }
 
 // PullEvent reports progress while downloading a model.

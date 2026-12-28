@@ -39,3 +39,10 @@ type ModelInspector interface {
 type ToolSupportChecker interface {
 	ToolsUnsupported(model string) bool
 }
+
+// RuntimeInspector is an optional capability implemented by backends that can
+// report models currently loaded in memory along with VRAM usage and active
+// context length (native Ollama GET /api/ps).
+type RuntimeInspector interface {
+	Ps(ctx context.Context) ([]RunningModel, error)
+}

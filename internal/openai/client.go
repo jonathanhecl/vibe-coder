@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,9 +19,32 @@ import (
 )
 
 const (
-	defaultHTTPTimeout = 0 // Context deadlines govern streaming timeouts
-	maxStreamBuffer    = 1024 * 1024
+	defaultHTTPTimeout           = 0 // Context deadlines govern streaming timeouts
+	defaultDialTimeout           = 10 * time.Second
+	defaultTLSHandshakeTimeout   = 10 * time.Second
+	defaultResponseHeaderTimeout = 60 * time.Second
+	maxStreamBuffer              = 1024 * 1024
 )
+
+func defaultTransport() *http.Transport {
+	return transportWithHeaderTimeout(defaultResponseHeaderTimeout)
+}
+
+func transportWithHeaderTimeout(d time.Duration) *http.Transport {
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   defaultDialTimeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   defaultTLSHandshakeTimeout,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: d,
+	}
+}
 
 var streamStallTimeout = 5 * time.Minute
 
@@ -83,7 +107,8 @@ func New(baseURL string, opts ...Option) *Client {
 	c := &Client{
 		baseURL: base,
 		http: &http.Client{
-			Timeout: defaultHTTPTimeout,
+			Timeout:   defaultHTTPTimeout,
+			Transport: defaultTransport(),
 		},
 		toolsDisabledModels:       make(map[string]bool),
 		modelsCache:               make(map[string]modelData),
@@ -731,7 +756,20 @@ var visionKeywords = []string{
 // When no capability metadata is present and the name is unrecognized, known is false
 // (unknown capability), which avoids falsely disabling vision.
 func detectModelCapabilities(m modelData) (caps []string, known bool) {
-	caps = []string{"tools", "thinking"}
+	// Only include capabilities explicitly declared by /v1/models metadata.
+	// Unverified tools/thinking are never assumed confirmed.
+	declared := make([]string, 0, len(m.Capabilities))
+	for _, cap := range m.Capabilities {
+		capLower := strings.ToLower(strings.TrimSpace(cap))
+		if capLower == "" {
+			continue
+		}
+		if capLower == "vision" || strings.Contains(capLower, "vision") || strings.Contains(capLower, "image") {
+			continue
+		}
+		declared = append(declared, capLower)
+	}
+	caps = llm.NormalizeCapabilities(declared)
 
 	// 0. Explicit top-level vision flag (Refuseless, OpenRouter-style catalogs).
 	// It is authoritative even when false: the catalog is declaring the model
@@ -786,6 +824,9 @@ func detectModelCapabilities(m modelData) (caps []string, known bool) {
 				return caps, true
 			}
 		}
+		if len(caps) > 0 {
+			return caps, true
+		}
 	}
 
 	// 4. Meta map
@@ -808,8 +849,8 @@ func detectModelCapabilities(m modelData) (caps []string, known bool) {
 	}
 
 	// 6. Unknown: no architecture or capability metadata was returned, and name is not recognized.
-	// Returning known=false signals to vibe that vision capability could not be determined,
-	// so it should not disable vision or tell the model it cannot see.
+	// Returning known=false signals to vibe that capability could not be determined,
+	// so it should not disable vision or assume tools/thinking are confirmed.
 	return caps, false
 }
 

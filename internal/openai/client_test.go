@@ -102,8 +102,11 @@ func TestShow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Show failed: %v", err)
 	}
-	if !m.SupportsVision() || !m.SupportsTools() || !m.SupportsThinking() {
-		t.Errorf("expected vision, tools, and thinking supported for qwen-vl-max, got %+v", m)
+	if !m.SupportsVision() || !m.CapabilitiesKnown {
+		t.Errorf("expected vision supported and known for qwen-vl-max, got %+v", m)
+	}
+	if m.SupportsTools() || m.SupportsThinking() {
+		t.Errorf("expected unverified tools/thinking to stay unset for qwen-vl-max, got %+v", m)
 	}
 }
 

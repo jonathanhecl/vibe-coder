@@ -140,6 +140,52 @@ func (c *HTTPClient) Version(ctx context.Context) (string, error) {
 	return out.Version, nil
 }
 
+// Ps queries GET /api/ps to list models currently loaded in memory along with
+// their VRAM footprint and active context length.
+func (c *HTTPClient) Ps(ctx context.Context) ([]llm.RunningModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/ps", nil)
+	if err != nil {
+		return nil, fmt.Errorf("build ps request: %w", err)
+	}
+	c.applyAuth(req)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ollama ps: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ollama ps failed: %s (%s)", resp.Status, readLimitedBody(resp.Body, 16*1024))
+	}
+
+	var out psResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("decode ps response: %w", err)
+	}
+
+	running := make([]llm.RunningModel, 0, len(out.Models))
+	for _, m := range out.Models {
+		name := strings.TrimSpace(m.Name)
+		model := strings.TrimSpace(m.Model)
+		if name == "" {
+			name = model
+		}
+		if model == "" {
+			model = name
+		}
+		running = append(running, llm.RunningModel{
+			Name:          name,
+			Model:         model,
+			SizeBytes:     m.Size,
+			SizeVRAMBytes: m.SizeVRAM,
+			ContextLength: m.ContextLength,
+			ExpiresAt:     m.ExpiresAt,
+		})
+	}
+	return running, nil
+}
+
 func (c *HTTPClient) Pull(ctx context.Context, model string, progress func(llm.PullEvent)) error {
 	payload, err := json.Marshal(pullRequest{Model: model, Stream: true})
 	if err != nil {
