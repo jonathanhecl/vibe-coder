@@ -238,24 +238,21 @@ func (a *Agent) injectCompletedBackgroundTasks() {
 	}
 }
 
-func (a *Agent) handleEmptyChatResponse(ctx context.Context, retries *int) (bool, error) {
-	if a.hasActivePendingTodos() && *retries < 1 {
-		*retries++
-		a.sess.AddRuntimeReminder("Model returned an empty response while TODO items remain. Retrying the next pending step.")
-		a.compactBestEffort(ctx)
-		return false, nil
-	}
+// handleEmptyChatResponse maps an exhausted model-side retry budget to the
+// turn-level stop. Automatic retries belong to chatOnce's unified policy; this
+// function must not start another retry round on its own.
+func (a *Agent) handleEmptyChatResponse(ctx context.Context) error {
 	if a.hasActivePendingTodos() {
 		a.sess.AddRuntimeReminder("Model returned repeated empty responses while TODO items remain; cannot complete the current run.")
 		a.compactBestEffort(ctx)
-		return true, fmt.Errorf("empty assistant response with pending todos")
+		return fmt.Errorf("empty assistant response with pending todos")
 	}
 	// Nothing to fall back on: ending the run here used to be silent, so the
 	// user got neither an answer nor a reason. Report it as an empty response
 	// so the caller can offer a retry (interactive) or print the failure.
 	a.sess.AddSystemNote("Model returned repeated empty responses; ending this run without a visible assistant message.")
 	a.compactBestEffort(ctx)
-	return true, emptyAssistantResponseErr()
+	return emptyAssistantResponseErr()
 }
 
 func (a *Agent) compactBestEffort(ctx context.Context) {

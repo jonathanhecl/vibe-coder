@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -80,7 +79,7 @@ func isContextOverflowError(err error) bool {
 // chatStatusRe extracts an HTTP status code from the error shapes the chat
 // clients produce: "http 400: ..." (Ollama) and "failed (400 Bad Request): ..."
 // (OpenAI-compatible).
-var chatStatusRe = regexp.MustCompile(`(?i)(?:http |failed \()(4\d\d)\b`)
+var chatStatusRe = regexp.MustCompile(`(?i)(?:http |failed \()([45]\d\d)\b`)
 
 // modelBusyNeedles are provider error phrasings that mean the model is
 // temporarily busy, overloaded or restarting rather than the request being
@@ -147,8 +146,15 @@ func isNonRetryableChatError(err error) bool {
 	if m == nil {
 		return false
 	}
-	switch m[1] {
-	case "408", "429":
+	code, convErr := strconv.Atoi(m[1])
+	if convErr != nil {
+		return false
+	}
+	if code >= 500 {
+		return false
+	}
+	switch code {
+	case 408, 429:
 		return false
 	}
 	return true
@@ -183,35 +189,4 @@ func (a *Agent) observeOverflowCalibration(err error, systemPrompt string, stats
 	}
 	a.sess.ObservePromptUsage(estimated, actual)
 	logger.Infof("context calibration: provider counted %d prompt tokens against an estimate of %d", actual, estimated)
-}
-
-// classifyChatError inspects a failed chat attempt. retry reports that the
-// attempt should be re-run immediately after a successful mid-turn
-// compaction; fatal is a non-nil terminal error. Anything else is an ordinary
-// retryable failure the caller records as lastErr.
-func (a *Agent) classifyChatError(rootCtx context.Context, overflowCompacted *bool, err error) (fatal error, retry bool) {
-	if isContextOverflowError(err) {
-		if *overflowCompacted {
-			return contextOverflowFatalErr(a.cfg, err), false
-		}
-		*overflowCompacted = true
-		a.ui.ShowToolResult("RECOVERY", "context window exceeded; compacting the conversation and retrying", false, nil)
-		var gen uint64
-		if a.sess != nil {
-			gen = a.sess.Generation()
-		}
-		if cerr := a.CompactNow(rootCtx); cerr == nil && a.sess != nil && a.sess.Generation() != gen {
-			return nil, true
-		}
-		// Compaction is unavailable (no sidecar, model error) or was a no-op.
-		// One retry still earns its keep: the overflow calibrated the token
-		// estimate from the provider's own count, so the rebuilt request is
-		// smaller and can fit. A second overflow is fatal.
-		logger.Infof("context overflow: compaction unavailable, retrying with the calibrated estimate")
-		return nil, true
-	}
-	if isNonRetryableChatError(err) {
-		return err, false
-	}
-	return nil, false
 }

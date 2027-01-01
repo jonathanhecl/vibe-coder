@@ -169,7 +169,6 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	toolName, toolParams, wantsTool := inferSingleToolCall(userInput)
 	thinkingOnlyRetries := 0
 	replyRepeatRetries := 0
-	emptyChatErrRetries := 0
 	noProgressRetries := 0
 	unknownToolRounds := 0
 	thinkingLoopStops := 0
@@ -213,7 +212,6 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 		reply, nativeCalls, err := a.chatOnce(ctx)
 		if err != nil {
 			if IsThinkingLoopLimitErr(err) {
-				emptyChatErrRetries = 0
 				thinkingLoopStops++
 				if thinkingLoopStops >= maxThinkingLoopStops {
 					return thinkingLoopStopErr(thinkingLoopStops)
@@ -223,15 +221,10 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 				continue
 			}
 			if IsEmptyAssistantResponseErr(err) {
-				done, err := a.handleEmptyChatResponse(ctx, &emptyChatErrRetries)
-				if done {
-					return err
-				}
-				continue
+				return a.handleEmptyChatResponse(ctx)
 			}
 			return err
 		}
-		emptyChatErrRetries = 0
 		// The provider stream answers a cancelled request with a marker reply.
 		// Counting it as visible text is what let a pending checklist send the
 		// loop back for another iteration instead of stopping the turn.
@@ -421,27 +414,33 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 			continue
 		}
 		if assistantVisibleText(reply) == "" {
-			if thinkingOnlyRetries < 1 {
-				thinkingOnlyRetries++
-				// Retrying with an identical prompt asks the same question that
-				// just got no answer. The reminder makes the retry a different
-				// request and names what was missing.
-				a.sess.AddRuntimeReminder("Your previous reply contained no visible answer and no tool call (only reasoning, or nothing). Reply to the user in plain text, or call one concrete tool now.")
+			if thinkingOnlyRetries >= 1 {
+				// The retry budget is shared across the turn: do not reset it
+				// before the pending-TODO branch, or an in-band reasoning-only
+				// reply would spin until MaxIterations instead of stopping.
+				if a.hasActivePendingTodos() {
+					a.sess.AddRuntimeReminder("Model returned repeated empty replies while TODO items remain; cannot complete the current run.")
+					a.compactBestEffort(ctx)
+					return fmt.Errorf("empty assistant response with pending todos")
+				}
+				// A turn that ends here would show the user nothing at all: no
+				// answer, no footer, no error. Report the empty reply instead of
+				// returning success so the caller can offer a retry.
+				a.sess.AddSystemNote("Model reply was empty; ending this run without a visible assistant message.")
 				a.compactBestEffort(ctx)
-				continue
+				return emptyAssistantResponseErr()
 			}
-			thinkingOnlyRetries = 0
+			thinkingOnlyRetries++
+			// Retrying with an identical prompt asks the same question that
+			// just got no answer. The reminder makes the retry a different
+			// request and names what was missing.
 			if a.hasActivePendingTodos() {
 				a.sess.AddRuntimeReminder("Model reply was empty while TODO items remain. Continue with the next pending step via a tool call; do not re-investigate completed steps.")
-				a.compactBestEffort(ctx)
-				continue
+			} else {
+				a.sess.AddRuntimeReminder("Your previous reply contained no visible answer and no tool call (only reasoning, or nothing). Reply to the user in plain text, or call one concrete tool now.")
 			}
-			// A turn that ends here would show the user nothing at all: no
-			// answer, no footer, no error. Report the empty reply instead of
-			// returning success so the caller can offer a retry.
-			a.sess.AddSystemNote("Model reply was empty; ending this run without a visible assistant message.")
 			a.compactBestEffort(ctx)
-			return emptyAssistantResponseErr()
+			continue
 		}
 		thinkingOnlyRetries = 0
 		if replyRepeatsItself(reply) && replyRepeatRetries < 1 {

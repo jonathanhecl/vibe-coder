@@ -29,7 +29,8 @@ const (
 	// DefaultAutoContinueStallStops is how many consecutive automatic turns may
 	// hit an anti-loop guard before pausing.
 	DefaultAutoContinueStallStops = 2
-	// DefaultMaxExternalEmptyRetries bounds outer empty-response retries.
+	// DefaultMaxExternalEmptyRetries bounds explicit user-approved retries
+	// after Agent's automatic retry budget is exhausted.
 	DefaultMaxExternalEmptyRetries = 2
 	// AutoContinueInput is sent when continuing without a durable checkpoint.
 	AutoContinueInput = "continue"
@@ -498,7 +499,9 @@ func (r *Runner) runTurnWithRetry(rootCtx context.Context, input string, continu
 		if err == nil {
 			return nil
 		}
-		if !agent.IsEmptyAssistantResponseErr(err) {
+		// Automatic retries live in the Agent's single retry policy; the
+		// runner only maps the exhausted result to its interactive ask action.
+		if agent.ClassifyTurnRetry(err) != agent.TurnRetryAskUser {
 			return err
 		}
 		if !r.isTTY() {

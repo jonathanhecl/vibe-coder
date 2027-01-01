@@ -52,195 +52,142 @@ func isConnectionError(err error) bool {
 }
 
 func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
-	var lastErr error
-	thinkingLoopRetries := 0
-	notedEmptyReply := false
-	overflowCompacted := false
-	busyRetries := 0
+	st := newRetryState()
 	forceThinkOff := false
 
 	for {
-		for attempt := 0; attempt <= MaxRetries; attempt++ {
-			ctx, cancel := context.WithTimeout(rootCtx, a.cfg.EffectiveChatTimeout())
-			systemPrompt := a.buildSystemPrompt()
-			messages, wstats := a.buildOllamaMessages(ctx, systemPrompt)
-			if wstats.PromptTooLarge != "" {
-				cancel()
-				return "", nil, fmt.Errorf("%w: %s", ErrContextOverflow, wstats.PromptTooLarge)
+		ctx, cancel := context.WithTimeout(rootCtx, a.cfg.EffectiveChatTimeout())
+		systemPrompt := a.buildSystemPrompt()
+		messages, wstats := a.buildOllamaMessages(ctx, systemPrompt)
+		if wstats.PromptTooLarge != "" {
+			cancel()
+			return "", nil, fmt.Errorf("%w: %s", ErrContextOverflow, wstats.PromptTooLarge)
+		}
+		// Usage belongs to the request that produced it; clear it so a failed
+		// attempt never records the previous turn's counters.
+		a.wire.lastUsage = nil
+		if st.thinkingLoopRetries > 0 {
+			a.ui.StartWaiting(fmt.Sprintf("restarting thinking after loop (attempt %d/%d)…", st.thinkingLoopRetries+1, maxThinkingLoopRetries))
+		} else {
+			a.ui.StartWaiting(fmt.Sprintf("waiting for %s…", shortModelName(a.cfg.Model)))
+		}
+		chatStart := time.Now()
+		a.pauseVMemWorker()
+		cli := a.getClient()
+		think := llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, a.cfg.ThinkingKnown, a.cfg.ThinkingSupported)
+		if forceThinkOff {
+			think = llm.ThinkOff()
+		}
+		stream, err := cli.Chat(ctx, llm.ChatRequest{
+			Model:     a.cfg.Model,
+			Messages:  messages,
+			Stream:    true,
+			Think:     think,
+			Tools:     a.nativeChatTools(),
+			KeepAlive: a.cfg.KeepAliveFor(config.RoleMain),
+			Options: llm.ChatOptions{
+				NumCtx:      a.cfg.ContextWindow,
+				NumPredict:  a.cfg.MaxTokens,
+				Temperature: a.cfg.Temperature,
+			},
+		})
+
+		var failure error
+		if err != nil {
+			a.resumeVMemWorker()
+			a.ui.StopWaiting()
+			cancel()
+			a.recordChatAttempt(systemPrompt, wstats, chatStart, 0, err)
+			a.observeOverflowCalibration(err, systemPrompt, wstats)
+			if isCancelledByUser(rootCtx, err) {
+				return cancelledReply, nil, nil
 			}
-			// Usage belongs to the request that produced it; clear it so a
-			// failed attempt never records the previous turn's counters.
-			a.wire.lastUsage = nil
-			if thinkingLoopRetries > 0 {
-				a.ui.StartWaiting(fmt.Sprintf("restarting thinking after loop (attempt %d/%d)…", thinkingLoopRetries+1, maxThinkingLoopRetries))
-			} else {
-				a.ui.StartWaiting(fmt.Sprintf("waiting for %s…", shortModelName(a.cfg.Model)))
+			if strings.Contains(strings.ToLower(err.Error()), "model not found") && !st.autoPulled {
+				st.autoPulled = true
+				if a.tryAutoPullModel(rootCtx) {
+					continue
+				}
 			}
-			chatStart := time.Now()
-			a.pauseVMemWorker()
-			cli := a.getClient()
-			think := llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, a.cfg.ThinkingKnown, a.cfg.ThinkingSupported)
-			if forceThinkOff {
-				think = llm.ThinkOff()
-			}
-			stream, err := cli.Chat(ctx, llm.ChatRequest{
-				Model:     a.cfg.Model,
-				Messages:  messages,
-				Stream:    true,
-				Think:     think,
-				Tools:     a.nativeChatTools(),
-				KeepAlive: a.cfg.KeepAliveFor(config.RoleMain),
-				Options: llm.ChatOptions{
-					NumCtx:      a.cfg.ContextWindow,
-					NumPredict:  a.cfg.MaxTokens,
-					Temperature: a.cfg.Temperature,
-				},
-			})
-			if err != nil {
-				a.resumeVMemWorker()
-				a.ui.StopWaiting()
-				cancel()
-				a.recordChatAttempt(systemPrompt, wstats, chatStart, 0, err)
-				a.observeOverflowCalibration(err, systemPrompt, wstats)
-				if isCancelledByUser(rootCtx, err) {
+			failure = err
+		} else {
+			reply, toolCalls, streamErr := a.streamAssistantResponse(rootCtx, cancel, stream)
+			a.resumeVMemWorker()
+			a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), streamErr)
+			a.observeOverflowCalibration(streamErr, systemPrompt, wstats)
+			cancel()
+			if streamErr != nil {
+				if isCancelledByUser(rootCtx, streamErr) {
 					return cancelledReply, nil, nil
 				}
-				if strings.Contains(strings.ToLower(err.Error()), "model not found") {
-					if pulled := a.tryAutoPullModel(rootCtx); pulled {
-						attempt--
-						continue
-					}
-				}
-				if fatal, retry := a.classifyChatError(rootCtx, &overflowCompacted, err); fatal != nil {
-					return "", nil, fatal
-				} else if retry {
-					attempt--
-					continue
-				}
-				lastErr = err
-			} else if reply, toolCalls, err := a.streamAssistantResponse(rootCtx, cancel, stream); err != nil {
-				a.resumeVMemWorker()
-				a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), err)
-				a.observeOverflowCalibration(err, systemPrompt, wstats)
-				if errors.Is(err, ErrThinkingLoopRepeated) {
-					cancel()
-					thinkingLoopRetries++
-					if thinkingLoopRetries < maxThinkingLoopRetries {
-						a.sess.AddRuntimeReminder("Your reasoning kept restating the same idea in different words. Stop looping: choose one concrete next step, answer in plain text, or call one tool now.")
-						lastErr = err
-						break
-					}
-					return "", nil, &ThinkingLoopLimitError{Retries: thinkingLoopRetries}
-				}
-				if errors.Is(err, ErrThinkingLoopDetected) {
-					cancel()
-					thinkingLoopRetries++
-					if thinkingLoopRetries < maxThinkingLoopRetries {
-						lastErr = err
-						// Re-send the operation so thinking restarts from scratch
-						break
-					}
-					return "", nil, &ThinkingLoopLimitError{Retries: thinkingLoopRetries}
-				}
-				if errors.Is(err, ErrThinkingTimeoutNoDecision) {
-					cancel()
-					return "", nil, err
-				}
-				if fatal, retry := a.classifyChatError(rootCtx, &overflowCompacted, err); fatal != nil {
-					cancel()
-					return "", nil, fatal
-				} else if retry {
-					cancel()
-					attempt--
-					continue
-				}
-				lastErr = err
+				failure = streamErr
+			} else if reply != "" || len(toolCalls) > 0 {
+				// A native-only turn (tool calls with blank visible text) is a
+				// valid tool turn, not an empty response.
+				return reply, toolCalls, nil
 			} else {
-				a.resumeVMemWorker()
-				a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), nil)
-				if reply != "" || len(toolCalls) > 0 {
-					// A native-only turn (tool calls with blank visible text)
-					// is a valid tool turn, not an empty response.
-					cancel()
-					return reply, toolCalls, nil
-				}
-			}
-			cancel()
-			if isModelBusyError(lastErr) {
-				// A busy model needs a pause of tens of seconds, not three
-				// rapid retries a second apart; hand it to the outer busy wait.
-				break
-			}
-			if attempt < MaxRetries {
-				// Empty assistant replies only get 1 retry inside chatOnce so
-				// outer recovery does not stack 3x3 rounds on a wedged turn.
-				if lastErr == nil && attempt >= 1 {
-					break
-				}
-				// A model that just answered with nothing receives an identical
-				// request on retry, which asks the same question twice. The
-				// reminder changes the prompt and names what was missing, so the
-				// retry has a real chance. Connection and timeout errors are
-				// already retried with backoff at the HTTP layer.
-				if !notedEmptyReply && (lastErr == nil || IsEmptyAssistantResponseErr(lastErr)) {
-					notedEmptyReply = true
-					if lastErr != nil && strings.Contains(strings.ToLower(lastErr.Error()), "only emitted thinking") {
-						forceThinkOff = true
-						a.sess.AddRuntimeReminder("The previous attempt spent its output on reasoning and gave no visible answer. Stop internal deliberation and reply now with a short plain-text answer or one tool call.")
-					} else {
-						a.sess.AddRuntimeReminder("The previous attempt returned no visible answer and no tool call. Reply with a short plain-text answer, or call one tool.")
-					}
-				}
-				select {
-				case <-rootCtx.Done():
-					return "", nil, rootCtx.Err()
-				case <-time.After(time.Duration(1+attempt) * time.Second):
-				}
+				failure = emptyAssistantResponseErr()
 			}
 		}
 
-		if isConnectionError(lastErr) && a.side != nil && a.side.Enabled() && !a.cfg.SidecarUsesMain() {
-			if reply, toolCalls, err := a.trySidecarAsMain(rootCtx); err == nil {
-				if reply != "" || len(toolCalls) > 0 {
-					return reply, toolCalls, nil
-				}
-				lastErr = fmt.Errorf("main model %s unreachable; sidecar returned empty response", shortModelName(a.cfg.Model))
-			} else {
-				lastErr = fmt.Errorf("main model %s unreachable (%v); sidecar fallback failed: %w", shortModelName(a.cfg.Model), lastErr, err)
+		dec := a.decideChatRetry(failure, st)
+		switch dec.action {
+		case retryCompact:
+			a.compactAfterOverflow(rootCtx)
+			continue
+		case retrySame, retryDisableThinking:
+			if dec.reminder != "" {
+				a.sess.AddRuntimeReminder(dec.reminder)
 			}
-		}
-
-		if thinkingLoopRetries > 0 && thinkingLoopRetries < maxThinkingLoopRetries &&
-			(errors.Is(lastErr, ErrThinkingLoopDetected) || errors.Is(lastErr, ErrThinkingLoopRepeated)) {
-			select {
-			case <-rootCtx.Done():
+			if dec.disableThinking {
+				forceThinkOff = true
+			}
+			if !waitRetryDelay(rootCtx, dec.delay) {
 				return "", nil, rootCtx.Err()
-			case <-time.After(500 * time.Millisecond):
 			}
 			continue
-		}
-		if isModelBusyError(lastErr) {
-			busyRetries++
-			delay := a.busyRetryDelay(busyRetries)
-			logger.Infof("model busy; waiting %s before retry %d: %v", delay, busyRetries, lastErr)
+		case retryResetThinking:
+			if dec.reminder != "" {
+				a.sess.AddRuntimeReminder(dec.reminder)
+			}
+			if !waitRetryDelay(rootCtx, dec.delay) {
+				return "", nil, rootCtx.Err()
+			}
+			continue
+		case retryTransient:
+			if !waitRetryDelay(rootCtx, dec.delay) {
+				return "", nil, rootCtx.Err()
+			}
+			continue
+		case retryBusy:
+			logger.Infof("model busy; waiting %s before retry %d: %v", dec.delay, st.busyRetries, failure)
 			a.ui.ShowToolResult("RECOVERY", fmt.Sprintf(
 				"model is busy/unavailable — retrying in %ds (retry %d; ESC twice or Ctrl+C cancels)",
-				busyDelaySeconds(delay), busyRetries), false, nil)
-			if !a.waitBusyRetry(rootCtx, delay) {
+				busyDelaySeconds(dec.delay), st.busyRetries), false, nil)
+			if !a.waitBusyRetry(rootCtx, dec.delay) {
 				if rootCtx.Err() != nil {
 					return cancelledReply, nil, nil
 				}
-				return "", nil, lastErr
+				return "", nil, failure
 			}
-			lastErr = nil
 			continue
+		default:
+			fatal := dec.fatal
+			if fatal == nil {
+				fatal = failure
+			}
+			if isConnectionError(failure) && a.side != nil && a.side.Enabled() && !a.cfg.SidecarUsesMain() {
+				if reply, toolCalls, fallbackErr := a.trySidecarAsMain(rootCtx); fallbackErr == nil {
+					if reply != "" || len(toolCalls) > 0 {
+						return reply, toolCalls, nil
+					}
+					fatal = fmt.Errorf("main model %s unreachable; sidecar returned empty response", shortModelName(a.cfg.Model))
+				} else {
+					fatal = fmt.Errorf("main model %s unreachable (%v); sidecar fallback failed: %w", shortModelName(a.cfg.Model), failure, fallbackErr)
+				}
+			}
+			return "", nil, fatal
 		}
-		break
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("empty assistant response")
-	}
-	return "", nil, lastErr
 }
 
 // busyRetryDelay returns the pause before the next retry of a busy model: 30
