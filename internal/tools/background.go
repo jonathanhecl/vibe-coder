@@ -64,6 +64,15 @@ func (t *BackgroundRunTool) Execute(ctx context.Context, params map[string]any) 
 	}
 
 	workdir, _ := params["workdir"].(string)
+	if root, ok := virtualRootFor(t.cfg); ok {
+		if strings.TrimSpace(workdir) == "" {
+			workdir = root
+		} else if confined, vr := confineVirtualPath(t.cfg, workdir); vr.IsError() {
+			return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+		} else {
+			workdir = confined
+		}
+	}
 
 	initialWaitMS := int64(500)
 	switch v := params["initial_wait_ms"].(type) {

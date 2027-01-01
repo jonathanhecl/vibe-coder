@@ -89,6 +89,13 @@ func runMain() error {
 	} else if closer != nil {
 		defer closer.Close()
 	}
+	// A /sandbox virtual session is created mid-run; its ephemeral root is
+	// removed on every normal exit path (signals call this too).
+	defer func() {
+		if err := cfg.CleanupVirtualSandbox(); err != nil {
+			logger.Infof("virtual sandbox cleanup: %v", err)
+		}
+	}()
 	// A sandboxed run keeps every temporary file inside its working directory:
 	// the folder-local scratch dir becomes TMPDIR for this process and for every
 	// command it spawns, so no global temp root (/tmp, /var/tmp) is written by
@@ -295,7 +302,10 @@ func runMain() error {
 
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
-	installSignalHandler(uiBox, sess, globalInterrupter)
+	installSignalHandler(uiBox, sess, globalInterrupter, func() {
+		background.DefaultManager().KillAll()
+		_ = cfg.CleanupVirtualSandbox()
+	})
 
 	logger.Infof("Configuring RAG...")
 	ragHandled, ragMsg, ragClose, ragErr := configureRAG(rootCtx, cfg, embeddingClientFor(cfg, client, sideClient), ag)

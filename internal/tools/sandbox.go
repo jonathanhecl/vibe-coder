@@ -18,6 +18,7 @@ func sandboxPolicyFromConfig(cfg *config.Config) sandbox.Policy {
 	}
 	return sandbox.Policy{
 		Mode:            sandbox.Mode(cfg.Sandbox.EffectiveMode()),
+		Virtual:         cfg.VirtualSandbox,
 		Workspace:       cfg.Cwd,
 		TempDir:         tmp,
 		ExtraWritePaths: append([]string(nil), cfg.Sandbox.WritePaths...),

@@ -10,11 +10,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
-type GrepTool struct{}
+type GrepTool struct{ cfg *config.Config }
 
-func NewGrepTool() *GrepTool { return &GrepTool{} }
+func NewGrepTool() *GrepTool                     { return &GrepTool{} }
+func (t *GrepTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 func (t *GrepTool) Name() string { return "Grep" }
 func (t *GrepTool) Description() string {
@@ -62,18 +65,31 @@ func (t *GrepTool) Execute(ctx context.Context, params map[string]any) Result {
 		}
 	}
 	if strings.TrimSpace(basePath) == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return errResult(fmt.Sprintf("resolve cwd: %v", err))
+		if root, ok := virtualRootFor(t.cfg); ok {
+			basePath = root
+		} else {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return errResult(fmt.Sprintf("resolve cwd: %v", err))
+			}
+			basePath = cwd
 		}
-		basePath = cwd
 	}
 	if !filepath.IsAbs(basePath) {
-		abs, err := filepath.Abs(basePath)
-		if err != nil {
-			return errResult(fmt.Sprintf("resolve absolute path: %v", err))
+		if root, ok := virtualRootFor(t.cfg); ok {
+			basePath = filepath.Join(root, basePath)
+		} else {
+			abs, err := filepath.Abs(basePath)
+			if err != nil {
+				return errResult(fmt.Sprintf("resolve absolute path: %v", err))
+			}
+			basePath = abs
 		}
-		basePath = abs
+	}
+	if confined, vr := confineVirtualPath(t.cfg, basePath); vr.IsError() {
+		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+	} else {
+		basePath = confined
 	}
 
 	caseInsensitive := asBool(params["-i"])

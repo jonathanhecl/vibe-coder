@@ -49,6 +49,16 @@ func printClearOptions(c *Ctx) {
 func runClearSession(c *Ctx) error {
 	// Close any active paged-memory DB handle before removing on-disk files.
 	resetWorkState(c)
+	// A virtual sandbox or temporal session lives only in memory: clear it
+	// without touching the host sessions directory.
+	if c.Cfg != nil && (c.Cfg.VirtualSandbox || c.Cfg.Temporal) {
+		if c.Session != nil {
+			c.Session.Clear()
+		}
+		syncPagedContext(c)
+		fmt.Fprintf(c.Out, "Discarded current session without saving. Started a new session (%s)\n", c.Session.ID())
+		return nil
+	}
 	// An isolated run keeps its only transcript in the working directory, so it
 	// is reset there: looking it up in the user-level sessions directory would
 	// leave the folder file behind while the run claims to have dropped it.

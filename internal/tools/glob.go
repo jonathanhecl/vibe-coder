@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
-type GlobTool struct{}
+type GlobTool struct{ cfg *config.Config }
 
-func NewGlobTool() *GlobTool { return &GlobTool{} }
+func NewGlobTool() *GlobTool                     { return &GlobTool{} }
+func (t *GlobTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 func (t *GlobTool) Name() string { return "Glob" }
 func (t *GlobTool) Description() string {
@@ -52,11 +55,15 @@ func (t *GlobTool) Execute(ctx context.Context, params map[string]any) Result {
 		}
 	}
 	if strings.TrimSpace(basePath) == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return errResult(fmt.Sprintf("resolve cwd: %v", err))
+		if root, ok := virtualRootFor(t.cfg); ok {
+			basePath = root
+		} else {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return errResult(fmt.Sprintf("resolve cwd: %v", err))
+			}
+			basePath = cwd
 		}
-		basePath = cwd
 	}
 	if !filepath.IsAbs(basePath) {
 		abs, err := filepath.Abs(basePath)
@@ -64,6 +71,11 @@ func (t *GlobTool) Execute(ctx context.Context, params map[string]any) Result {
 			return errResult(fmt.Sprintf("resolve absolute path: %v", err))
 		}
 		basePath = abs
+	}
+	if confined, vr := confineVirtualPath(t.cfg, basePath); vr.IsError() {
+		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+	} else {
+		basePath = confined
 	}
 	limit := asInt(params["head_limit"], 1000)
 	if limit <= 0 {
@@ -87,6 +99,11 @@ func (t *GlobTool) Execute(ctx context.Context, params map[string]any) Result {
 					basePath = "/"
 				}
 				pattern = pattern[lastSlash+1:]
+				if confined, vr := confineVirtualPath(t.cfg, basePath); vr.IsError() {
+					return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+				} else {
+					basePath = confined
+				}
 			}
 		}
 		err := filepath.WalkDir(basePath, func(path string, d fs.DirEntry, err error) error {
@@ -133,6 +150,11 @@ func (t *GlobTool) Execute(ctx context.Context, params map[string]any) Result {
 		for _, path := range paths {
 			if ctx.Err() != nil {
 				return errResult(ctx.Err().Error())
+			}
+			if confined, vr := confineVirtualPath(t.cfg, path); vr.IsError() {
+				continue
+			} else {
+				path = confined
 			}
 			if hasIgnoredPathSegment(basePath, path) {
 				continue

@@ -102,6 +102,8 @@ func syncUIStatus(ui tui.UI, cfg *config.Config, ag *agent.Agent, sess *session.
 		info.Model = compactModelLabel(cfg.Model)
 		info.Offline = cfg.Offline
 		switch {
+		case cfg.VirtualSandbox:
+			info.SessionMode = "sandbox"
 		case cfg.Temporal:
 			info.SessionMode = "temporal"
 		case cfg.Isolated:

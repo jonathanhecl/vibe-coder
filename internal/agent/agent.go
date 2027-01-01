@@ -172,18 +172,7 @@ func New(
 		side:     sidecar.New(cfg, client),
 		work:     newWorkState(sessID),
 	}
-	if a.autoTest != nil && cfg != nil {
-		a.autoTest.SetSandboxPolicy(func() sandbox.Policy {
-			return sandbox.Policy{
-				Mode:            sandbox.Mode(cfg.Sandbox.EffectiveMode()),
-				Workspace:       cfg.Cwd,
-				TempDir:         cfg.LocalTempDir(),
-				ExtraWritePaths: append([]string(nil), cfg.Sandbox.WritePaths...),
-				ConfigDir:       cfg.ConfigDir,
-				DenyNetwork:     cfg.Offline,
-			}
-		})
-	}
+	a.configureAutoTest()
 	// Lazily resolved on each record: the session id can change (resume,
 	// /new) and temporal/isolated state lives on cfg.
 	a.metrics = metrics.NewRecorder(func() string { return a.MetricsPath() })
@@ -196,6 +185,55 @@ func New(
 		reg.SetOutputLimit(tools.OutputLimitBytes(cfg))
 	}
 	return a
+}
+
+func (a *Agent) configureAutoTest() {
+	if a == nil || a.autoTest == nil || a.cfg == nil {
+		return
+	}
+	cfg := a.cfg
+	a.autoTest.SetSandboxPolicy(func() sandbox.Policy {
+		return sandbox.Policy{
+			Mode:            sandbox.Mode(cfg.Sandbox.EffectiveMode()),
+			Virtual:         cfg.VirtualSandbox,
+			Workspace:       cfg.Cwd,
+			TempDir:         cfg.LocalTempDir(),
+			ExtraWritePaths: append([]string(nil), cfg.Sandbox.WritePaths...),
+			ConfigDir:       cfg.ConfigDir,
+			DenyNetwork:     cfg.Offline,
+		}
+	})
+}
+
+// EnterVirtualSandbox re-points every workspace-bound component of the agent
+// at the ephemeral /sandbox root and clears previous work state. Diagnostics
+// and RAG are disabled so nothing keeps referring to the host project.
+func (a *Agent) EnterVirtualSandbox(root string) {
+	if a == nil {
+		return
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return
+	}
+	a.mu.Lock()
+	a.paths = newPathMemory(root)
+	a.cp = gitx.NewCheckpoint(root)
+	oldWatcher := a.watcher
+	if oldWatcher != nil {
+		a.watcher = watcher.New(root)
+	}
+	a.diagnostics = nil
+	a.rag = nil
+	if a.autoTest != nil {
+		a.autoTest = gitx.NewAutoTest(root)
+	}
+	a.mu.Unlock()
+	if oldWatcher != nil {
+		oldWatcher.Close()
+	}
+	a.configureAutoTest()
+	a.ResetWorkState()
 }
 
 // SetClient replaces the active main LLM client in-place (used when providers

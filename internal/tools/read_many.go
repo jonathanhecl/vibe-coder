@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -21,9 +22,11 @@ const (
 type ReadManyTool struct {
 	// maxOut caps the per-file output used when max_bytes is omitted.
 	maxOut int
+	cfg    *config.Config
 }
 
-func NewReadManyTool() *ReadManyTool { return &ReadManyTool{} }
+func NewReadManyTool() *ReadManyTool                 { return &ReadManyTool{} }
+func (t *ReadManyTool) SetConfig(cfg *config.Config) { t.cfg = cfg }
 
 // SetMaxOutputBytes sets the default per-file output cap used when max_bytes
 // is absent.
@@ -133,7 +136,9 @@ func (t *ReadManyTool) Execute(ctx context.Context, params map[string]any) Resul
 				"file_path": p,
 				"max_bytes": perFileMax,
 			}
-			res := NewReadTool().Execute(gctx, readParams)
+			rt := NewReadTool()
+			rt.SetConfig(t.cfg)
+			res := rt.Execute(gctx, readParams)
 			results[i] = res.Output
 			return nil
 		})

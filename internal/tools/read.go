@@ -65,6 +65,11 @@ func (t *ReadTool) Execute(ctx context.Context, params map[string]any) Result {
 		return errResult("file_path is required")
 	}
 	path = strings.TrimSpace(path)
+	if confined, vr := confineVirtualPath(t.cfg, path); vr.IsError() {
+		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+	} else {
+		path = confined
+	}
 	vr := validateExistingFileForReadWithin(path, t.workRoot())
 	if vr.IsError() {
 		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}

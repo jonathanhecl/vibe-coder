@@ -24,7 +24,7 @@ type StatusInfo struct {
 	MissionActive bool
 	Offline       bool
 	PlanMode      bool
-	SessionMode   string // "", "temporal", or "isolated"
+	SessionMode   string // "", "sandbox", "temporal", or "isolated"
 }
 
 // StatusUpdater is implemented by UIs that render a live status strip.
@@ -83,6 +83,8 @@ func NewHybrid(cfg ...*config.Config) *HybridUI {
 		info.Model = compactHybridModel(cfg[0].Model)
 		info.Offline = cfg[0].Offline
 		switch {
+		case cfg[0].VirtualSandbox:
+			info.SessionMode = "sandbox"
 		case cfg[0].Temporal:
 			info.SessionMode = "temporal"
 		case cfg[0].Isolated:

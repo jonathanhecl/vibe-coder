@@ -59,6 +59,11 @@ func (t *WriteTool) Execute(_ context.Context, params map[string]any) Result {
 	}
 	appendMode, _ := params["append"].(bool)
 	path = strings.TrimSpace(path)
+	if confined, vr := confineVirtualPath(t.cfg, path); vr.IsError() {
+		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+	} else {
+		path = confined
+	}
 	vr := validateWriteTargetPathWithin(path, t.workRoot())
 	if vr.IsError() {
 		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}

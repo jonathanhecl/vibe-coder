@@ -46,7 +46,12 @@ type Status struct {
 
 // Policy defines filesystem and network boundaries for a sandboxed command.
 type Policy struct {
-	Mode            Mode
+	Mode Mode
+	// Virtual confines the command to an ephemeral in-memory filesystem:
+	// only the virtual workspace (and minimal read-only runtime files) exist,
+	// no host home, mounted disks, /sys or block devices are visible. Requires
+	// bubblewrap on Linux and fails closed when unavailable.
+	Virtual         bool
 	Workspace       string
 	TempDir         string
 	ExtraWritePaths []string
@@ -122,6 +127,20 @@ func Probe() (Backend, string) {
 	return probeBackend, probeReason
 }
 
+// VirtualSupported reports whether the host can run a full virtual-filesystem
+// sandbox (bubblewrap on Linux). Unlike ordinary mode=auto, virtual sessions
+// fail closed: a host without a supported backend cannot safely isolate them.
+func VirtualSupported() (bool, string) {
+	backend, reason := Probe()
+	if backend == BackendBwrap {
+		return true, ""
+	}
+	if reason == "" {
+		reason = fmt.Sprintf("backend %q cannot hide the host filesystem", backend)
+	}
+	return false, reason
+}
+
 func detectBackend() (Backend, string, string) {
 	switch runtime.GOOS {
 	case "darwin":
@@ -189,6 +208,24 @@ func EvaluateStatus(mode Mode) Status {
 // required by policy. The returned boolean reports whether OS sandboxing was
 // applied. In ModeOn, an unavailable backend returns an error (fail closed).
 func Command(ctx context.Context, policy Policy, name string, args ...string) (*exec.Cmd, bool, error) {
+	if policy.Virtual {
+		backend, reason := Probe()
+		if backend != BackendBwrap {
+			if reason == "" {
+				reason = fmt.Sprintf("backend %q cannot hide the host filesystem", backend)
+			}
+			return nil, false, fmt.Errorf("virtual sandbox unavailable: %s", reason)
+		}
+		argsOut, err := BuildVirtualBwrapArgs(policy, name, args...)
+		if err != nil {
+			return nil, false, fmt.Errorf("build virtual bwrap args: %w", err)
+		}
+		bin := probeBin
+		if bin == "" {
+			bin = "bwrap"
+		}
+		return plainCommand(ctx, bin, argsOut...), true, nil
+	}
 	mode := policy.Mode
 	if mode == "" || mode == ModeOff {
 		return plainCommand(ctx, name, args...), false, nil
@@ -288,7 +325,36 @@ func AdjustEnv(env []string, policy Policy) []string {
 	if !seenGoCache {
 		out = append(out, "GOCACHE="+filepath.Join(tempDir, "vibe-gocache"))
 	}
+	if policy.Virtual {
+		ws := writableRoots(policy)
+		home := ""
+		if len(ws) > 0 {
+			home = ws[0]
+		}
+		if home != "" {
+			out = setEnvValue(out, "HOME", home)
+			out = setEnvValue(out, "XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			out = setEnvValue(out, "XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+			out = setEnvValue(out, "XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+			out = setEnvValue(out, "XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+			out = setEnvValue(out, "GOPATH", filepath.Join(home, "go"))
+			out = setEnvValue(out, "GOMODCACHE", filepath.Join(home, "go", "pkg", "mod"))
+		}
+		out = setEnvValue(out, "GOCACHE", filepath.Join(tempDir, "vibe-gocache"))
+		out = setEnvValue(out, "VIBE_SANDBOX_TMPDIR", tempDir)
+	}
 	return out
+}
+
+func setEnvValue(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, item := range env {
+		if strings.HasPrefix(item, prefix) {
+			env[i] = prefix + value
+			return env
+		}
+	}
+	return append(env, prefix+value)
 }
 
 func effectiveDenyReadPaths(policy Policy) []string {

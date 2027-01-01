@@ -46,6 +46,9 @@ type Ctx struct {
 	Swarm *swarm.Manager
 	// OnUIChange hot-swaps the active terminal UI when /ui switches modes.
 	OnUIChange func(mode string) error
+	// OnVirtualSandbox runs extra runtime cleanup after /sandbox starts (stop MCP
+	// servers, unregister host-only tools, kill background processes).
+	OnVirtualSandbox func(root string) error
 	// OnProvidersChange hot-rewires live clients and role consumers whenever
 	// providers or role bindings change via /provider or /setmodel.
 	OnProvidersChange func()
@@ -93,6 +96,10 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 
 	// "bye" (case-insensitive) is a non-slash alias for /exit.
 	if strings.EqualFold(trimmed, "bye") {
+		if c.Cfg != nil && c.Cfg.VirtualSandbox {
+			fmt.Fprintln(c.Out, "Virtual sandbox session discarded.")
+			return true, true, nil
+		}
 		if c.Cfg != nil && c.Cfg.Temporal {
 			fmt.Fprintln(c.Out, "Temporal session discarded.")
 			return true, true, nil
@@ -119,8 +126,28 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 	fields := strings.Fields(trimmed)
 	cmd := fields[0]
 
+	if c.Cfg != nil && c.Cfg.VirtualSandbox {
+		blocked := false
+		switch cmd {
+		case "/sessions", "/session", "/resume", "/save", "/promote", "/keep", "/context", "/skills":
+			blocked = true
+		case "/clear":
+			if len(fields) > 1 && strings.EqualFold(fields[1], "sessions") {
+				blocked = true
+			}
+		}
+		if blocked {
+			fmt.Fprintln(c.Out, "Unavailable in a virtual sandbox session: host filesystem access is disabled.")
+			return true, false, nil
+		}
+	}
+
 	switch cmd {
 	case "/exit", "/quit", "/q", "/bye":
+		if c.Cfg != nil && c.Cfg.VirtualSandbox {
+			fmt.Fprintln(c.Out, "Virtual sandbox session discarded.")
+			return true, true, nil
+		}
 		if c.Cfg != nil && c.Cfg.Temporal {
 			fmt.Fprintln(c.Out, "Temporal session discarded.")
 			return true, true, nil
@@ -144,6 +171,15 @@ func Dispatch(c *Ctx, line string) (bool, bool, error) {
 	case "/redo":
 		return true, false, runRedoCommand(c)
 	case "/new":
+		if c.Cfg != nil && c.Cfg.VirtualSandbox {
+			resetWorkState(c)
+			if c.Session != nil {
+				c.Session.Clear()
+			}
+			syncPagedContext(c)
+			fmt.Fprintf(c.Out, "Started a new empty virtual sandbox session (%s)\n", c.Session.ID())
+			return true, false, nil
+		}
 		if c.Cfg != nil && c.Cfg.Temporal {
 			resetWorkState(c)
 			if c.Session != nil {

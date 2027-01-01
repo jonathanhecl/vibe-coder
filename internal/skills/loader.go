@@ -56,8 +56,12 @@ func Roots(cfg *config.Config) []Root {
 	roots := []Root{
 		{Dir: filepath.Join(cfg.Cwd, ".vibe-coder", "skills"), Source: "project"},
 		{Dir: filepath.Join(cfg.Cwd, "skills"), Source: "project"},
-		{Dir: filepath.Join(cfg.ConfigDir, "skills"), Source: "user"},
 	}
+	if cfg.VirtualSandbox {
+		// The virtual sandbox may only see files copied into its workspace.
+		return roots
+	}
+	roots = append(roots, Root{Dir: filepath.Join(cfg.ConfigDir, "skills"), Source: "user"})
 	for _, dir := range cfg.SkillsDirs {
 		roots = append(roots, Root{Dir: dir, Source: "skills_dirs"})
 	}

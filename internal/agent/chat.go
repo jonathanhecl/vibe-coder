@@ -231,9 +231,10 @@ func (a *Agent) waitBusyRetry(ctx context.Context, delay time.Duration) bool {
 
 // trySidecarAsMain sends the current turn to the sidecar model as a temporary
 // substitute when the main model endpoint is unreachable. It reuses the same
-// system prompt and transcript, but disables tools and explicit thinking so a
-// small sidecar is more likely to answer. On success the reply is returned as
-// if it came from the main model; the next turn will try the main model again.
+// system prompt and transcript and keeps the tool interface enabled when the
+// sidecar model supports it, so a fallback can still execute work instead of
+// only narrating. On success the reply is returned as if it came from the main
+// model; the next turn will try the main model again.
 func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, error) {
 	sideClient := a.side.ChatClient()
 	if sideClient == nil {
@@ -253,12 +254,20 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 	a.ui.StartWaiting(fmt.Sprintf("%s unreachable; using sidecar %s…", shortModelName(a.cfg.Model), shortModelName(a.cfg.SidecarTargetModel())))
 	chatStart := time.Now()
 	a.pauseVMemWorker()
+	sideModel := a.cfg.SidecarTargetModel()
+	thinkKnown, thinkSupported := false, false
+	if a.cfg.ThinkingByModel != nil {
+		if supported, known := llm.LookupVision(a.cfg.ThinkingByModel, sideModel); known {
+			thinkKnown, thinkSupported = true, supported
+		}
+	}
+	sideTools := a.chatToolsForModel(sideClient, sideModel)
 	stream, err := sideClient.Chat(ctx, llm.ChatRequest{
-		Model:     a.cfg.SidecarTargetModel(),
+		Model:     sideModel,
 		Messages:  messages,
 		Stream:    true,
-		Think:     llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, false, false),
-		Tools:     nil,
+		Think:     llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, thinkKnown, thinkSupported),
+		Tools:     sideTools,
 		KeepAlive: a.cfg.KeepAliveFor(config.RoleSidecar),
 		Options: llm.ChatOptions{
 			NumCtx:      a.cfg.ContextWindow,
@@ -290,13 +299,27 @@ func (a *Agent) nativeChatTools() []llm.ChatTool {
 	if a.cfg != nil && a.cfg.ToolsKnown && !a.cfg.ToolsSupported {
 		return nil
 	}
-	if cli := a.getClient(); a.cfg != nil && cli != nil {
-		if u, ok := cli.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(a.cfg.Model) {
+	cli := a.getClient()
+	if cli == nil || a.cfg == nil {
+		return nil
+	}
+	return a.chatToolsForModel(cli, a.cfg.Model)
+}
+
+// chatToolsForModel builds the mode-filtered tool schemas for any client/model
+// pair, honoring client-level 400 fallbacks and the cached per-model support
+// map. Shared by the main request and the sidecar-as-main fallback.
+func (a *Agent) chatToolsForModel(cli llm.Client, model string) []llm.ChatTool {
+	if a == nil || a.reg == nil || cli == nil {
+		return nil
+	}
+	if u, ok := cli.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(model) {
+		return nil
+	}
+	if a.cfg != nil && a.cfg.ToolsByModel != nil && strings.TrimSpace(model) != "" {
+		if supported, known := llm.LookupVision(a.cfg.ToolsByModel, model); known && !supported {
 			return nil
 		}
-	}
-	if a.reg == nil {
-		return nil
 	}
 	schemas := a.reg.Schemas()
 	if len(schemas) == 0 {

@@ -20,10 +20,11 @@ import (
 // a second opinion, or a follow-up about specific details.
 type DescribeImageTool struct {
 	router visionRouter
+	cfg    *config.Config
 }
 
 func NewDescribeImageTool(cfg *config.Config, client llm.Client, pool *sidecar.Pool) *DescribeImageTool {
-	return &DescribeImageTool{router: visionRouter{cfg: cfg, client: client, pool: pool}}
+	return &DescribeImageTool{router: visionRouter{cfg: cfg, client: client, pool: pool}, cfg: cfg}
 }
 
 // SetVisionRole installs the optional vision-role describer. A nil describer
@@ -67,7 +68,17 @@ func (t *DescribeImageTool) Execute(ctx context.Context, params map[string]any) 
 		return errResult("file_path is required")
 	}
 	path = strings.TrimSpace(path)
-	vr := validateExistingFileForRead(path)
+	if confined, vr := confineVirtualPath(t.cfg, path); vr.IsError() {
+		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+	} else {
+		path = confined
+	}
+	vr := validateExistingFileForReadWithin(path, func() string {
+		if t.cfg != nil {
+			return strings.TrimSpace(t.cfg.Cwd)
+		}
+		return ""
+	}())
 	if vr.IsError() {
 		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
 	}

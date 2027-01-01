@@ -48,7 +48,13 @@ func Build(cfg *config.Config) string {
 	// An isolated or temporal run must not leave temporary files on the
 	// machine. The permission layer enforces it, and saying so up front keeps
 	// the agent from planning work that will be refused.
-	if cfg.Sandboxed() {
+	if cfg.VirtualSandbox {
+		parts = append(parts, "", "# Virtual sandbox",
+			fmt.Sprintf("- This is an ephemeral virtual sandbox session rooted at %s. The host filesystem is not accessible: no other disks, /mnt, /home, /etc host files, /sys or hardware devices can be seen or modified.", cfg.Cwd),
+			"- The workspace started as a one-way copy of the user's folder; edits, deletions and new files stay inside this virtual workspace and are discarded when vibe exits.",
+			"- Use relative paths inside the workspace. Commands run inside a bubblewrap virtual root with network access available unless offline mode is enabled.",
+			"- If you need to test something destructive or unknown, do it here freely: it cannot affect the real machine.")
+	} else if cfg.Sandboxed() {
 		parts = append(parts, "", "# Sandbox",
 			fmt.Sprintf("- Temporary files: this %s run may not write outside %s. Create scratch files, build output, caches and any other temporary data under %s (TMPDIR already points there, so mktemp and most tools land in it). Global temp paths such as /tmp and /var/tmp are blocked by the permission layer.", cfg.Mode(), cfg.Cwd, cfg.LocalTempDir()))
 	}

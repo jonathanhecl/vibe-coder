@@ -306,6 +306,41 @@ func (m *Manager) Unattended() bool {
 	return m.unattended
 }
 
+// EnterVirtualSandbox switches permission state to the /sandbox session: the
+// workspace is the ephemeral root, rules are kept out of the global store, and
+// sandboxed temp restrictions apply. Host-scoped rules are dropped because the
+// sandbox starts as an empty session.
+func (m *Manager) EnterVirtualSandbox(root string) {
+	if m == nil {
+		return
+	}
+	clean := filepath.Clean(strings.TrimSpace(root))
+	if clean != "" {
+		if abs, err := filepath.Abs(clean); err == nil {
+			clean = filepath.Clean(abs)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if clean != "" {
+		m.workspaceDir = clean
+	}
+	m.isolated = true
+	m.sandboxed = true
+	m.mode = "sandbox"
+	m.file = ""
+	m.ruleSink = nil
+	m.allow = map[string]struct{}{}
+	m.deny = map[string]struct{}{}
+	m.allowedOutDomain = map[string]struct{}{}
+	m.deniedOutDomain = map[string]struct{}{}
+	m.persistent = map[string]string{}
+	m.userProvided = map[string]string{}
+	m.readOnlyRoots = map[string]struct{}{}
+	m.verdicts = newVerdictCache(verdictCacheSize)
+	m.permissionCancelled = false
+}
+
 // SetOfflineMode toggles offline mode on or off.
 func (m *Manager) SetOfflineMode(on bool) {
 	m.mu.Lock()

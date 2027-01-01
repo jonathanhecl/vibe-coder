@@ -165,7 +165,8 @@ func IsProtectedPath(path string) bool {
 	slashed := filepath.ToSlash(clean)
 	lower := strings.ToLower(slashed)
 
-	if strings.HasPrefix(slashed, "/proc/") || strings.HasPrefix(slashed, "/sys/") || strings.HasPrefix(slashed, "/dev/") {
+	if strings.HasPrefix(slashed, "/proc/") || strings.HasPrefix(slashed, "/sys/") ||
+		(strings.HasPrefix(slashed, "/dev/") && !strings.HasPrefix(slashed, "/dev/shm/")) {
 		return true
 	}
 	if slashed == "/etc/shadow" || slashed == "/etc/sudoers" {

@@ -146,6 +146,8 @@ func TestIsProtectedPath(t *testing.T) {
 		{"/home/user/.kube/config", true},
 		{"/proc/cpuinfo", true},
 		{"/etc/shadow", true},
+		{"/dev/sda", true},
+		{"/dev/shm/vibe-sandbox-123/note.txt", false},
 		{"/home/user/.ssh/known_hosts", false},
 		{"/home/user/project/notes.txt", false},
 		{"/home/user/id_rsa_backup.txt", false},

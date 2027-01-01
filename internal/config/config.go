@@ -124,6 +124,17 @@ type Config struct {
 	// Temporal runs an ephemeral session without persisting session history
 	// or updating project session indexes on exit.
 	Temporal bool
+	// VirtualSandbox marks a /sandbox session: an irreversible temporary session
+	// whose workspace lives in an ephemeral root and whose tools/commands cannot
+	// see the host filesystem. Closing vibe discards everything.
+	VirtualSandbox bool
+	// VirtualRoot is the host path backing the ephemeral virtual workspace; it
+	// is removed on exit. Empty outside a virtual sandbox session.
+	VirtualRoot string
+	// Snapshot stats for the one-way workspace copy made when /sandbox starts.
+	VirtualSeedFiles   int
+	VirtualSeedBytes   int64
+	VirtualSeedWarning string
 	// Isolated runs a folder-local session stored exclusively in <cwd>/.vibe-isolated.jsonl
 	// rather than in the global state sessions directory.
 	Isolated bool

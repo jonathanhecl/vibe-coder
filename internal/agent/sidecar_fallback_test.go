@@ -34,13 +34,15 @@ func (f *fallbackMainClient) Pull(_ context.Context, _ string, _ func(llm.PullEv
 }
 
 type fallbackSidecarClient struct {
-	calls int
-	reply string
-	err   error
+	calls     int
+	lastTools int
+	reply     string
+	err       error
 }
 
-func (s *fallbackSidecarClient) Chat(_ context.Context, _ llm.ChatRequest) (<-chan llm.Chunk, error) {
+func (s *fallbackSidecarClient) Chat(_ context.Context, req llm.ChatRequest) (<-chan llm.Chunk, error) {
 	s.calls++
+	s.lastTools = len(req.Tools)
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -98,6 +100,9 @@ func TestSidecarFallbackOnConnectionError(t *testing.T) {
 	}
 	if side.calls != 1 {
 		t.Fatalf("expected sidecar to be tried once, got %d", side.calls)
+	}
+	if side.lastTools == 0 {
+		t.Fatal("sidecar standing in for main must keep the tool interface enabled")
 	}
 }
 

@@ -19,7 +19,14 @@ import (
 // stuck state. SIGTERM always exits.
 //
 // Use Ctrl+D or the /exit (or bye) command to quit normally.
-func installSignalHandler(ui interface{ Stop() }, sess interface{ Save() error }, intr *interrupter) {
+func installSignalHandler(ui interface{ Stop() }, sess interface{ Save() error }, intr *interrupter, cleanup ...func()) {
+	runCleanup := func() {
+		for _, fn := range cleanup {
+			if fn != nil {
+				fn()
+			}
+		}
+	}
 	// SIGTERM: always exit cleanly.
 	termCh := make(chan os.Signal, 2)
 	signal.Notify(termCh, syscall.SIGTERM)
@@ -31,6 +38,7 @@ func installSignalHandler(ui interface{ Stop() }, sess interface{ Save() error }
 		if sess != nil {
 			_ = sess.Save()
 		}
+		runCleanup()
 		printByeOnInterrupt()
 		os.Exit(130)
 	}()
@@ -48,6 +56,10 @@ func installSignalHandler(ui interface{ Stop() }, sess interface{ Save() error }
 				if ui != nil {
 					ui.Stop()
 				}
+				if sess != nil {
+					_ = sess.Save()
+				}
+				runCleanup()
 				os.Exit(130)
 			}
 			lastSignal = now

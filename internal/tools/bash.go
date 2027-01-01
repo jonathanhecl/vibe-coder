@@ -144,6 +144,8 @@ func (t *BashTool) Execute(ctx context.Context, params map[string]any) Result {
 	}
 	if t.workDir != "" {
 		cmd.Dir = t.workDir
+	} else if policy.Virtual && strings.TrimSpace(policy.Workspace) != "" {
+		cmd.Dir = policy.Workspace
 	}
 	cmd.Env = safety.CleanEnv()
 	if sandboxed {

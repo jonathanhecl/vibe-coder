@@ -39,6 +39,11 @@ func statusRows(c *Ctx) []tui.Row {
 	sessionPlain := sessionID
 	sessionRender := func(st tui.Style) string { return st.BrightWhite(sessionID) }
 	switch {
+	case c.Cfg.VirtualSandbox:
+		sessionPlain += " (sandbox)"
+		sessionRender = func(st tui.Style) string {
+			return st.BrightWhite(sessionID) + "    " + st.Green("(sandbox)")
+		}
 	case c.Cfg.Temporal:
 		sessionPlain += " (temporal)"
 		sessionRender = func(st tui.Style) string {
@@ -180,21 +185,23 @@ func statusRows(c *Ctx) []tui.Row {
 		},
 	})
 	sandboxStatus := sandboxStatusInfo(c)
-	rows = append(rows, tui.Row{
-		Label: "Sandbox",
-		Plain: formatSandboxStatus(sandboxStatus),
-		Render: func(st tui.Style) string {
-			val := formatSandboxStatus(sandboxStatus)
-			switch {
-			case sandboxStatus.Mode == sandbox.ModeOff:
-				return st.Gray(val)
-			case sandboxStatus.Active:
-				return st.Green(val)
-			default:
-				return st.Yellow(val)
-			}
-		},
-	})
+	sandboxVal := formatSandboxStatus(sandboxStatus)
+	if c.Cfg.VirtualSandbox {
+		sandboxVal = "virtual (host filesystem hidden)"
+	}
+	sandboxRender := func(st tui.Style) string {
+		switch {
+		case c.Cfg.VirtualSandbox:
+			return st.Green(sandboxVal)
+		case sandboxStatus.Mode == sandbox.ModeOff:
+			return st.Gray(sandboxVal)
+		case sandboxStatus.Active:
+			return st.Green(sandboxVal)
+		default:
+			return st.Yellow(sandboxVal)
+		}
+	}
+	rows = append(rows, tui.Row{Label: "Sandbox", Plain: sandboxVal, Render: sandboxRender})
 
 	if c.Contexts != nil && c.Contexts.Has() {
 		rows = append(rows, tui.Row{

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/agent"
+	"github.com/jonathanhecl/vibe-coder/internal/background"
 	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/contextfiles"
 	"github.com/jonathanhecl/vibe-coder/internal/llm"
@@ -18,6 +19,7 @@ import (
 	"github.com/jonathanhecl/vibe-coder/internal/session"
 	"github.com/jonathanhecl/vibe-coder/internal/slash"
 	"github.com/jonathanhecl/vibe-coder/internal/swarm"
+	"github.com/jonathanhecl/vibe-coder/internal/terminal"
 	"github.com/jonathanhecl/vibe-coder/internal/tools"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -80,6 +82,31 @@ func runInteractiveREPL(rootCtx context.Context, cfg *config.Config, client llm.
 	}
 	slashCtx.OnUIChange = makeUISwitcher(cfg, ag, sess, reg, uiBox, slashCtx)
 	slashCtx.OnProvidersChange = makeProviderRewirer(cfg, ag, sess, perm, reg, uiBox, slashCtx, swarmMgr)
+	slashCtx.OnVirtualSandbox = func(root string) error {
+		// Drop every host-facing process/tool when entering the virtual sandbox:
+		// background shells, MCP servers (their tools could read the host disk),
+		// language servers, screenshot capture and swarm worktrees.
+		background.DefaultManager().KillAll()
+		terminal.DefaultManager().TerminateAll()
+		if mcpMgr != nil {
+			for _, report := range mcpMgr.Reports() {
+				for _, name := range report.ToolNames {
+					reg.Unregister(name)
+				}
+			}
+			mcpMgr.Stop()
+		}
+		if lspMgr != nil {
+			lspMgr.Close()
+		}
+		for _, name := range []string{"Swarm", "Screenshot", "Diagnostics"} {
+			reg.Unregister(name)
+		}
+		if ui := uiBox.Get(); ui != nil {
+			syncUIStatus(ui, cfg, ag, sess)
+		}
+		return nil
+	}
 	wireImageAttacher(uiBox.Get(), slashCtx)
 	// Slash commands typed while the agent works are executed by the runtime
 	// at the next safe point in the loop, never sent to the model as prompts.

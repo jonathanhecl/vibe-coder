@@ -42,7 +42,12 @@ const (
 // directory: an isolated run keeps everything in the folder, and a temporal run
 // must leave no trace on the machine.
 func (c *Config) Sandboxed() bool {
-	return c != nil && (c.Isolated || c.Temporal)
+	return c != nil && (c.Isolated || c.Temporal || c.VirtualSandbox)
+}
+
+// IsVirtualSandbox reports whether this is a /sandbox virtual session.
+func (c *Config) IsVirtualSandbox() bool {
+	return c != nil && c.VirtualSandbox
 }
 
 // Mode names the run for user- and model-facing text ("isolated", "temporal").
@@ -50,6 +55,8 @@ func (c *Config) Mode() string {
 	switch {
 	case c == nil:
 		return ""
+	case c.VirtualSandbox:
+		return "sandbox"
 	case c.Temporal:
 		return "temporal"
 	case c.Isolated:

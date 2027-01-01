@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
-type NotebookEditTool struct{}
+type NotebookEditTool struct{ cfg *config.Config }
 
-func NewNotebookEditTool() *NotebookEditTool { return &NotebookEditTool{} }
+func NewNotebookEditTool() *NotebookEditTool           { return &NotebookEditTool{} }
+func (t *NotebookEditTool) SetConfig(c *config.Config) { t.cfg = c }
 
 func (t *NotebookEditTool) Name() string { return "NotebookEdit" }
 func (t *NotebookEditTool) Description() string {
@@ -45,7 +48,17 @@ func (t *NotebookEditTool) Execute(_ context.Context, params map[string]any) Res
 		return errResult("notebook_path is required")
 	}
 	path = strings.TrimSpace(path)
-	vr := validateExistingFileForRead(path)
+	if confined, vr := confineVirtualPath(t.cfg, path); vr.IsError() {
+		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
+	} else {
+		path = confined
+	}
+	vr := validateExistingFileForReadWithin(path, strings.TrimSpace(func() string {
+		if t.cfg != nil {
+			return t.cfg.Cwd
+		}
+		return ""
+	}()))
 	if vr.IsError() {
 		if vr.UserError == "refusing to read symlink" {
 			return errResult("refusing symlink notebook")
