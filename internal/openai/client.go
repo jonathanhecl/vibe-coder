@@ -674,11 +674,14 @@ func (c *Client) Tags(ctx context.Context) ([]llm.Model, error) {
 			continue
 		}
 		caps, known := detectModelCapabilities(m)
+		toolsKnown, thinkingKnown := explicitToolThinkingDeclarations(m.Capabilities)
 		out = append(out, llm.Model{
-			Name:              name,
-			Capabilities:      caps,
-			CapabilitiesKnown: known,
-			ContextLength:     modelContextLength(m),
+			Name:                 name,
+			Capabilities:         caps,
+			CapabilitiesKnown:    known,
+			ToolsSupportKnown:    toolsKnown,
+			ThinkingSupportKnown: thinkingKnown,
+			ContextLength:        modelContextLength(m),
 		})
 	}
 	return out, nil
@@ -745,6 +748,26 @@ func boolFromAny(v any) (value, ok bool) {
 var visionKeywords = []string{
 	"vision", "vl", "omni", "4o", "llava", "bakllava", "moondream",
 	"minicpm-v", "cogvlm", "internvl", "pixtral", "florence", "smolvlm",
+}
+
+// explicitToolThinkingDeclarations reports whether the catalog explicitly
+// declared tool-calling or thinking support. Absence of either is NOT proof of
+// lack: /v1/models catalogs routinely publish modality/vision metadata only,
+// and treating that silence as "no tools" forced models that support native
+// function calling into the XML fallback. Unknown stays optimistic; a server
+// that genuinely rejects tools is caught by the 400 fallback per model.
+func explicitToolThinkingDeclarations(declared []string) (toolsKnown, thinkingKnown bool) {
+	hasTools, hasThinking := false, false
+	for _, raw := range declared {
+		c := strings.ToLower(strings.TrimSpace(raw))
+		switch {
+		case c == "tools" || c == "tool-calling" || c == "function-calling" || c == "tool_calling":
+			hasTools = true
+		case c == "thinking" || c == "reasoning":
+			hasThinking = true
+		}
+	}
+	return hasTools, hasThinking
 }
 
 // detectModelCapabilities checks whether a model advertises vision capability.
@@ -889,11 +912,14 @@ func (c *Client) Show(ctx context.Context, model string) (llm.Model, error) {
 	}
 
 	caps, known := detectModelCapabilities(cached)
+	toolsKnown, thinkingKnown := explicitToolThinkingDeclarations(cached.Capabilities)
 	return llm.Model{
-		Name:              name,
-		Capabilities:      caps,
-		CapabilitiesKnown: known,
-		ContextLength:     modelContextLength(cached),
+		Name:                 name,
+		Capabilities:         caps,
+		CapabilitiesKnown:    known,
+		ToolsSupportKnown:    toolsKnown,
+		ThinkingSupportKnown: thinkingKnown,
+		ContextLength:        modelContextLength(cached),
 	}, nil
 }
 

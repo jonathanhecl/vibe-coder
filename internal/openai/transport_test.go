@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
 func TestDefaultTransportBoundsTimeouts(t *testing.T) {
@@ -57,6 +59,10 @@ func TestDetectModelCapabilitiesDoesNotFabricateToolsOrThinking(t *testing.T) {
 		if len(caps) != 0 {
 			t.Errorf("expected no fabricated capabilities, got %v", caps)
 		}
+		m := llm.Model{Name: "my-local-model", Capabilities: caps, CapabilitiesKnown: known}
+		if m.ToolsSupportKnown || m.ThinkingSupportKnown {
+			t.Errorf("unsupported tool/thinking knowledge must stay unknown, got %+v", m)
+		}
 	})
 
 	t.Run("vision keyword does not fabricate tools or thinking", func(t *testing.T) {
@@ -99,6 +105,9 @@ func TestDetectModelCapabilitiesDoesNotFabricateToolsOrThinking(t *testing.T) {
 		}
 		if !models[0].CapabilitiesKnown || !models[0].SupportsTools() || !models[0].SupportsThinking() {
 			t.Errorf("expected declared tools and thinking, got %+v", models[0])
+		}
+		if !models[0].ToolsSupportKnown || !models[0].ThinkingSupportKnown {
+			t.Errorf("explicit declarations must be known, got %+v", models[0])
 		}
 		if models[0].SupportsVision() {
 			t.Errorf("did not expect vision, got %+v", models[0])

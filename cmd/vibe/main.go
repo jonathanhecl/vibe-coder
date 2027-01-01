@@ -690,14 +690,23 @@ func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ..
 	} else {
 		for _, m := range models {
 			name := strings.ToLower(strings.TrimSpace(m.Name))
-			// Absent capability metadata is "unknown", not "unsupported":
-			// recording false here would silently disable tools/vision.
-			if name == "" || !m.CapabilitiesKnown {
+			if name == "" {
 				continue
 			}
-			cfg.VisionByModel[name] = m.SupportsVision()
-			cfg.ThinkingByModel[name] = m.SupportsThinking()
-			cfg.ToolsByModel[name] = m.SupportsTools()
+			// Each capability is recorded only when the provider actually
+			// reported it. OpenAI-compatible catalogs can describe vision
+			// (input_modalities / name heuristics) without declaring tools or
+			// thinking; silence there must stay unknown so native tool calling
+			// keeps working.
+			if m.CapabilitiesKnown {
+				cfg.VisionByModel[name] = m.SupportsVision()
+			}
+			if m.ThinkingSupportKnown {
+				cfg.ThinkingByModel[name] = m.SupportsThinking()
+			}
+			if m.ToolsSupportKnown {
+				cfg.ToolsByModel[name] = m.SupportsTools()
+			}
 		}
 		probeModelCapabilities(ctx, cfg, client, models)
 	}
@@ -708,12 +717,18 @@ func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ..
 		if extraModels, err := tags(extra); err == nil {
 			for _, m := range extraModels {
 				name := strings.ToLower(strings.TrimSpace(m.Name))
-				if name == "" || !m.CapabilitiesKnown {
+				if name == "" {
 					continue
 				}
-				cfg.VisionByModel[name] = m.SupportsVision()
-				cfg.ThinkingByModel[name] = m.SupportsThinking()
-				cfg.ToolsByModel[name] = m.SupportsTools()
+				if m.CapabilitiesKnown {
+					cfg.VisionByModel[name] = m.SupportsVision()
+				}
+				if m.ThinkingSupportKnown {
+					cfg.ThinkingByModel[name] = m.SupportsThinking()
+				}
+				if m.ToolsSupportKnown {
+					cfg.ToolsByModel[name] = m.SupportsTools()
+				}
 			}
 			probeModelCapabilities(ctx, cfg, extra, extraModels)
 		} else {
@@ -748,12 +763,20 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.
 		}
 		// Capabilities already cached means no probe is needed — unless the model
 		// still has to report its context window and the user never chose one.
-		knownCaps := false
+		visionKnown := false
 		if _, known := llm.LookupVision(cfg.VisionByModel, want); known {
-			knownCaps = true
+			visionKnown = true
+		}
+		thinkingKnown := false
+		if _, known := llm.LookupVision(cfg.ThinkingByModel, want); known {
+			thinkingKnown = true
+		}
+		toolsKnown := false
+		if _, known := llm.LookupVision(cfg.ToolsByModel, want); known {
+			toolsKnown = true
 		}
 		needContext := key == mainKey && !cfg.ContextWindowExplicit
-		if knownCaps && !needContext {
+		if visionKnown && thinkingKnown && toolsKnown && !needContext {
 			continue
 		}
 		probed[key] = true
@@ -761,12 +784,18 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.
 		if err != nil {
 			continue
 		}
-		// Tags stay authoritative when they already answered the capability
-		// question; Show only fills a gap and reports the context window.
-		if !knownCaps && info.CapabilitiesKnown {
+		// Tags stay authoritative when they already answered a capability
+		// question; Show only fills gaps and reports the context window.
+		if !visionKnown && info.CapabilitiesKnown {
 			cfg.VisionByModel[key] = info.SupportsVision()
+		}
+		if !thinkingKnown && info.ThinkingSupportKnown {
 			cfg.ThinkingByModel[key] = info.SupportsThinking()
+		}
+		if !toolsKnown && info.ToolsSupportKnown {
 			cfg.ToolsByModel[key] = info.SupportsTools()
+		}
+		if info.CapabilitiesKnown || info.ThinkingSupportKnown || info.ToolsSupportKnown {
 			logger.Infof("Capability probe for model %q via Show: vision=%t thinking=%t tools=%t",
 				key, info.SupportsVision(), info.SupportsThinking(), info.SupportsTools())
 		}

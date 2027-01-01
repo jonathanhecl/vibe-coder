@@ -36,10 +36,13 @@ func (c *HTTPClient) Tags(ctx context.Context) ([]llm.Model, error) {
 	models := make([]llm.Model, 0, len(out.Models))
 	for _, m := range out.Models {
 		unique := llm.NormalizeCapabilities(m.Capabilities, m.Details.Capabilities)
+		known := len(unique) > 0
 		models = append(models, llm.Model{
-			Name:              m.Name,
-			Capabilities:      unique,
-			CapabilitiesKnown: len(unique) > 0,
+			Name:                 m.Name,
+			Capabilities:         unique,
+			CapabilitiesKnown:    known,
+			ToolsSupportKnown:    known,
+			ThinkingSupportKnown: known,
 		})
 	}
 	return models, nil
@@ -79,11 +82,14 @@ func (c *HTTPClient) Show(ctx context.Context, model string) (llm.Model, error) 
 	if name == "" {
 		name = model
 	}
+	known := len(caps) > 0
 	return llm.Model{
-		Name:              name,
-		Capabilities:      caps,
-		CapabilitiesKnown: len(caps) > 0,
-		ContextLength:     contextLengthFromModelInfo(out.ModelInfo),
+		Name:                 name,
+		Capabilities:         caps,
+		CapabilitiesKnown:    known,
+		ToolsSupportKnown:    known,
+		ThinkingSupportKnown: known,
+		ContextLength:        contextLengthFromModelInfo(out.ModelInfo),
 	}, nil
 }
 

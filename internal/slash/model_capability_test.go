@@ -54,10 +54,10 @@ func TestModelSwitchProbesCapabilitiesLive(t *testing.T) {
 		Out: out,
 		Models: &fakeModelInspector{
 			models: []llm.Model{
-				{Name: "gemma:q4_k_m", Capabilities: []string{"tools", "completion"}, CapabilitiesKnown: true},
+				{Name: "gemma:q4_k_m", Capabilities: []string{"tools", "completion"}, CapabilitiesKnown: true, ToolsSupportKnown: true, ThinkingSupportKnown: true},
 			},
 			shown: map[string]llm.Model{
-				"gemma:fixed": {Name: "gemma:fixed", Capabilities: []string{"completion", "vision", "audio", "tools", "thinking"}, CapabilitiesKnown: true},
+				"gemma:fixed": {Name: "gemma:fixed", Capabilities: []string{"completion", "vision", "audio", "tools", "thinking"}, CapabilitiesKnown: true, ToolsSupportKnown: true, ThinkingSupportKnown: true},
 			},
 		},
 	}
@@ -103,7 +103,7 @@ func TestModelSwitchFallsBackWhenProbeFails(t *testing.T) {
 		Out: out,
 		Models: &fakeModelInspector{
 			models: []llm.Model{
-				{Name: "gemma:q4_k_m", Capabilities: []string{"tools", "completion"}, CapabilitiesKnown: true},
+				{Name: "gemma:q4_k_m", Capabilities: []string{"tools", "completion"}, CapabilitiesKnown: true, ToolsSupportKnown: true, ThinkingSupportKnown: true},
 			},
 			shown: map[string]llm.Model{}, // every Show fails
 		},

@@ -115,7 +115,11 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 	}
 	if model.CapabilitiesKnown {
 		c.Cfg.VisionByModel[key] = model.SupportsVision()
+	}
+	if model.ThinkingSupportKnown {
 		c.Cfg.ThinkingByModel[key] = model.SupportsThinking()
+	}
+	if model.ToolsSupportKnown {
 		c.Cfg.ToolsByModel[key] = model.SupportsTools()
 	}
 
@@ -145,7 +149,11 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 	}
 	if info.CapabilitiesKnown {
 		c.Cfg.VisionByModel[key] = info.SupportsVision()
+	}
+	if info.ThinkingSupportKnown {
 		c.Cfg.ThinkingByModel[key] = info.SupportsThinking()
+	}
+	if info.ToolsSupportKnown {
 		c.Cfg.ToolsByModel[key] = info.SupportsTools()
 	}
 	if role == config.RoleMain && info.ContextLength > 0 {

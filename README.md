@@ -67,9 +67,9 @@
 
 - **One-shot prompts** (`-p`) and **interactive REPL** with streaming output.
 - **Multi-turn agent loop** (up to 50 iterations, 2 retries on transient failures) with tool observation feedback.
-- **Native tool calling** — registry schemas are sent as Ollama `tools`; capability is detected from `/api/tags`, with a `/api/show` probe when tag metadata is missing (`Tools: native|xml|auto` in `/status`), plus per-session 400 fallback and caching. Streamed calls are accumulated across chunks, and native turns replay structured history (`assistant.tool_calls` + role `tool` results) instead of text envelopes. Mis-cased or namespaced call names (`read`, `todo_write`, `functions.Read`) resolve to the canonical tool; a name that still does not exist gets an error result listing the available tools while the rest of the batch runs, and a model that only invents names is stopped after a few rounds instead of churning to the step cap.
+- **Native tool calling** — registry schemas are sent as Ollama `tools`; capability is detected from `/api/tags`, with a `/api/show` probe when tag metadata is missing (`Tools: native|xml|auto` in `/status`), plus per-session 400 fallback and caching. Vision/modality metadata on OpenAI-compatible catalogs never disables native tools; only an explicit declaration or a real 400 rejection moves a model to the XML fallback, and when native tools are available the XML instruction is framed as a fallback instead of contradicting the native interface. Streamed calls are accumulated across chunks, and native turns replay structured history (`assistant.tool_calls` + role `tool` results) instead of text envelopes. Mis-cased, namespaced, or familiar aliases (`read`, `read_file`, `write_file`, `edit_file`, `todo_write`, `functions.Read`) resolve to the canonical tool; a name that still does not exist gets an error result listing the available tools while the rest of the batch runs, and a model that only invents names is stopped after a few rounds instead of churning to the step cap.
 - **Batched tool calls** — up to 5 sequential calls per turn (native or `<invoke>` XML fallback) for independent calls. The fallback also accepts the `<|tool_call>invoke` opening emitted as text by some models.
-- **Empty-response recovery** — retries with escalating guidance when the model returns an empty reply.
+- **Empty-response and repetition recovery** — retries with escalating guidance when the model returns an empty reply; a reasoning-only reply that spent its budget on hidden thinking is retried with thinking disabled. A deterministic paraphrase detector stops reasoning or visible replies that keep restating the same idea in different words, even without a decision model configured.
 - **Busy/unavailable-model retry** — when the provider reports the model is busy, overloaded or unavailable (`Model is busy. Retry shortly.`, `The model is unavailable.`, HTTP 503/529), the turn stays alive and retries after 30 s, then every minute, until the model answers or you cancel with ESC twice / Ctrl+C. The user prompt is saved to the session file as soon as it arrives and unanswered prompts are preserved verbatim across compaction, so the task is never lost to a busy/unavailable error or a summary. If a turn ends with the prompt still unanswered, re-open the app (the previous session resumes by project) and press **Enter**: the pending prompt becomes a resume checkpoint and runs again without duplicating the user message, even if the app was killed mid-retry.
 - **XML fallback parser** — kept for models without native function calling; native calls always win when present.
 - **Verify-after-write** — after every `Write`/`Edit`, the agent Reads the edited region and runs the relevant check before moving on.
@@ -1040,9 +1040,14 @@ do not call these directly, but their behavior affects speed and context usage:
   own work. The capture is analyzed in memory and never saved to disk, the
   session, or the transcript. Params: `target` (`screen`/`window`), `monitor`
   (`all`/`current`/1-based number; screen only), `question`.
-- `Write` creates or overwrites a file; dangerous paths and protected
-  directories are blocked.
+- `Write` creates or overwrites a file atomically (preserving an existing
+  file's permission bits), with `append=true` to append. It accepts the common
+  model aliases `path`/`filename` and `content`/`text` as well as the canonical
+  `file_path`/`contents`; dangerous paths and protected directories are blocked,
+  while symlinked directories that stay inside the workspace are allowed.
 - `Edit` applies a replacement; the TUI renders a colored unified-diff preview.
+  It accepts the canonical `file_path`/`old_string`/`new_string` plus common
+  aliases such as `path`/`old_text`/`new_text`.
 - `Glob` accepts `head_limit` to bound large file listings.
 - `Grep` accepts `head_limit`, `offset`, `glob`, `output_mode`, `multiline`,
   `-i`, `-A`, `-B`, and `-C`.

@@ -6,11 +6,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
-type WriteTool struct{}
+type WriteTool struct{ cfg *config.Config }
 
-func NewWriteTool() *WriteTool { return &WriteTool{} }
+func NewWriteTool() *WriteTool                  { return &WriteTool{} }
+func (t *WriteTool) SetConfig(c *config.Config) { t.cfg = c }
+func (t *WriteTool) workRoot() string {
+	if t != nil && t.cfg != nil {
+		return strings.TrimSpace(t.cfg.Cwd)
+	}
+	return ""
+}
 
 func (t *WriteTool) Name() string { return "Write" }
 func (t *WriteTool) Description() string {
@@ -39,17 +48,18 @@ func (t *WriteTool) Schema() Schema {
 }
 
 func (t *WriteTool) Execute(_ context.Context, params map[string]any) Result {
+	NormalizeToolParams(t.Name(), params)
 	path, ok := params["file_path"].(string)
 	if !ok || strings.TrimSpace(path) == "" {
 		return MissingParamError("file_path", params)
 	}
-	contents, ok := params["contents"].(string)
+	contents, ok := coerceTextContent(params["contents"])
 	if !ok {
 		return InvalidParamError("contents must be a string", params)
 	}
 	appendMode, _ := params["append"].(bool)
 	path = strings.TrimSpace(path)
-	vr := validateWriteTargetPath(path)
+	vr := validateWriteTargetPathWithin(path, t.workRoot())
 	if vr.IsError() {
 		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
 	}
@@ -89,7 +99,13 @@ func (t *WriteTool) Execute(_ context.Context, params map[string]any) Result {
 		_ = os.Remove(tmpPath)
 		return errResult(fmt.Sprintf("close temp file: %v", err))
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	mode := os.FileMode(0o644)
+	if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+		// Preserve an existing file's permission bits (e.g. executable
+		// scripts) instead of silently downgrading every rewrite to 0644.
+		mode = info.Mode().Perm()
+	}
+	if err := os.Chmod(tmpPath, mode); err != nil {
 		_ = os.Remove(tmpPath)
 		return errResult(fmt.Sprintf("chmod temp file: %v", err))
 	}

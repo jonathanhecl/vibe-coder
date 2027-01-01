@@ -303,7 +303,8 @@ func (a *Agent) rebuildStableSystemPromptBody() string {
 		systemPrompt = systemPrompt + "\n\n" + guidelines
 	}
 	if a.xmlToolMode() {
-		if protocol := tools.RenderXMLProtocolBlockForMode(a.reg, a.InPlanMode(), a.InReviewMode(), a.isOffline()); protocol != "" {
+		nativeAvailable := len(a.nativeChatTools()) > 0
+		if protocol := tools.RenderToolProtocolBlockForMode(a.reg, a.InPlanMode(), a.InReviewMode(), a.isOffline(), nativeAvailable); protocol != "" {
 			systemPrompt = systemPrompt + "\n\n" + protocol
 		}
 	}

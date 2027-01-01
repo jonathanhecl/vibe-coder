@@ -168,6 +168,7 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 	// containing " and " or numbered lines, hijacking normal requests.
 	toolName, toolParams, wantsTool := inferSingleToolCall(userInput)
 	thinkingOnlyRetries := 0
+	replyRepeatRetries := 0
 	emptyChatErrRetries := 0
 	noProgressRetries := 0
 	unknownToolRounds := 0
@@ -443,6 +444,13 @@ func (a *Agent) run(rootCtx context.Context, userInput string, continuation bool
 			return emptyAssistantResponseErr()
 		}
 		thinkingOnlyRetries = 0
+		if replyRepeatsItself(reply) && replyRepeatRetries < 1 {
+			replyRepeatRetries++
+			a.sess.AddRuntimeReminder("Your previous answer repeated the same idea several times in different words. Regenerate a concise answer once: state each point only once, or call the next concrete tool.")
+			a.compactBestEffort(ctx)
+			continue
+		}
+		replyRepeatRetries = 0
 		if a.hasActivePendingTodos() {
 			a.sess.AddAssistant(reply)
 			a.vmemIngestAssistantTurn(ctx, reply, nil)

@@ -28,8 +28,17 @@ func RenderXMLProtocolBlock(reg *Registry) string {
 }
 
 // RenderXMLProtocolBlockForMode renders the XML invocation protocol and only
-// the tools permitted under the given mode flags.
+// the tools permitted under the given mode flags. It is the XML-only form used
+// when the model is known not to support native function calling.
 func RenderXMLProtocolBlockForMode(reg *Registry, planMode, reviewMode, offline bool) string {
+	return RenderToolProtocolBlockForMode(reg, planMode, reviewMode, offline, false)
+}
+
+// RenderToolProtocolBlockForMode renders the tool-call fallback protocol. When
+// native is true the model is first told to use the native tool interface and
+// the XML envelope is only a fallback, avoiding the contradictory "use ONLY
+// XML" instruction some models received while native tools were also sent.
+func RenderToolProtocolBlockForMode(reg *Registry, planMode, reviewMode, offline, native bool) string {
 	if reg == nil {
 		return ""
 	}
@@ -57,7 +66,10 @@ func RenderXMLProtocolBlockForMode(reg *Registry, planMode, reviewMode, offline 
 	if len(lines) == 0 {
 		return ""
 	}
-	return prompt.Render("tool_protocol_xml", struct{ Tools []string }{Tools: lines})
+	return prompt.Render("tool_protocol_xml", struct {
+		Tools  []string
+		Native bool
+	}{Tools: lines, Native: native})
 }
 
 func summarizeParams(schema Schema) string {
@@ -66,7 +78,14 @@ func summarizeParams(schema Schema) string {
 		return ""
 	}
 	required := map[string]bool{}
-	if list, ok := schema.Function.Parameters["required"].([]any); ok {
+	switch list := schema.Function.Parameters["required"].(type) {
+	case []string:
+		for _, name := range list {
+			if name != "" {
+				required[name] = true
+			}
+		}
+	case []any:
 		for _, item := range list {
 			if name, ok := item.(string); ok {
 				required[name] = true

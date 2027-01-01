@@ -7,11 +7,20 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
-type EditTool struct{}
+type EditTool struct{ cfg *config.Config }
 
-func NewEditTool() *EditTool { return &EditTool{} }
+func NewEditTool() *EditTool                   { return &EditTool{} }
+func (t *EditTool) SetConfig(c *config.Config) { t.cfg = c }
+func (t *EditTool) workRoot() string {
+	if t != nil && t.cfg != nil {
+		return strings.TrimSpace(t.cfg.Cwd)
+	}
+	return ""
+}
 
 var readLineNumberPrefixRE = regexp.MustCompile(`^[ \t]*\d+\|`)
 
@@ -756,12 +765,16 @@ func (t *EditTool) Schema() Schema {
 }
 
 func (t *EditTool) Execute(ctx context.Context, params map[string]any) Result {
+	NormalizeToolParams(t.Name(), params)
 	path, ok := params["file_path"].(string)
 	if !ok || strings.TrimSpace(path) == "" {
 		return errResult("file_path is required")
 	}
-	oldString, _ := params["old_string"].(string)
-	newString, ok := params["new_string"].(string)
+	oldString, _ := coerceTextContent(params["old_string"])
+	if _, present := params["old_string"]; !present {
+		oldString = ""
+	}
+	newString, ok := coerceTextContent(params["new_string"])
 	if !ok {
 		return errResult("new_string must be string")
 	}
@@ -770,7 +783,7 @@ func (t *EditTool) Execute(ctx context.Context, params map[string]any) Result {
 	endLine := asInt(params["end_line"], 0)
 
 	path = strings.TrimSpace(path)
-	vr := validateExistingFileForRead(path)
+	vr := validateExistingFileForReadWithin(path, t.workRoot())
 	if vr.IsError() {
 		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
 	}
@@ -786,7 +799,7 @@ func (t *EditTool) Execute(ctx context.Context, params map[string]any) Result {
 		if err != nil {
 			return errResult(err.Error())
 		}
-		return applyEdit(ctx, path, content, updated)
+		return t.applyEdit(ctx, path, content, updated)
 	}
 
 	if oldString == "" {
@@ -841,7 +854,7 @@ func (t *EditTool) Execute(ctx context.Context, params map[string]any) Result {
 				if mean >= hybridRangeMinSim {
 					updated, err := replaceLineRange(content, cand.newStr, startLine, anchorEnd)
 					if err == nil {
-						return applyEdit(ctx, path, content, updated)
+						return t.applyEdit(ctx, path, content, updated)
 					}
 				}
 			} else if len(rangeSlice) > 0 && len(oldLines) > 0 {
@@ -849,7 +862,7 @@ func (t *EditTool) Execute(ctx context.Context, params map[string]any) Result {
 				if mean >= hybridRangeMinSim {
 					updated, err := replaceLineRange(content, cand.newStr, startLine, anchorEnd)
 					if err == nil {
-						return applyEdit(ctx, path, content, updated)
+						return t.applyEdit(ctx, path, content, updated)
 					}
 				}
 			}
@@ -902,7 +915,7 @@ func (t *EditTool) tryReplaceWithCandidates(
 				return errResult("old_string matched multiple times near start_line, set replace_all=true"), true
 			}
 			updated := content[:chosen] + newString + content[chosen+len(oldString):]
-			return applyEdit(ctx, path, content, updated), true
+			return t.applyEdit(ctx, path, content, updated), true
 		}
 		return t.replaceAndWrite(ctx, path, content, oldString, newString, replaceAll, matches), true
 	}
@@ -928,13 +941,13 @@ func (t *EditTool) tryReplaceWithCandidates(
 					return errResult("old_string matched multiple times near start_line, set replace_all=true"), true
 				}
 				updated := replaceCRLFMatch(content, normOld, newString, []int{chosen}, lengths)
-				return applyEdit(ctx, path, content, updated), true
+				return t.applyEdit(ctx, path, content, updated), true
 			}
 			if len(matches) > 1 && !replaceAll {
 				return errResult("old_string matched multiple times, set replace_all=true"), true
 			}
 			updated := replaceCRLFMatch(content, normOld, newString, matches, lengths)
-			return applyEdit(ctx, path, content, updated), true
+			return t.applyEdit(ctx, path, content, updated), true
 		}
 	}
 
@@ -963,14 +976,14 @@ func (t *EditTool) tryReplaceWithCandidates(
 				return errResult("old_string matched multiple times near start_line, set replace_all=true"), true
 			}
 			updated := replaceLineSpans(fileLines, []lineSpan{chosen}, oldLines, newLines, sep)
-			return applyEdit(ctx, path, content, updated), true
+			return t.applyEdit(ctx, path, content, updated), true
 		}
 		if len(trimmedSpans) > 1 && !replaceAll {
 			return errResult("old_string matched multiple times, set replace_all=true"), true
 		}
 		sort.Slice(trimmedSpans, func(i, j int) bool { return trimmedSpans[i].start < trimmedSpans[j].start })
 		updated := replaceLineSpans(fileLines, trimmedSpans, oldLines, newLines, sep)
-		return applyEdit(ctx, path, content, updated), true
+		return t.applyEdit(ctx, path, content, updated), true
 	}
 
 	// Tier 4: Single-line trimmed inline substring fallback (when not scoped or inside line).
@@ -980,7 +993,7 @@ func (t *EditTool) tryReplaceWithCandidates(
 			if trimMatchCount > 1 && !replaceAll {
 				return errResult("old_string matched multiple times, set replace_all=true"), true
 			}
-			return applyEdit(ctx, path, content, updated), true
+			return t.applyEdit(ctx, path, content, updated), true
 		}
 	}
 
@@ -998,21 +1011,21 @@ func (t *EditTool) tryReplaceWithCandidates(
 					return errResult("old_string matched multiple times near start_line, set replace_all=true"), true
 				}
 				updated := replaceLineSpans(fileLines, []lineSpan{chosen}, oldLines, newLines, sep)
-				return applyEdit(ctx, path, content, updated), true
+				return t.applyEdit(ctx, path, content, updated), true
 			}
 			updated := replaceLineSpans(fileLines, []lineSpan{inWin[0]}, oldLines, newLines, sep)
-			return applyEdit(ctx, path, content, updated), true
+			return t.applyEdit(ctx, path, content, updated), true
 		}
 		if len(fuzzySpans) > 1 && !replaceAll {
 			if fuzzySpans[0].score-fuzzySpans[1].score < fuzzyUniquenessMargin {
 				return errResult("old_string matched multiple times, set replace_all=true"), true
 			}
 			updated := replaceLineSpans(fileLines, []lineSpan{fuzzySpans[0]}, oldLines, newLines, sep)
-			return applyEdit(ctx, path, content, updated), true
+			return t.applyEdit(ctx, path, content, updated), true
 		}
 		sort.Slice(fuzzySpans, func(i, j int) bool { return fuzzySpans[i].start < fuzzySpans[j].start })
 		updated := replaceLineSpans(fileLines, fuzzySpans, oldLines, newLines, sep)
-		return applyEdit(ctx, path, content, updated), true
+		return t.applyEdit(ctx, path, content, updated), true
 	}
 
 	return Result{}, false
@@ -1148,11 +1161,15 @@ func (t *EditTool) replaceAndWrite(ctx context.Context, path, content, oldString
 		limit = -1
 	}
 	updated := strings.Replace(content, oldString, newString, limit)
-	return applyEdit(ctx, path, content, updated)
+	return t.applyEdit(ctx, path, content, updated)
 }
 
-func applyEdit(ctx context.Context, path, original, updated string) Result {
-	res := NewWriteTool().Execute(ctx, map[string]any{
+func (t *EditTool) applyEdit(ctx context.Context, path, original, updated string) Result {
+	w := NewWriteTool()
+	if t != nil {
+		w.SetConfig(t.cfg)
+	}
+	res := w.Execute(ctx, map[string]any{
 		"file_path": path,
 		"contents":  updated,
 	})

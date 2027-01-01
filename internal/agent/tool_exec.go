@@ -85,6 +85,7 @@ func (a *Agent) executeToolWithLock(ctx context.Context, tool tools.Tool, toolNa
 			return result, toolRan, nil
 		}
 	}
+	tools.NormalizeToolParams(toolName, toolParams)
 	a.rescuePathParam(ctx, toolName, toolParams)
 	if blockMsg := a.toolModeBlock(tool, toolParams); blockMsg != "" {
 		logger.Errorf("%s", blockMsg)

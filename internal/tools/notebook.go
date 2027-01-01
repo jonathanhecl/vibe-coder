@@ -39,6 +39,7 @@ func (t *NotebookEditTool) Schema() Schema {
 }
 
 func (t *NotebookEditTool) Execute(_ context.Context, params map[string]any) Result {
+	NormalizeToolParams(t.Name(), params)
 	path, ok := params["notebook_path"].(string)
 	if !ok || strings.TrimSpace(path) == "" {
 		return errResult("notebook_path is required")

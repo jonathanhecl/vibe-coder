@@ -173,6 +173,7 @@ func scopeWorkerParams(toolName string, params map[string]any, workDir string) (
 	for k, v := range params {
 		copied[k] = v
 	}
+	tools.NormalizeToolParams(toolName, copied)
 
 	switch toolName {
 	case "Read", "Write", "Edit":

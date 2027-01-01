@@ -22,6 +22,15 @@ func (r validationResult) IsError() bool { return r.UserError != "" }
 // validateExistingFileForRead checks path before opening an existing file (Read,
 // Edit, NotebookEdit). Returns a non-empty validationResult if the path is bad.
 func validateExistingFileForRead(path string) validationResult {
+	return validateExistingFileForReadWithin(path, "")
+}
+
+// validateExistingFileForReadWithin is validateExistingFileForRead with the
+// session workspace root. A symlinked parent directory is allowed only when it
+// resolves inside that root, so projects with legitimate in-repo symlinked
+// folders keep working while escapes are still refused. An empty root keeps the
+// strict behavior used by standalone tool tests.
+func validateExistingFileForReadWithin(path, root string) validationResult {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return validationResult{UserError: "PATH ERROR: path is empty.", AssistantHints: assistantPathHints(path, "read", nil)}
@@ -42,7 +51,12 @@ func validateExistingFileForRead(path string) validationResult {
 	if info.IsDir() {
 		return validationResult{UserError: "PATH ERROR: path is a directory; expected a file.", AssistantHints: assistantPathHints(path, "read", nil)}
 	}
-	if pst, perr := os.Lstat(filepath.Dir(path)); perr == nil && pst.Mode()&os.ModeSymlink != 0 {
+	parent := filepath.Dir(path)
+	if pst, perr := os.Lstat(parent); perr == nil && pst.Mode()&os.ModeSymlink != 0 {
+		if !symlinkTargetWithinRoot(parent, root) {
+			return validationResult{UserError: "refusing to read through symlink parent directory"}
+		}
+	} else if perr == nil && root != "" && containsSymlinkComponent(parent) && !symlinkTargetWithinRoot(parent, root) {
 		return validationResult{UserError: "refusing to read through symlink parent directory"}
 	}
 	return validationResult{}
@@ -50,6 +64,12 @@ func validateExistingFileForRead(path string) validationResult {
 
 // validateWriteTargetPath checks path before Write (file may not exist yet).
 func validateWriteTargetPath(path string) validationResult {
+	return validateWriteTargetPathWithin(path, "")
+}
+
+// validateWriteTargetPathWithin is validateWriteTargetPath with the session
+// workspace root for symlink-parent handling (see validateExistingFileForReadWithin).
+func validateWriteTargetPathWithin(path, root string) validationResult {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return validationResult{UserError: "PATH ERROR: path is empty.", AssistantHints: assistantPathHints(path, "write", nil)}
@@ -68,13 +88,21 @@ func validateWriteTargetPath(path string) validationResult {
 	pst, perr := os.Lstat(parent)
 	if perr == nil {
 		if pst.Mode()&os.ModeSymlink != 0 {
-			return validationResult{UserError: "refusing to write through symlink parent directory"}
-		}
-		if !pst.IsDir() {
-			return validationResult{UserError: fmt.Sprintf("PATH ERROR: parent %q is not a directory.", parent), AssistantHints: assistantPathHints(parent, "write parent", nil)}
+			if !symlinkTargetWithinRoot(parent, root) {
+				return validationResult{UserError: "refusing to write through symlink parent directory"}
+			}
+		} else {
+			if root != "" && containsSymlinkComponent(parent) && !symlinkTargetWithinRoot(parent, root) {
+				return validationResult{UserError: "refusing to write through symlink parent directory"}
+			}
+			if !pst.IsDir() {
+				return validationResult{UserError: fmt.Sprintf("PATH ERROR: parent %q is not a directory.", parent), AssistantHints: assistantPathHints(parent, "write parent", nil)}
+			}
 		}
 	} else if !errors.Is(perr, os.ErrNotExist) {
 		return validationResult{UserError: fmt.Sprintf("PATH ERROR: cannot access parent directory %q: %v.", parent, perr), AssistantHints: assistantPathHints(parent, "write parent", perr)}
+	} else if root != "" && containsSymlinkComponent(parent) && !symlinkTargetWithinRoot(parent, root) {
+		return validationResult{UserError: "refusing to write through symlink parent directory"}
 	}
 
 	info, err := os.Lstat(path)
@@ -88,6 +116,67 @@ func validateWriteTargetPath(path string) validationResult {
 		return validationResult{UserError: fmt.Sprintf("PATH ERROR: cannot access path: %v.", err), AssistantHints: assistantPathHints(path, "write", err)}
 	}
 	return validationResult{}
+}
+
+// containsSymlinkComponent reports whether any component of path below the
+// filesystem root is a symlink. Missing tail components stop the check.
+func containsSymlinkComponent(path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	clean := filepath.Clean(abs)
+	vol := filepath.VolumeName(clean)
+	rest := strings.TrimPrefix(clean[len(vol):], string(os.PathSeparator))
+	cur := vol + string(os.PathSeparator)
+	for _, part := range strings.Split(rest, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// symlinkTargetWithinRoot reports whether path (possibly containing a symlink)
+// resolves to a location inside root. Empty root means not allowed, preserving
+// the strict standalone-tool behavior.
+func symlinkTargetWithinRoot(path, root string) bool {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return false
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil || rootReal == "" {
+		rootReal = filepath.Clean(rootAbs)
+	}
+	probe := path
+	for {
+		if resolved, err := filepath.EvalSymlinks(probe); err == nil {
+			resolved = filepath.Clean(resolved)
+			rel, rerr := filepath.Rel(rootReal, resolved)
+			if rerr != nil {
+				return false
+			}
+			return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)))
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return false
+		}
+		probe = parent
+	}
 }
 
 // ValidatePathWithinRoot resolves raw against root and rejects lexical escapes

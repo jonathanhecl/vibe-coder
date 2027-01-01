@@ -57,6 +57,7 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 	notedEmptyReply := false
 	overflowCompacted := false
 	busyRetries := 0
+	forceThinkOff := false
 
 	for {
 		for attempt := 0; attempt <= MaxRetries; attempt++ {
@@ -78,11 +79,15 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			chatStart := time.Now()
 			a.pauseVMemWorker()
 			cli := a.getClient()
+			think := llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, a.cfg.ThinkingKnown, a.cfg.ThinkingSupported)
+			if forceThinkOff {
+				think = llm.ThinkOff()
+			}
 			stream, err := cli.Chat(ctx, llm.ChatRequest{
 				Model:     a.cfg.Model,
 				Messages:  messages,
 				Stream:    true,
-				Think:     llm.ResolveThinkSetting(a.cfg.OllamaThinkLevel, a.cfg.OllamaNoThink, a.cfg.ThinkingKnown, a.cfg.ThinkingSupported),
+				Think:     think,
 				Tools:     a.nativeChatTools(),
 				KeepAlive: a.cfg.KeepAliveFor(config.RoleMain),
 				Options: llm.ChatOptions{
@@ -117,6 +122,16 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				a.resumeVMemWorker()
 				a.recordChatAttempt(systemPrompt, wstats, chatStart, len(toolCalls), err)
 				a.observeOverflowCalibration(err, systemPrompt, wstats)
+				if errors.Is(err, ErrThinkingLoopRepeated) {
+					cancel()
+					thinkingLoopRetries++
+					if thinkingLoopRetries < maxThinkingLoopRetries {
+						a.sess.AddRuntimeReminder("Your reasoning kept restating the same idea in different words. Stop looping: choose one concrete next step, answer in plain text, or call one tool now.")
+						lastErr = err
+						break
+					}
+					return "", nil, &ThinkingLoopLimitError{Retries: thinkingLoopRetries}
+				}
 				if errors.Is(err, ErrThinkingLoopDetected) {
 					cancel()
 					thinkingLoopRetries++
@@ -169,7 +184,12 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 				// already retried with backoff at the HTTP layer.
 				if !notedEmptyReply && (lastErr == nil || IsEmptyAssistantResponseErr(lastErr)) {
 					notedEmptyReply = true
-					a.sess.AddRuntimeReminder("The previous attempt returned no visible answer and no tool call. Reply with a short plain-text answer, or call one tool.")
+					if lastErr != nil && strings.Contains(strings.ToLower(lastErr.Error()), "only emitted thinking") {
+						forceThinkOff = true
+						a.sess.AddRuntimeReminder("The previous attempt spent its output on reasoning and gave no visible answer. Stop internal deliberation and reply now with a short plain-text answer or one tool call.")
+					} else {
+						a.sess.AddRuntimeReminder("The previous attempt returned no visible answer and no tool call. Reply with a short plain-text answer, or call one tool.")
+					}
 				}
 				select {
 				case <-rootCtx.Done():
@@ -190,7 +210,8 @@ func (a *Agent) chatOnce(rootCtx context.Context) (string, []ToolCall, error) {
 			}
 		}
 
-		if thinkingLoopRetries > 0 && thinkingLoopRetries < maxThinkingLoopRetries && errors.Is(lastErr, ErrThinkingLoopDetected) {
+		if thinkingLoopRetries > 0 && thinkingLoopRetries < maxThinkingLoopRetries &&
+			(errors.Is(lastErr, ErrThinkingLoopDetected) || errors.Is(lastErr, ErrThinkingLoopRepeated)) {
 			select {
 			case <-rootCtx.Done():
 				return "", nil, rootCtx.Err()
@@ -516,6 +537,12 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 						finishAssistant()
 						return "", nil, ErrThinkingLoopDetected
 					}
+					// Decision model missed it (or failed): fall back to the
+					// deterministic paraphrase detector before waiting another interval.
+					if thinkingRepetitionDetected(thinkingBuf.String()) {
+						finishAssistant()
+						return "", nil, ErrThinkingLoopRepeated
+					}
 					// Not a loop or decision check failure: continue thinking and check again after interval
 					thinkingTimer.Reset(thinkingCheckInterval)
 				} else {
@@ -579,6 +606,10 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 					startThinkingTimer()
 				}
 				a.ui.StreamThinking(chunk.Thinking)
+				if !(a.decider != nil && a.decider.Enabled()) && thinkingRepetitionDetected(thinkingBuf.String()) {
+					finishAssistant()
+					return "", nil, ErrThinkingLoopRepeated
+				}
 			}
 			if chunk.Delta != "" {
 				if inBandThinking {

@@ -59,11 +59,20 @@ func TestSystemPromptXMLModeWhenToolsUnknown(t *testing.T) {
 	t.Parallel()
 	ag := newPromptBudgetAgent(t, false, false)
 	if !ag.xmlToolMode() {
-		t.Fatal("unknown tool support must fall back to XML mode")
+		t.Fatal("unknown tool support should still offer the XML fallback")
 	}
 	p := ag.buildSystemPrompt()
 	if !strings.Contains(p, `<invoke name="ToolName">`) {
-		t.Fatal("unknown tool support should render the XML protocol")
+		t.Fatal("unknown tool support should render the XML fallback protocol")
+	}
+	if !strings.Contains(p, "Native function calling is available and preferred") {
+		t.Fatal("unknown tool support must keep native tools primary, not force XML-only")
+	}
+	if strings.Contains(p, "Use ONLY this") {
+		t.Fatal("unknown tool support must not contradict native tools with XML-only wording")
+	}
+	if len(ag.nativeChatTools()) == 0 {
+		t.Fatal("unknown tool support should send native tools optimistically")
 	}
 }
 

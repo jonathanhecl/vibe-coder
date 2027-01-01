@@ -170,6 +170,8 @@ func ResolveModelCapabilities(ctx context.Context, client Client, models []Model
 		caps := NormalizeCapabilities(out[i].Capabilities, info.Capabilities)
 		out[i].Capabilities = caps
 		out[i].CapabilitiesKnown = len(caps) > 0 || out[i].CapabilitiesKnown || info.CapabilitiesKnown
+		out[i].ToolsSupportKnown = out[i].ToolsSupportKnown || info.ToolsSupportKnown
+		out[i].ThinkingSupportKnown = out[i].ThinkingSupportKnown || info.ThinkingSupportKnown
 		if out[i].ContextLength == 0 {
 			out[i].ContextLength = info.ContextLength
 		}

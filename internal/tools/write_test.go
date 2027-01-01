@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 )
 
 func TestWriteAppendPreservesExistingContent(t *testing.T) {
@@ -125,5 +127,98 @@ func TestWriteAndReadRejectSymlinksAndAncestorSymlinks(t *testing.T) {
 	}
 	if okPath != filepath.Join(root, "safe", "file.txt") {
 		t.Fatalf("unexpected resolved safe path: %q", okPath)
+	}
+}
+
+func TestWriteAcceptsCommonParameterAliases(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "alias.txt")
+
+	res := NewWriteTool().Execute(context.Background(), map[string]any{
+		"path":    path,
+		"content": "hello alias\n",
+	})
+	if res.IsError {
+		t.Fatalf("write with path/content aliases failed: %s", res.Output)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "hello alias\n" {
+		t.Fatalf("alias write content = %q", data)
+	}
+
+	res = NewWriteTool().Execute(context.Background(), map[string]any{
+		"filename": path,
+		"text":     []any{"line1", "line2"},
+	})
+	if res.IsError {
+		t.Fatalf("write with filename/text array aliases failed: %s", res.Output)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "line1\nline2" {
+		t.Fatalf("alias overwrite content = %q", data)
+	}
+}
+
+func TestWriteAndEditAllowInWorkspaceSymlinkDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(root, "linked")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	wt := NewWriteTool()
+	wt.SetConfig(&config.Config{Cwd: root})
+	path := filepath.Join(linkDir, "inside.txt")
+	if res := wt.Execute(context.Background(), map[string]any{"file_path": path, "contents": "one\n"}); res.IsError {
+		t.Fatalf("expected in-workspace symlink dir allowed for Write, got %s", res.Output)
+	}
+	et := NewEditTool()
+	et.SetConfig(&config.Config{Cwd: root})
+	if res := et.Execute(context.Background(), map[string]any{
+		"file_path":  path,
+		"old_string": "one",
+		"new_string": "two",
+	}); res.IsError {
+		t.Fatalf("expected in-workspace symlink dir allowed for Edit, got %s", res.Output)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "two\n" {
+		t.Fatalf("edited content = %q", data)
+	}
+
+	// A symlink escaping the workspace must still be refused.
+	outside := t.TempDir()
+	escape := filepath.Join(root, "escape")
+	if err := os.Symlink(outside, escape); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if res := wt.Execute(context.Background(), map[string]any{
+		"file_path": filepath.Join(escape, "pwn.txt"),
+		"contents":  "x\n",
+	}); !res.IsError {
+		t.Fatal("expected escape symlink directory to be rejected")
+	}
+}
+
+func TestEditAcceptsCommonParameterAliases(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "alias-edit.txt")
+	if err := os.WriteFile(path, []byte("alpha beta gamma\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := NewEditTool().Execute(context.Background(), map[string]any{
+		"path":       path,
+		"old_text":   "beta",
+		"new_text":   "BETA",
+		"replaceAll": true,
+	})
+	if res.IsError {
+		t.Fatalf("edit with aliases failed: %s", res.Output)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "alpha BETA gamma\n" {
+		t.Fatalf("edited content = %q", data)
 	}
 }

@@ -312,9 +312,21 @@ type ChatResponse struct {
 
 // Model describes a model advertised by a provider.
 type Model struct {
-	Name              string   `json:"name"`
-	Capabilities      []string `json:"capabilities,omitempty"`
-	CapabilitiesKnown bool     `json:"-"`
+	Name         string   `json:"name"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	// CapabilitiesKnown reports that the provider supplied enough capability
+	// metadata to judge vision (the historical meaning used by the vision
+	// prompt and model lists).
+	CapabilitiesKnown bool `json:"-"`
+	// ToolsSupportKnown and ThinkingSupportKnown are tracked separately from
+	// vision metadata. OpenAI-compatible catalogs often describe modalities
+	// (input_modalities, vision keywords) without declaring tool or thinking
+	// support; treating that silence as a verified "no" disabled native tool
+	// calling and forced the XML fallback. Only a provider that explicitly
+	// declares tool/thinking capability (or Ollama's complete capability list)
+	// may mark these known.
+	ToolsSupportKnown    bool `json:"-"`
+	ThinkingSupportKnown bool `json:"-"`
 	// ContextLength is the trained context window reported by the server (0 if unknown).
 	ContextLength int `json:"-"`
 }

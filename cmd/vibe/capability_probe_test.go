@@ -21,18 +21,24 @@ type probingClient struct {
 }
 
 func (c probingClient) Tags(context.Context) ([]llm.Model, error) {
+	known := len(c.tagCaps) > 0
 	return []llm.Model{{
-		Name:              "probe:latest",
-		Capabilities:      c.tagCaps,
-		CapabilitiesKnown: len(c.tagCaps) > 0,
+		Name:                 "probe:latest",
+		Capabilities:         c.tagCaps,
+		CapabilitiesKnown:    known,
+		ToolsSupportKnown:    known,
+		ThinkingSupportKnown: known,
 	}}, nil
 }
 
 func (c probingClient) Show(context.Context, string) (llm.Model, error) {
+	known := len(c.showCaps) > 0
 	return llm.Model{
-		Name:              "probe:latest",
-		Capabilities:      c.showCaps,
-		CapabilitiesKnown: len(c.showCaps) > 0,
+		Name:                 "probe:latest",
+		Capabilities:         c.showCaps,
+		CapabilitiesKnown:    known,
+		ToolsSupportKnown:    known,
+		ThinkingSupportKnown: known,
 	}, c.showErr
 }
 
@@ -67,6 +73,43 @@ func TestCapabilityProbeRespectsTagsWhenKnown(t *testing.T) {
 	resolveVisionSupport(cfg, &probingClient{tagCaps: []string{"completion"}, showCaps: []string{"tools"}})
 	if !cfg.ToolsKnown || cfg.ToolsSupported {
 		t.Fatalf("tags-known model must not be reported as tool-capable: known=%t supported=%t", cfg.ToolsKnown, cfg.ToolsSupported)
+	}
+}
+
+func TestVisionOnlyOpenAIMetadataDoesNotDisableTools(t *testing.T) {
+	openaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		data := map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{
+					"id":     "local-coder-vision",
+					"object": "model",
+					"architecture": map[string]any{
+						"input_modalities":  []string{"text", "image"},
+						"output_modalities": []string{"text"},
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(data)
+	}))
+	defer openaiSrv.Close()
+
+	cfg := &config.Config{Model: "local-coder-vision"}
+	client := openai.New(openaiSrv.URL, openai.WithHTTPClient(openaiSrv.Client()))
+	resolveVisionSupport(cfg, client)
+	if !cfg.VisionKnown || !cfg.VisionAvailable {
+		t.Fatalf("expected vision known/available, got known=%t available=%t", cfg.VisionKnown, cfg.VisionAvailable)
+	}
+	if cfg.ToolsKnown || cfg.ToolsSupported {
+		t.Fatalf("vision metadata must not mark tools as known-unsupported, got known=%t supported=%t", cfg.ToolsKnown, cfg.ToolsSupported)
+	}
+	if _, recorded := cfg.ToolsByModel["local-coder-vision"]; recorded {
+		t.Fatalf("must not record a false tool-support verdict: %v", cfg.ToolsByModel)
 	}
 }
 

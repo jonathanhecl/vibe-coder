@@ -66,7 +66,52 @@ func (a *Agent) resolveToolName(name string) (string, bool) {
 			return regName, true
 		}
 	}
+	if canonical, ok := toolNameAliases[want]; ok && a.reg.Get(canonical) != nil {
+		return canonical, true
+	}
 	return "", false
+}
+
+// toolNameAliases maps common tool names models learned from other harnesses
+// (Claude Code, Cursor, OpenAI examples) onto our canonical registry names.
+// Keys are normalizeToolName forms, so write_file, writefile, Write-File all
+// land here.
+var toolNameAliases = map[string]string{
+	"write":            "Write",
+	"writefile":        "Write",
+	"writefiles":       "Write",
+	"writetofile":      "Write",
+	"createfile":       "Write",
+	"savefile":         "Write",
+	"overwritefile":    "Write",
+	"edit":             "Edit",
+	"editfile":         "Edit",
+	"replaceinfile":    "Edit",
+	"replacefile":      "Edit",
+	"strreplace":       "Edit",
+	"strreplaceeditor": "Edit",
+	"modifyfile":       "Edit",
+	"patchfile":        "Edit",
+	"read":             "Read",
+	"readfile":         "Read",
+	"viewfile":         "Read",
+	"openfile":         "Read",
+	"readmany":         "ReadMany",
+	"readfiles":        "ReadMany",
+	"bash":             "Bash",
+	"shell":            "Bash",
+	"runcommand":       "Bash",
+	"executecommand":   "Bash",
+	"terminal":         "Bash",
+	"glob":             "Glob",
+	"listfiles":        "Glob",
+	"findfiles":        "Glob",
+	"grep":             "Grep",
+	"searchfiles":      "Grep",
+	"ripgrep":          "Grep",
+	"todowrite":        "TodoWrite",
+	"todos":            "TodoWrite",
+	"notebookedit":     "NotebookEdit",
 }
 
 // availableToolNames lists the registry tools the active mode permits, in

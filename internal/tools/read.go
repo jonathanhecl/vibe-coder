@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/vision"
 )
 
@@ -16,9 +17,17 @@ type ReadTool struct {
 	// maxOut caps reads that do not pass an explicit max_bytes parameter.
 	// Zero keeps the historical 512KB default.
 	maxOut int
+	cfg    *config.Config
 }
 
-func NewReadTool() *ReadTool { return &ReadTool{} }
+func NewReadTool() *ReadTool                   { return &ReadTool{} }
+func (t *ReadTool) SetConfig(c *config.Config) { t.cfg = c }
+func (t *ReadTool) workRoot() string {
+	if t != nil && t.cfg != nil {
+		return strings.TrimSpace(t.cfg.Cwd)
+	}
+	return ""
+}
 
 // SetMaxOutputBytes sets the default cap used when max_bytes is absent.
 func (t *ReadTool) SetMaxOutputBytes(n int) { t.maxOut = n }
@@ -50,12 +59,13 @@ func (t *ReadTool) Schema() Schema {
 }
 
 func (t *ReadTool) Execute(ctx context.Context, params map[string]any) Result {
+	NormalizeToolParams(t.Name(), params)
 	path, ok := params["file_path"].(string)
 	if !ok || strings.TrimSpace(path) == "" {
 		return errResult("file_path is required")
 	}
 	path = strings.TrimSpace(path)
-	vr := validateExistingFileForRead(path)
+	vr := validateExistingFileForReadWithin(path, t.workRoot())
 	if vr.IsError() {
 		return Result{Output: vr.UserError, HintsForModel: vr.AssistantHints, IsError: true}
 	}
