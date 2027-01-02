@@ -1,5 +1,7 @@
 package llm
 
+import "strings"
+
 const defaultNumCtxCap = 16384
 
 // NumCtxCap resolves the context-window cap used for worker requests
@@ -42,4 +44,15 @@ func StableNumCtxFor(promptChars, numPredict, capTokens int) int {
 		return capTokens
 	}
 	return rung
+}
+
+// VisionNumCtxFor returns a stable context size for vision calls. When the
+// target model is the main chat model, it must use the exact main context window
+// so Ollama reuses the warm KV cache instead of reloading the runner. Dedicated
+// vision or sidecar models get a bucketed context size to avoid reload churn.
+func VisionNumCtxFor(targetModel, mainModel string, contextWindow, promptChars, numPredict int) int {
+	if strings.TrimSpace(targetModel) != "" && strings.EqualFold(strings.TrimSpace(targetModel), strings.TrimSpace(mainModel)) && contextWindow > 0 {
+		return contextWindow
+	}
+	return StableNumCtxFor(promptChars, numPredict, NumCtxCap(contextWindow))
 }

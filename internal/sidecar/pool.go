@@ -25,15 +25,25 @@ const (
 // The zero value is **not** usable; always go through New so the cache and
 // semaphore are initialised together.
 type Pool struct {
-	cfg     *config.Config
-	client  llm.Client
-	decider decision.Decider
+	cfg        *config.Config
+	client     llm.Client
+	mainClient llm.Client
+	decider    decision.Decider
 
 	sem   chan struct{}
 	sf    singleflight.Group
 	cache *lruCache
 
 	threshold int
+}
+
+// SetMainClient sets the main-model client used as a failover target when a
+// dedicated sidecar request fails (transport error, timeout, or missing model).
+func (p *Pool) SetMainClient(c llm.Client) {
+	if p == nil {
+		return
+	}
+	p.mainClient = c
 }
 
 // SetDecider attaches a decision model decider to the sidecar pool.

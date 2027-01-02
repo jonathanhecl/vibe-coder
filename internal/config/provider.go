@@ -423,9 +423,8 @@ type RoleStatus struct {
 // /status, and for the wiring that actually runs retrieval, so the display
 // cannot promise a model the runtime does not use.
 var roleFallbackChain = map[Role][]Role{
-	RoleSidecar:  {RoleMain},
-	RoleDecision: {RoleSidecar, RoleMain},
-	RoleRabbit:   {RoleSidecar, RoleMain},
+	RoleSidecar: {RoleMain},
+	RoleRabbit:  {RoleSidecar, RoleMain},
 }
 
 // RoleStatus returns the wiring of one role: its own binding when set,
@@ -465,15 +464,20 @@ func (c *Config) roleBinding(role Role) (provider, model string, ok bool) {
 }
 
 // FallbackRoleModel returns the provider, model and role an unbound role falls
-// back to, walking roleFallbackChain: sidecar and rabbit degrade to the sidecar
-// and then to the main model, and decision degrades the same way. landed is the
-// role the chain stopped at, so callers can pick the connection that serves it.
-// ok is false when the role has no chain or every target in it is unbound.
+// back to, walking roleFallbackChain: sidecar degrades to main, and rabbit
+// degrades to an enabled sidecar (then to main, where sub-agents keep their main
+// client). Decision has no fallback chain because decision.FromConfig only
+// runs on a bound decision model/endpoint, so /status stays honest. landed is
+// the role the chain stopped at, so callers can pick the connection that serves
+// it. ok is false when the role has no chain or every target is unbound.
 func (c *Config) FallbackRoleModel(role Role) (provider, model string, landed Role, ok bool) {
 	if c == nil {
 		return "", "", "", false
 	}
 	for _, candidate := range roleFallbackChain[role] {
+		if candidate == RoleSidecar && (c.SidecarDisabled || c.SidecarSkipSession) {
+			continue
+		}
 		if provider, model, ok := c.roleBinding(candidate); ok {
 			return provider, model, candidate, true
 		}
@@ -488,7 +492,9 @@ func RoleBehaviorNote(role Role) string {
 	case RoleEmbedding:
 		return "text-only retrieval (no encoder)"
 	case RoleVision:
-		return "images go to main, then sidecar"
+		return "images try vision binding, main/sidecar, then fast"
+	case RoleDecision:
+		return "disabled until bound to a decision-capable model"
 	default:
 		return ""
 	}

@@ -52,7 +52,13 @@ func makeProviderRewirer(
 			decider = dc
 		}
 
+		// Role bindings may have changed capabilities: fill gaps for vision and
+		// rabbit models before resolving fast-vision candidates.
+		probeRoleVisionModels(cfg, mainClient, sideClient)
+		fastVClient, fastVModel := fastVisionFor(cfg, mainClient, sideClient)
+
 		sidePool := sidecar.New(cfg, sideClient)
+		sidePool.SetMainClient(mainClient)
 		sidePool.SetDecider(decider)
 
 		if sess != nil {
@@ -67,6 +73,7 @@ func makeProviderRewirer(
 			ag.SetClient(mainClient)
 			ag.SetSidecar(sidePool)
 			ag.SetVisionRole(visionRole)
+			ag.SetRabbitVision(fastVClient, fastVModel)
 			ag.SetEmbeddingClient(embedClient)
 			ag.SetDecider(decider)
 		}
@@ -88,9 +95,11 @@ func makeProviderRewirer(
 			}
 			if di, ok := reg.Get("DescribeImage").(*tools.DescribeImageTool); ok {
 				di.Rewire(mainClient, sidePool, visionRole)
+				di.SetFastVision(fastVClient, fastVModel)
 			}
 			if sc, ok := reg.Get("Screenshot").(*tools.ScreenshotTool); ok {
 				sc.Rewire(mainClient, sidePool, visionRole)
+				sc.SetFastVision(fastVClient, fastVModel)
 			}
 		}
 		if slashCtx != nil {

@@ -98,7 +98,7 @@ func visionCovered(cfg *config.Config) bool {
 	if cfg == nil || cfg.RoleStatus(config.RoleVision).Bound {
 		return false
 	}
-	for _, role := range []config.Role{config.RoleMain, config.RoleSidecar} {
+	for _, role := range []config.Role{config.RoleMain, config.RoleSidecar, config.RoleRabbit} {
 		if status := cfg.RoleStatus(role); status.Bound && cfg.ModelHasVision(status.Model) {
 			return true
 		}

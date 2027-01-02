@@ -95,13 +95,13 @@ func printSidecarStatus(c *Ctx) {
 // the truth for that exact tag instead of a stale snapshot (or a sibling tag).
 // For the main role it also raises ContextWindow when the model reports a
 // larger context and the user did not set one explicitly.
-func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model llm.Model) {
+func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model llm.Model) llm.Model {
 	if c == nil || c.Cfg == nil {
-		return
+		return model
 	}
 	name := strings.TrimSpace(model.Name)
 	if name == "" {
-		return
+		return model
 	}
 	key := strings.ToLower(name)
 	if c.Cfg.VisionByModel == nil {
@@ -139,26 +139,34 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 		}
 	}
 	if inspector == nil {
-		return
+		return model
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	info, err := inspector.Show(ctx, name)
 	if err != nil {
-		return
+		return model
 	}
 	if info.CapabilitiesKnown {
 		c.Cfg.VisionByModel[key] = info.SupportsVision()
+		model.Capabilities = info.Capabilities
+		model.CapabilitiesKnown = true
 	}
 	if info.ThinkingSupportKnown {
 		c.Cfg.ThinkingByModel[key] = info.SupportsThinking()
+		model.ThinkingSupportKnown = true
 	}
 	if info.ToolsSupportKnown {
 		c.Cfg.ToolsByModel[key] = info.SupportsTools()
+		model.ToolsSupportKnown = true
 	}
-	if role == config.RoleMain && info.ContextLength > 0 {
-		config.ApplyDetectedContextWindow(c.Cfg, info.ContextLength)
+	if info.ContextLength > 0 {
+		model.ContextLength = info.ContextLength
+		if role == config.RoleMain {
+			config.ApplyDetectedContextWindow(c.Cfg, info.ContextLength)
+		}
 	}
+	return model
 }
 
 func refreshToolsFlags(c *Ctx) {

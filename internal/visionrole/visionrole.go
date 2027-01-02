@@ -22,10 +22,23 @@ import (
 // Describer looks at image files with the model bound to the vision role.
 // A nil *Describer is safe to use: Enabled reports false.
 type Describer struct {
-	client    llm.Client
-	model     string
-	keepAlive int
-	cache     *vision.Cache
+	client        llm.Client
+	model         string
+	keepAlive     int
+	cache         *vision.Cache
+	mainModel     string
+	contextWindow int
+}
+
+// SetContextPolicy records the main chat model and window so the vision role
+// reuses the main KV cache when bound to the main model and uses stable
+// buckets otherwise.
+func (d *Describer) SetContextPolicy(mainModel string, contextWindow int) {
+	if d == nil {
+		return
+	}
+	d.mainModel = mainModel
+	d.contextWindow = contextWindow
 }
 
 // New returns a Describer for the given client and model, or nil when the
@@ -116,7 +129,15 @@ func (d *Describer) DescribePayload(ctx context.Context, payload, label, questio
 		// description.
 		Think:     llm.ThinkOff(),
 		KeepAlive: d.keepAlive,
-		Options:   llm.ChatOptions{Temperature: 0, NumPredict: sidecar.DescribeNumPredict},
+		Options: llm.ChatOptions{
+			Temperature: 0,
+			NumPredict:  sidecar.DescribeNumPredict,
+			NumCtx: llm.VisionNumCtxFor(
+				d.model, d.mainModel, d.contextWindow,
+				len(sidecar.VisualSystemFor(question))+len(question)+len(label)+16,
+				sidecar.DescribeNumPredict,
+			),
+		},
 	})
 	if err != nil {
 		return "", err

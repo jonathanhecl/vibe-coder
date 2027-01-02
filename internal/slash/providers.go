@@ -741,6 +741,11 @@ func resolveModelChoice(arg string, models []llm.Model) (llm.Model, bool) {
 	if idx, ok := parseModelChoiceIndex(arg, len(models)); ok {
 		return models[idx], true
 	}
+	for _, m := range models {
+		if strings.EqualFold(strings.TrimSpace(m.Name), arg) {
+			return m, true
+		}
+	}
 	if !allDigits(arg) && modelNameRe.MatchString(arg) {
 		return llm.Model{Name: arg}, true
 	}
@@ -777,6 +782,10 @@ func (c *Ctx) applyRoleModel(provider config.Provider, role config.Role, model l
 		fmt.Fprintln(c.Out, "Model name cannot be empty.")
 		return nil
 	}
+	// Probe capabilities BEFORE validating and binding: a model typed by name
+	// (or from a cached list entry without capabilities) must still be checked
+	// against /api/show before binding to vision, decision, or embedding.
+	model = probeCapabilities(c, provider, role, model)
 	status := config.CheckModelForRole(provider.Kind, role, model)
 	if status.Verdict == config.CapabilityUnsupported {
 		fmt.Fprintf(c.Out, "%s does not report the %q capability required by the %s role (%s). Nothing changed.\n",
@@ -787,9 +796,7 @@ func (c *Ctx) applyRoleModel(provider config.Provider, role config.Role, model l
 		fmt.Fprintf(c.Out, "Could not set the %s role: %v\n", role, err)
 		return nil
 	}
-	switch role {
-	case config.RoleMain, config.RoleSidecar:
-		probeCapabilities(c, provider, role, model)
+	if role == config.RoleMain || role == config.RoleSidecar {
 		refreshCapabilityFlags(c, role, name)
 	}
 	if role == config.RoleSidecar {

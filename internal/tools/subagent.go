@@ -270,58 +270,78 @@ func (t *SubAgentTool) runOneTurn(root context.Context, userPrompt string) (stri
 
 func (t *SubAgentTool) chat(ctx context.Context, messages []llm.Message, readOnly bool, chatTools []llm.ChatTool) (string, []subAgentCall, error) {
 	t.mu.RLock()
-	client := t.client
+	mainClient := t.client
 	fastClient := t.fastClient
 	fastModel := t.fastModel
 	t.mu.RUnlock()
-	model, numCtx, numPredict, temperature := subAgentChatSettings(t.cfg)
-	if readOnly && fastClient != nil && fastModel != "" {
-		client = fastClient
-		model = fastModel
+	mainModel, mainNumCtx, numPredict, temperature := subAgentChatSettings(t.cfg)
+	promptChars := 0
+	for _, m := range messages {
+		promptChars += len(m.Content)
 	}
-	if u, ok := client.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(model) {
-		chatTools = nil
-	}
-	stream, err := client.Chat(ctx, llm.ChatRequest{
-		Model:     model,
-		Messages:  messages,
-		Stream:    true,
-		Tools:     chatTools,
-		KeepAlive: t.cfg.KeepAliveFor(config.RoleMain),
-		Options: llm.ChatOptions{
-			NumCtx:      numCtx,
-			NumPredict:  numPredict,
-			Temperature: temperature,
-		},
-	})
-	if err != nil {
-		return "", nil, err
-	}
-	var b strings.Builder
-	var rawCalls []llm.MessageToolCall
-	for chunk := range stream {
-		if chunk.Err != nil {
-			return "", nil, chunk.Err
+
+	attempt := func(c llm.Client, model string, nctx, keepAlive int) (string, []subAgentCall, error) {
+		toolsForModel := chatTools
+		if u, ok := c.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(model) {
+			toolsForModel = nil
 		}
-		rawCalls = llm.MergeToolCalls(rawCalls, chunk.ToolCalls)
-		b.WriteString(chunk.Delta)
-		if chunk.Done {
-			break
+		stream, err := c.Chat(ctx, llm.ChatRequest{
+			Model:     model,
+			Messages:  messages,
+			Stream:    true,
+			Tools:     toolsForModel,
+			KeepAlive: keepAlive,
+			Options: llm.ChatOptions{
+				NumCtx:      nctx,
+				NumPredict:  numPredict,
+				Temperature: temperature,
+			},
+		})
+		if err != nil {
+			return "", nil, err
+		}
+		var b strings.Builder
+		var rawCalls []llm.MessageToolCall
+		for chunk := range stream {
+			if chunk.Err != nil {
+				return "", nil, chunk.Err
+			}
+			rawCalls = llm.MergeToolCalls(rawCalls, chunk.ToolCalls)
+			b.WriteString(chunk.Delta)
+			if chunk.Done {
+				break
+			}
+		}
+		var calls []subAgentCall
+		for _, rc := range rawCalls {
+			name := strings.TrimSpace(rc.Function.Name)
+			if name == "" {
+				continue
+			}
+			params := map[string]any{}
+			for k, v := range rc.Function.Arguments {
+				params[k] = v
+			}
+			calls = append(calls, subAgentCall{name: name, params: params})
+		}
+		return b.String(), calls, nil
+	}
+
+	usingFast := readOnly && fastClient != nil && fastModel != ""
+	if usingFast {
+		fastNumCtx := llm.StableNumCtxFor(promptChars, numPredict, llm.NumCtxCap(t.cfg.ContextWindow))
+		out, calls, err := attempt(fastClient, fastModel, fastNumCtx, t.cfg.KeepAliveFor(config.RoleRabbit))
+		if err == nil {
+			return out, calls, nil
+		}
+		// A failing fast/sidecar model (unreachable endpoint, missing model,
+		// runtime error) must not abort the read-only sub-agent when the main
+		// model can still answer.
+		if ctx.Err() != nil || mainClient == nil || (fastClient == mainClient && fastModel == mainModel) {
+			return "", nil, err
 		}
 	}
-	var calls []subAgentCall
-	for _, rc := range rawCalls {
-		name := strings.TrimSpace(rc.Function.Name)
-		if name == "" {
-			continue
-		}
-		params := map[string]any{}
-		for k, v := range rc.Function.Arguments {
-			params[k] = v
-		}
-		calls = append(calls, subAgentCall{name: name, params: params})
-	}
-	return b.String(), calls, nil
+	return attempt(mainClient, mainModel, mainNumCtx, t.cfg.KeepAliveFor(config.RoleMain))
 }
 
 func buildSubAgentChatTools(cfg *config.Config, allowed map[string]Tool) []llm.ChatTool {

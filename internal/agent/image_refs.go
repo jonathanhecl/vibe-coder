@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"strconv"
 	"strings"
 
@@ -38,59 +37,6 @@ func (a *Agent) encodeImageRef(ref vision.Ref) (payload, note string) {
 		return payload, ""
 	}
 	return a.encodeAttachedImage(ref.Path)
-}
-
-// describeImageRef returns a vision-role or sidecar description of ref. viaRole
-// selects the route; the caller already decided which one is active.
-func (a *Agent) describeImageRef(ctx context.Context, ref vision.Ref, viaRole bool) (string, string) {
-	if ref.ID == "" {
-		if viaRole {
-			return a.describeViaVisionRole(ctx, ref.Path)
-		}
-		return a.describeViaSidecar(ctx, ref.Path)
-	}
-	payload, ok := a.imagePayload(ref.ID)
-	if !ok {
-		return "", imageMemoryNote
-	}
-	key := "mem|" + ref.ID
-	if viaRole {
-		key = "visionrole|" + key
-	} else {
-		key = "desc|" + key
-	}
-	if cached, hit := a.descCache().Get(key); hit {
-		return cached, ""
-	}
-	// The payload is immutable per id, so the id alone is a complete cache key.
-	const label = "clipboard image"
-	var (
-		desc string
-		err  error
-	)
-	if viaRole {
-		a.mu.RLock()
-		v := a.visionRole
-		a.mu.RUnlock()
-		desc, err = v.DescribePayload(ctx, payload, label, "")
-	} else {
-		a.mu.RLock()
-		side := a.side
-		a.mu.RUnlock()
-		if side == nil || !side.Enabled() {
-			return "", "(image unavailable: sidecar is not enabled)"
-		}
-		desc, err = side.DescribePayload(ctx, payload, label, "")
-	}
-	if err != nil {
-		route := "sidecar vision"
-		if viaRole {
-			route = "vision role"
-		}
-		return "", "(" + route + " failed: " + shortVisionError(err) + ")"
-	}
-	a.descCache().Put(key, desc)
-	return desc, ""
 }
 
 // replaceAllRefs swaps every image marker in content for replacement.

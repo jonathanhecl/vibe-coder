@@ -175,6 +175,8 @@ func runMain() error {
 	sess.SetClient(client)
 	sess.SetSidecarClient(sideClient)
 	modelChecks := resolveVisionSupport(cfg, client, sideClient)
+	probeRoleVisionModels(cfg, client, sideClient)
+	fastVClient, fastVModel := fastVisionFor(cfg, client, sideClient)
 	ctxStore := contextfiles.NewStore()
 	preloadSessionContexts(cfg, ctxStore)
 	ui, err := tui.NewFromMode(cfg)
@@ -237,11 +239,12 @@ func runMain() error {
 	// One shared sidecar pool for the agent and the DescribeImage tool so
 	// vision second-opinions respect the same load controls as summaries.
 	sidePool := sidecar.New(cfg, sideClient)
+	sidePool.SetMainClient(client)
 	if cfg.DecisionInUse() {
 		sidePool.SetDecider(decider)
 	}
-	reg.Register(tools.NewDescribeImageTool(cfg, client, sidePool).SetVisionRole(visionRole))
-	reg.Register(tools.NewScreenshotTool(cfg, client, sidePool).SetVisionRole(visionRole))
+	reg.Register(tools.NewDescribeImageTool(cfg, client, sidePool).SetVisionRole(visionRole).SetFastVision(fastVClient, fastVModel))
+	reg.Register(tools.NewScreenshotTool(cfg, client, sidePool).SetVisionRole(visionRole).SetFastVision(fastVClient, fastVModel))
 	reg.Register(tools.NewSkillTool(cfg))
 
 	// Language servers are resolved once per session from the workspace markers
@@ -286,6 +289,7 @@ func runMain() error {
 	ag.SetContextStore(ctxStore)
 	ag.SetSidecar(sidePool)
 	ag.SetVisionRole(visionRole)
+	ag.SetRabbitVision(fastVClient, fastVModel)
 	ag.SetEmbeddingClient(embeddingClientFor(cfg, client, sideClient))
 	if lspMgr.Available() && cfg.LSP.Requested() && cfg.LSP.AfterEdit {
 		// The same manager behind the tool: an edit is checked automatically
@@ -565,7 +569,66 @@ func newVisionRole(cfg *config.Config, client, sideClient llm.Client) *visionrol
 	if vc == nil {
 		return nil
 	}
-	return visionrole.New(vc, cfg.RoleModelName(config.RoleVision), cfg.KeepAliveFor(config.RoleVision))
+	v := visionrole.New(vc, cfg.RoleModelName(config.RoleVision), cfg.KeepAliveFor(config.RoleVision))
+	if v != nil {
+		v.SetContextPolicy(cfg.Model, cfg.ContextWindow)
+	}
+	return v
+}
+
+// fastVisionFor returns the bound Rabbit/Fast client and model when that model
+// has verified vision capability, so it can serve as a last-resort eye for
+// text-only main and sidecar models.
+func fastVisionFor(cfg *config.Config, client, sideClient llm.Client) (llm.Client, string) {
+	if cfg == nil || !cfg.RoleInUse(config.RoleRabbit) {
+		return nil, ""
+	}
+	rc := rabbitClientFor(cfg, client, sideClient)
+	model := cfg.RoleModelName(config.RoleRabbit)
+	if rc == nil || model == "" || !cfg.ModelHasVision(model) {
+		return nil, ""
+	}
+	return rc, model
+}
+
+// probeRoleVisionModels fills VisionByModel for the bound vision and rabbit
+// models via /api/show when Tags did not already report their capabilities,
+// so fast-vision fallback only activates on verified vision models.
+func probeRoleVisionModels(cfg *config.Config, mainClient, sideClient llm.Client) {
+	if cfg == nil {
+		return
+	}
+	probeOne := func(model string, client llm.Client) {
+		model = strings.TrimSpace(model)
+		if model == "" || client == nil {
+			return
+		}
+		if _, known := llm.LookupVision(cfg.VisionByModel, model); known {
+			return
+		}
+		inspector, ok := client.(interface {
+			Show(context.Context, string) (llm.Model, error)
+		})
+		if !ok {
+			return
+		}
+		pctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		info, err := inspector.Show(pctx, model)
+		if err != nil || !info.CapabilitiesKnown {
+			return
+		}
+		if cfg.VisionByModel == nil {
+			cfg.VisionByModel = map[string]bool{}
+		}
+		cfg.VisionByModel[strings.ToLower(model)] = info.SupportsVision()
+	}
+	if cfg.RoleInUse(config.RoleVision) {
+		probeOne(cfg.RoleModelName(config.RoleVision), visionClientFor(cfg, mainClient, sideClient))
+	}
+	if cfg.RoleInUse(config.RoleRabbit) {
+		probeOne(cfg.RoleModelName(config.RoleRabbit), rabbitClientFor(cfg, mainClient, sideClient))
+	}
 }
 
 // visionClientFor returns the client the vision role should use: the main or

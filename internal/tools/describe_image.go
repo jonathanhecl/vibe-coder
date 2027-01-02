@@ -35,6 +35,13 @@ func (t *DescribeImageTool) SetVisionRole(d *visionrole.Describer) *DescribeImag
 	return t
 }
 
+// SetFastVision wires Rabbit/Fast as an additional vision fallback when its
+// model has verified vision capability.
+func (t *DescribeImageTool) SetFastVision(client llm.Client, model string) *DescribeImageTool {
+	t.router.setFastVision(client, model)
+	return t
+}
+
 // Rewire swaps the live vision-routing clients after a provider or role change.
 func (t *DescribeImageTool) Rewire(client llm.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
 	t.router.rewire(client, pool, visionRole)

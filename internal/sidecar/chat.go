@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/llm"
 )
 
@@ -22,37 +23,53 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 	}
 	defer func() { <-p.sem }()
 
-	callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
-	defer cancel()
+	messages := []llm.Message{
+		{Role: "system", Content: system},
+		{Role: "user", Content: user},
+	}
+	promptChars := len(system) + len(user)
+	// Keep num_ctx stable across sidecar calls: on an unbound sidecar that
+	// means the main model's exact window, so Ollama never reloads the runner
+	// between a sidecar call and main chat.
+	sideNumCtx := p.numCtxFor(promptChars, numPredict)
 
-	resp, err := p.client.ChatSync(callCtx, llm.ChatRequest{
-		Model: p.targetModel(),
-		Messages: []llm.Message{
-			{Role: "system", Content: system},
-			{Role: "user", Content: user},
-		},
-		// Thinking must be off, not merely omitted: Ollama enables it by default
-		// on capable models, and the reasoning would consume the small
-		// NumPredict budget, returning an empty Content for these short,
-		// structured sidecar tasks (summary bullets, path picks).
-		Think:     llm.ThinkOff(),
-		KeepAlive: p.cfg.KeepAliveFor(p.keepAliveRole()),
-		Options: llm.ChatOptions{
-			Temperature: 0,
-			NumPredict:  numPredict,
-			// Keep num_ctx stable across sidecar calls: on an unbound sidecar
-			// that means the main model's exact window, so Ollama never
-			// reloads the runner between a sidecar call and main chat.
-			NumCtx: p.numCtxFor(len(system)+len(user), numPredict),
-		},
-	})
-	if err != nil {
-		return "", err
+	// Thinking must be off, not merely omitted: Ollama enables it by default
+	// on capable models, and the reasoning would consume the small NumPredict
+	// budget, returning an empty Content for these short, structured tasks.
+	doCall := func(client llm.Client, model string, keepAlive, numCtx int) (string, error) {
+		callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
+		defer cancel()
+		resp, err := client.ChatSync(callCtx, llm.ChatRequest{
+			Model:     model,
+			Messages:  messages,
+			Think:     llm.ThinkOff(),
+			KeepAlive: keepAlive,
+			Options: llm.ChatOptions{
+				Temperature: 0,
+				NumPredict:  numPredict,
+				NumCtx:      numCtx,
+			},
+		})
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(resp.Content) == "" {
+			return "", errors.New("sidecar returned empty content")
+		}
+		return resp.Content, nil
 	}
-	if strings.TrimSpace(resp.Content) == "" {
-		return "", errors.New("sidecar returned empty content")
+
+	content, err := doCall(p.client, p.targetModel(), p.cfg.KeepAliveFor(p.keepAliveRole()), sideNumCtx)
+	if err != nil && p.mainClient != nil && !p.cfg.SidecarUsesMain() && ctx.Err() == nil {
+		mainNumCtx := p.cfg.ContextWindow
+		if mainNumCtx <= 0 {
+			mainNumCtx = llm.StableNumCtxFor(promptChars, numPredict, llm.NumCtxCap(0))
+		}
+		if fallback, ferr := doCall(p.mainClient, p.cfg.Model, p.cfg.KeepAliveFor(config.RoleMain), mainNumCtx); ferr == nil {
+			return fallback, nil
+		}
 	}
-	return resp.Content, nil
+	return content, err
 }
 
 // numCtxFor resolves a stable context window for a sidecar request. When the

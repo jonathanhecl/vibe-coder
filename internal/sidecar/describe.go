@@ -153,3 +153,47 @@ func (p *Pool) chatWithImages(ctx context.Context, system, question, label, payl
 	}
 	return answer, nil
 }
+
+// DescribeWithModel describes a base64-encoded image payload using an explicit
+// client, model, keep-alive, and context window. It is shared by vision routers
+// and agents when falling back to a non-sidecar model (such as Rabbit/Fast).
+func DescribeWithModel(ctx context.Context, client llm.Client, model string, keepAlive, numCtx int, payload, label, question string) (string, error) {
+	if client == nil || strings.TrimSpace(model) == "" {
+		return "", fmt.Errorf("vision model client is not configured")
+	}
+	if strings.TrimSpace(question) == "" {
+		question = DefaultDescribeQuestion
+	}
+	if label == "" {
+		label = "image"
+	}
+	system := VisualSystemFor(question)
+	promptChars := len(system) + len(question) + len(label) + 16
+	if numCtx <= 0 {
+		numCtx = llm.StableNumCtxFor(promptChars, DescribeNumPredict, llm.NumCtxCap(0))
+	}
+	callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
+	defer cancel()
+	resp, err := client.ChatSync(callCtx, llm.ChatRequest{
+		Model: model,
+		Messages: []llm.Message{
+			{Role: "system", Content: system},
+			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, label), Images: []string{payload}},
+		},
+		Think:     llm.ThinkOff(),
+		KeepAlive: keepAlive,
+		Options: llm.ChatOptions{
+			Temperature: 0,
+			NumPredict:  DescribeNumPredict,
+			NumCtx:      numCtx,
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	answer := ExtractAnswer(resp)
+	if answer == "" {
+		return "", fmt.Errorf("model %s returned empty description", model)
+	}
+	return answer, nil
+}

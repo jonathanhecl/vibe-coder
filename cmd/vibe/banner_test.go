@@ -48,7 +48,7 @@ func TestBannerRowsRoleWiring(t *testing.T) {
 		{"Main", "[ollama] llama3.2:3b"},
 		{"Sidecar", "[ollama] qwen3.5:4b"},
 		{"Rabbit/Fast", "Fallback to Sidecar  (set it with /setmodel rabbit MODEL)"},
-		{"Vision", "images go to main, then sidecar  (set it with /setmodel vision MODEL)"},
+		{"Vision", "images try vision binding, main/sidecar, then fast  (set it with /setmodel vision MODEL)"},
 		{"Embedding", "text-only retrieval (no encoder)  (set it with /setmodel embedding MODEL)"},
 		{"Thinking", "default"},
 	}

@@ -500,8 +500,12 @@ func TestFallbackRoleModelWalksSidecarThenMain(t *testing.T) {
 	if !ok || landed != RoleSidecar || provider != "groq" || model != "side-model" {
 		t.Fatalf("expected rabbit to land on the sidecar, got %q %q %q %v", provider, model, landed, ok)
 	}
-	if _, model, landed, ok := cfg.FallbackRoleModel(RoleDecision); !ok || landed != RoleSidecar || model != "side-model" {
-		t.Fatalf("expected decision to land on the sidecar, got %q %q %v", model, landed, ok)
+	if _, _, _, ok := cfg.FallbackRoleModel(RoleDecision); ok {
+		t.Fatal("expected decision to have no text fallback chain (decider requires a bound decision model/endpoint)")
+	}
+	cfg.ClearRole(RoleDecision)
+	if st := cfg.RoleStatus(RoleDecision); st.Fallback || st.Note != RoleBehaviorNote(RoleDecision) {
+		t.Fatalf("expected honest unbound decision note, got %+v", st)
 	}
 	// The sidecar itself degrades straight to main, never to itself.
 	if _, _, landed, ok := cfg.FallbackRoleModel(RoleSidecar); !ok || landed != RoleMain {

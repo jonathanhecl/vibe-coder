@@ -80,18 +80,20 @@ type Agent struct {
 	autoTest    *gitx.AutoTest
 	// diagnostics is the language server consulted after every successful edit.
 	// Nil (the default) disables the automatic diagnostics path.
-	diagnostics    diagnosticsSource
-	rag            ragProvider
-	paths          *pathMemory
-	side           *sidecar.Pool
-	visionRole     *visionrole.Describer
-	decider        decision.Decider
-	ctxStore       *contextfiles.Store
-	imgCache       *vision.Cache
-	lastImage      string // newest user-attached image path; guarded by mu
-	descCacheStore *vision.Cache
-	metrics        *metrics.Recorder
-	metricsSeq     int
+	diagnostics        diagnosticsSource
+	rag                ragProvider
+	paths              *pathMemory
+	side               *sidecar.Pool
+	visionRole         *visionrole.Describer
+	rabbitVisionClient llm.Client
+	rabbitVisionModel  string
+	decider            decision.Decider
+	ctxStore           *contextfiles.Store
+	imgCache           *vision.Cache
+	lastImage          string // newest user-attached image path; guarded by mu
+	descCacheStore     *vision.Cache
+	metrics            *metrics.Recorder
+	metricsSeq         int
 	// busyRetryFirst/busyRetryNext override how long chatOnce waits before
 	// retrying a model that reports it is busy (zero uses the defaults: 30s
 	// then 60s). Tests shorten them so the retry path runs without real sleeps.
@@ -296,6 +298,29 @@ func (a *Agent) SetVisionRole(d *visionrole.Describer) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.visionRole = d
+}
+
+// SetRabbitVision wires a vision-capable Rabbit/Fast model as a fallback eye
+// when the vision role, main model, and sidecar cannot describe an image.
+func (a *Agent) SetRabbitVision(c llm.Client, model string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.rabbitVisionClient = c
+	a.rabbitVisionModel = strings.TrimSpace(model)
+}
+
+func (a *Agent) rabbitVisionSnapshot() (llm.Client, string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.rabbitVisionClient, a.rabbitVisionModel
+}
+
+func (a *Agent) rabbitVisionMaySee() bool {
+	if a.cfg == nil {
+		return false
+	}
+	c, model := a.rabbitVisionSnapshot()
+	return c != nil && model != "" && a.cfg.ModelHasVision(model)
 }
 
 func (a *Agent) SetRAG(r ragProvider) {

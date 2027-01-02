@@ -423,7 +423,7 @@ Model keys and overrides:
 - Config file key: `ASSISTED_YES=true|false`
 - Config file key: `THINK=off|low|medium|high|max`
 - Config file key: `PROVIDER_<NAME>_ENDPOINT=<url>`, `PROVIDER_<NAME>_KIND=ollama|openai`, `PROVIDER_<NAME>_API_KEY=<token>` — named provider registry (see [Providers & roles](#providers--roles))
-- Config file key: `ROLE_<ROLE>_PROVIDER=<name>`, `ROLE_<ROLE>_MODEL=<model-name>` with `<ROLE>` in `MAIN|SIDECAR|DECISION|EMBEDDING|VISION` — role bindings
+- Config file key: `ROLE_<ROLE>_PROVIDER=<name>`, `ROLE_<ROLE>_MODEL=<model-name>` with `<ROLE>` in `MAIN|SIDECAR|DECISION|EMBEDDING|VISION|RABBIT` — role bindings
 - Config file key: `KEEP_ALIVE_MAIN=<seconds>`, `KEEP_ALIVE_WORKER=<seconds>` — how long a role's model stays loaded after a request: `-1` pins it forever, `0` uses the provider default, `N>0` unloads it after `N` idle seconds (defaults: main `-1`, workers `300`)
 - Environment: `VIBE_CODER_MODEL=<model-name>`
 - Environment: `VIBE_CODER_UI=tui|cli`
@@ -507,12 +507,19 @@ is an optional faster model used for read-only retrieval work such as
 tools and a tighter turn/byte budget, then hands the summary back to the
 main model.
 
-If the rabbit role is unset, or its provider is unreachable, retrieval falls
-back to the sidecar and then to the main model. With both rabbit and sidecar
-unbound (`/setmodel rabbit off` and `/setmodel sidecar off`), retrieval and
-sidecar work both run on the main model. Pick something small and
-fast (the tested target is `lfm2.5-8b-a1b-uncensored` style models);
-rabbit is best-effort and falls back rather than failing the task.
+If the rabbit role is unset, retrieval falls back to the sidecar (skipped
+when `/sidecar off` or `SIDECAR_SKIP_SESSION` is active) and then to the main
+model. With both rabbit and sidecar unbound (`/setmodel rabbit off` and
+`/setmodel sidecar off`), retrieval and sidecar work both run on the main
+model. At runtime, a read-only `SubAgent` call on rabbit that fails falls back
+once to the main model (with main's `num_ctx` and `keep_alive`); on rabbit it
+uses rabbit's worker `keep_alive` and a bucketed `num_ctx` rather than main's
+full context window. When main and sidecar both lack vision, a bound rabbit
+model whose `vision` capability is verified (via `/api/show` or `/tags`) also
+acts as the last-resort vision describer for `Read`/`DescribeImage`/`Screenshot`;
+rabbit is never guessed to have vision when unbound or unverified. Pick
+something small and fast (the tested target is `lfm2.5-8b-a1b-uncensored`
+style models); rabbit is best-effort and falls back rather than failing the task.
 
 ### Decision model
 
@@ -533,7 +540,7 @@ You can test the configured decision model inside the interactive session with `
 
 #### Decision workflows powered by the decision model
 
-When configured, the decision model acts as a fast, discrete decision engine for key agent operations:
+When configured, the decision model acts as a fast, discrete decision engine for key agent operations (it never silently runs on sidecar or main chat models when unbound: `/status` reports `disabled until bound to a decision-capable model`):
 1. **Assisted command execution mode (`--assisted-yes`, `/yes assisted`, `/decision assisted on`)**:
    Instead of either prompting on every action or blindly auto-approving everything, the decision model reviews every action that would otherwise prompt — shell commands, network tool calls (`WebSearch`/`WebFetch`/`HTTPRequest`), file mutations (`Write`/`Edit`/`GitUndo`), and unknown/MCP tools. Safe actions are auto-approved; destructive or risky ones prompt the user. Mandatory shell confirmations (`sudo`, `rm -rf /`, …) and persistent denials still apply.
    - **Review notices**: The terminal always reports what assisted mode did, so a permission prompt is never a mystery: `✓ <tool> approved by the decision model (assisted mode) (<latency>)` when approved; `⚠ <tool> flagged as risky by the decision model (<latency>) · asking for permission` when the model rejected it; `⚠ <tool> cannot be classified by the decision model · asking for permission`; and `⚠ decision model unavailable · assisted mode disabled · asking for permission` when the model is missing or errors.
@@ -943,7 +950,7 @@ Roles and the capability each one requires:
 
 Model validation uses the model's capability tag for Ollama models. For other providers the tag is trusted and shown as **unverified**, because the provider cannot report capabilities. At startup the models are re-checked and the result is reported.
 
-**Vision without a vision role:** when no model is bound to `vision`, images are routed automatically: the `main` model describes them when it can see, otherwise the `sidecar` when it can, and when neither can the request is answered with an honest note instead of guessing. Bind `/setmodel vision <number|name>` to make a specific model the eyes.
+**Vision without a vision role:** when no model is bound to `vision`, images are routed automatically: `sidecar` when enabled and vision-capable, then `main` when it can see, and finally a bound `rabbit` (`fast`) model only when its `vision` capability is verified. A candidate that fails at runtime falls through to the next one; only when no candidate can see does the request get an honest note instead of guessing. Bind `/setmodel vision <number|name>` to make a specific model the eyes (checked first in every case).
 
 **One client per provider:** when `main` and `sidecar` share a provider, a single client is reused instead of one per role.
 
@@ -1093,9 +1100,11 @@ Checkpoint creation rejects paths outside the repository, Git metadata, symlink 
 capability (`/api/tags`) and tells the agent about it in the system prompt,
 so it knows whether attached images actually reach it. `/status` and the
 startup banner mark the model with the `vision` tag, and `/setmodel` re-checks
-on every switch. The intro only lists a `Vision` bullet when it adds something:
-binding the vision role always shows it, while an unset one disappears once the
-`main` or `sidecar` model can already see images.
+on every switch (and probes `/api/show` before binding any role model to
+`vision`, rejecting models that only report text capabilities). The intro
+only lists a `Vision` bullet when it adds something: binding the vision role
+always shows it, while an unset one disappears once the `main`, `sidecar`, or
+a vision-verified `rabbit` model can already see images.
 
 With a vision-capable model (e.g. `llava`, `qwen2-vl`, `moondream`), ask
 about pictures directly — `Read` on an image file attaches it:
@@ -1107,14 +1116,18 @@ about pictures directly — `Read` on an image file attaches it:
 
 ### Borrowed vision (main model without vision)
 
-When the main model cannot see but the sidecar can, `Read` images still
-work: each picture arrives as a sidecar-generated textual description
-(`Vision: via SIDECAR` in the system prompt). The main model works with
-that description as its borrowed eyes.
+When the main model cannot see, vibe resolves each image through one shared
+vision fallback chain: **bound `vision` role → `sidecar` (when sidecar is
+enabled and can see) → `main` (when it can see) → `fast`/`rabbit` (only when
+explicitly bound and vision-verified)**. `DescribeImage` and `Screenshot`
+try candidates in that order until one returns a non-empty description; if
+main sees natively, outgoing user images also attach directly. A model that
+errors at runtime falls through to the next candidate instead of failing the
+whole image, and `/sidecar off` is respected (sidecar vision is skipped).
+Vision descriptions are cached per model and per file/image revision.
 
 For a closer look, a second opinion, or a follow-up about specific
-details, the model can call `DescribeImage` with a question — answered by
-the sidecar when it sees, otherwise by the main model itself:
+details, the model can call `DescribeImage` with a question:
 
 ```bash
 ./vibe --model qwen3.5:9b --sidecar moondream

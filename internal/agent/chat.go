@@ -262,6 +262,13 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 		}
 	}
 	sideTools := a.chatToolsForModel(sideClient, sideModel)
+	promptChars := 0
+	for _, m := range messages {
+		promptChars += len(m.Content)
+	}
+	// The dedicated sidecar model has its own context window; forcing the
+	// main model's num_ctx can overflow it and trigger runner reallocation.
+	sideNumCtx := llm.StableNumCtxFor(promptChars, a.cfg.MaxTokens, llm.NumCtxCap(a.cfg.ContextWindow))
 	stream, err := sideClient.Chat(ctx, llm.ChatRequest{
 		Model:     sideModel,
 		Messages:  messages,
@@ -270,7 +277,7 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 		Tools:     sideTools,
 		KeepAlive: a.cfg.KeepAliveFor(config.RoleSidecar),
 		Options: llm.ChatOptions{
-			NumCtx:      a.cfg.ContextWindow,
+			NumCtx:      sideNumCtx,
 			NumPredict:  a.cfg.MaxTokens,
 			Temperature: a.cfg.Temperature,
 		},

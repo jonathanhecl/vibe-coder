@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -25,13 +26,17 @@ type visionInput struct {
 // visionRouter shares the vision call routing between DescribeImage (file
 // inputs) and Screenshot (in-memory inputs). Order: a model bound to the
 // vision role answers first; then the sidecar when it may see, so the main
-// model stays focused; then the main model itself; otherwise a clear error.
+// model stays focused; then the main model itself; then a Rabbit/Fast model
+// with verified vision capability. Every stage falls through to the next on
+// runtime failure instead of stopping at the first error.
 type visionRouter struct {
 	mu         sync.RWMutex
 	cfg        *config.Config
 	client     llm.Client
 	pool       *sidecar.Pool
 	visionRole *visionrole.Describer
+	fastClient llm.Client
+	fastModel  string
 }
 
 func (r *visionRouter) rewire(client llm.Client, pool *sidecar.Pool, visionRole *visionrole.Describer) {
@@ -48,60 +53,89 @@ func (r *visionRouter) setVisionRole(d *visionrole.Describer) {
 	r.mu.Unlock()
 }
 
-func (r *visionRouter) snapshot() (llm.Client, *sidecar.Pool, *visionrole.Describer) {
-	r.mu.RLock()
-	client, pool, vr := r.client, r.pool, r.visionRole
-	r.mu.RUnlock()
-	return client, pool, vr
+func (r *visionRouter) setFastVision(c llm.Client, model string) {
+	r.mu.Lock()
+	r.fastClient = c
+	r.fastModel = strings.TrimSpace(model)
+	r.mu.Unlock()
 }
 
-// ask routes the image through the first capable model and returns the
-// answering model's name with its answer.
+func (r *visionRouter) snapshot() (llm.Client, *sidecar.Pool, *visionrole.Describer, llm.Client, string) {
+	r.mu.RLock()
+	client, pool, vr, fc, fm := r.client, r.pool, r.visionRole, r.fastClient, r.fastModel
+	r.mu.RUnlock()
+	return client, pool, vr, fc, fm
+}
+
+// ask routes the image through the first capable model that actually succeeds
+// and returns the answering model's name with its answer.
 func (r *visionRouter) ask(ctx context.Context, in visionInput, question string) (string, string, error) {
 	if strings.TrimSpace(question) == "" {
 		question = sidecar.DefaultDescribeQuestion
 	}
-	client, pool, vr := r.snapshot()
+	client, pool, vr, fastClient, fastModel := r.snapshot()
+
+	var sources []vision.ChainSource
 	if vr.Enabled() {
-		name := vr.Model()
-		desc, err := describeWithRole(ctx, vr, in, question)
-		if err == nil {
-			return name, desc, nil
-		}
-		if r.mainMaySeeClient(client) {
-			descMain, errMain := r.describeWithMainClient(ctx, client, in, question)
-			if errMain == nil {
-				return r.cfg.Model, descMain, nil
-			}
-			return "", "", fmt.Errorf("vision role (%s) failed: %v, and main model fallback failed: %v", name, err, errMain)
-		}
-		return "", "", fmt.Errorf("vision role (%s) failed: %v", name, err)
+		sources = append(sources, vision.ChainSource{
+			Name: vr.Model(),
+			Describe: func(c context.Context, q string) (string, error) {
+				return describeWithRole(c, vr, in, question)
+			},
+		})
 	}
 	if r.sidecarMaySeePool(pool) {
-		desc, err := describeWithSidecar(ctx, pool, in, question)
-		if err == nil {
-			return r.cfg.SidecarTargetModel(), desc, nil
-		}
-		if r.mainMaySeeClient(client) {
-			descMain, errMain := r.describeWithMainClient(ctx, client, in, question)
-			if errMain == nil {
-				return r.cfg.Model, descMain, nil
-			}
-			return "", "", fmt.Errorf("sidecar vision failed (%v), and main model fallback failed: %v", err, errMain)
-		}
-		return "", "", fmt.Errorf("sidecar vision failed: %v", err)
+		sources = append(sources, vision.ChainSource{
+			Name: r.cfg.SidecarTargetModel(),
+			Describe: func(c context.Context, q string) (string, error) {
+				return describeWithSidecar(c, pool, in, question)
+			},
+		})
 	}
 	if r.mainMaySeeClient(client) {
-		desc, err := r.describeWithMainClient(ctx, client, in, question)
-		if err != nil {
-			return "", "", fmt.Errorf("vision failed: %v", err)
+		sources = append(sources, vision.ChainSource{
+			Name: r.cfg.Model,
+			Describe: func(c context.Context, q string) (string, error) {
+				return r.describeWithMainClient(c, client, in, question)
+			},
+		})
+	}
+	if r.fastMaySee(fastClient, fastModel) {
+		sources = append(sources, vision.ChainSource{
+			Name: fastModel,
+			Describe: func(c context.Context, q string) (string, error) {
+				payload := in.payload
+				if in.path != "" {
+					encoded, err := vision.EncodeFile(in.path)
+					if err != nil {
+						return "", err
+					}
+					payload = encoded
+				}
+				label := in.label
+				if label == "" && in.path != "" {
+					label = filepath.Base(in.path)
+				}
+				numCtx := llm.VisionNumCtxFor(fastModel, r.cfg.Model, r.cfg.ContextWindow, 4096, sidecar.DescribeNumPredict)
+				return sidecar.DescribeWithModel(c, fastClient, fastModel, r.cfg.KeepAliveFor(config.RoleRabbit), numCtx, payload, label, question)
+			},
+		})
+	}
+
+	if len(sources) == 0 {
+		if r.cfg.SidecarUsesMain() {
+			return "", "", fmt.Errorf("the main model (%s) has no vision capability; bind a vision model with /setmodel vision <number|name>", r.cfg.Model)
 		}
-		return r.cfg.Model, desc, nil
+		return "", "", fmt.Errorf("neither the main model (%s) nor the sidecar (%s) has vision capability; bind one with /setmodel vision <number|name>", r.cfg.Model, r.cfg.SidecarTargetModel())
 	}
-	if r.cfg.SidecarUsesMain() {
-		return "", "", fmt.Errorf("the main model (%s) has no vision capability; bind a vision model with /setmodel vision <number|name>", r.cfg.Model)
+	name, desc, err := vision.RunChain(ctx, question, sources)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		return "", "", fmt.Errorf("vision routing failed: %v; bind a working vision model with /setmodel vision <number|name>", err)
 	}
-	return "", "", fmt.Errorf("neither the main model (%s) nor the sidecar (%s) has vision capability; bind one with /setmodel vision <number|name>", r.cfg.Model, r.cfg.SidecarTargetModel())
+	return name, desc, nil
 }
 
 func describeWithRole(ctx context.Context, vr *visionrole.Describer, in visionInput, question string) (string, error) {
@@ -134,16 +168,29 @@ func (r *visionRouter) mainMaySeeClient(client llm.Client) bool {
 	return r.cfg.VisionAvailable || !r.cfg.VisionKnown
 }
 
-// describeWithMainClient is the fallback when the sidecar cannot see: the main
-// model looks itself. Timeouts mirror the sidecar call budget.
+// fastMaySee reports whether Rabbit/Fast can be used as a vision fallback:
+// only when explicitly wired and its vision capability is verified.
+func (r *visionRouter) fastMaySee(client llm.Client, model string) bool {
+	if r == nil || r.cfg == nil || client == nil || strings.TrimSpace(model) == "" {
+		return false
+	}
+	return r.cfg.ModelHasVision(model)
+}
+
+// describeWithMainClient is the main-model route: the main model looks itself.
+// It uses the main model's exact num_ctx so Ollama reuses the warm KV cache.
 func (r *visionRouter) describeWithMainClient(ctx context.Context, client llm.Client, in visionInput, question string) (string, error) {
 	payload := in.payload
+	label := in.label
 	if in.path != "" {
 		encoded, err := vision.EncodeFile(in.path)
 		if err != nil {
 			return "", err
 		}
 		payload = encoded
+		if label == "" {
+			label = filepath.Base(in.path)
+		}
 	}
 	callCtx, cancel := context.WithTimeout(ctx, sidecar.CallTimeout)
 	defer cancel()
@@ -151,7 +198,7 @@ func (r *visionRouter) describeWithMainClient(ctx context.Context, client llm.Cl
 		Model: r.cfg.Model,
 		Messages: []llm.Message{
 			{Role: "system", Content: sidecar.VisualSystemFor(question)},
-			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, in.label), Images: []string{payload}},
+			{Role: "user", Content: fmt.Sprintf("%s\n\n[image: %s]", question, label), Images: []string{payload}},
 		},
 		// Thinking must be off, not merely omitted: Ollama enables it by default
 		// on capable models. OpenAI-compatible servers ignore this flag, so the
@@ -159,7 +206,15 @@ func (r *visionRouter) describeWithMainClient(ctx context.Context, client llm.Cl
 		// reasoning output when Content comes back empty.
 		Think:     llm.ThinkOff(),
 		KeepAlive: r.cfg.KeepAliveFor(config.RoleMain),
-		Options:   llm.ChatOptions{Temperature: 0, NumPredict: sidecar.DescribeNumPredict},
+		Options: llm.ChatOptions{
+			Temperature: 0,
+			NumPredict:  sidecar.DescribeNumPredict,
+			NumCtx: llm.VisionNumCtxFor(
+				r.cfg.Model, r.cfg.Model, r.cfg.ContextWindow,
+				len(sidecar.VisualSystemFor(question))+len(question)+len(label)+16,
+				sidecar.DescribeNumPredict,
+			),
+		},
 	})
 	if err != nil {
 		return "", err
