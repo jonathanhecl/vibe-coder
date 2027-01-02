@@ -103,7 +103,12 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 	if name == "" {
 		return model
 	}
-	key := strings.ToLower(name)
+	scope := strings.TrimSpace(provider.Endpoint)
+	if scope == "" {
+		if p, ok := c.Cfg.Provider(provider.Name); ok {
+			scope = strings.TrimSpace(p.Endpoint)
+		}
+	}
 	if c.Cfg.VisionByModel == nil {
 		c.Cfg.VisionByModel = map[string]bool{}
 	}
@@ -114,13 +119,13 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 		c.Cfg.ToolsByModel = map[string]bool{}
 	}
 	if model.CapabilitiesKnown {
-		c.Cfg.VisionByModel[key] = model.SupportsVision()
+		config.StoreCapabilityCache(c.Cfg.VisionByModel, scope, name, model.SupportsVision())
 	}
 	if model.ThinkingSupportKnown {
-		c.Cfg.ThinkingByModel[key] = model.SupportsThinking()
+		config.StoreCapabilityCache(c.Cfg.ThinkingByModel, scope, name, model.SupportsThinking())
 	}
 	if model.ToolsSupportKnown {
-		c.Cfg.ToolsByModel[key] = model.SupportsTools()
+		config.StoreCapabilityCache(c.Cfg.ToolsByModel, scope, name, model.SupportsTools())
 	}
 
 	type modelInspector interface {
@@ -148,16 +153,16 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 		return model
 	}
 	if info.CapabilitiesKnown {
-		c.Cfg.VisionByModel[key] = info.SupportsVision()
+		config.StoreCapabilityCache(c.Cfg.VisionByModel, scope, name, info.SupportsVision())
 		model.Capabilities = info.Capabilities
 		model.CapabilitiesKnown = true
 	}
 	if info.ThinkingSupportKnown {
-		c.Cfg.ThinkingByModel[key] = info.SupportsThinking()
+		config.StoreCapabilityCache(c.Cfg.ThinkingByModel, scope, name, info.SupportsThinking())
 		model.ThinkingSupportKnown = true
 	}
 	if info.ToolsSupportKnown {
-		c.Cfg.ToolsByModel[key] = info.SupportsTools()
+		config.StoreCapabilityCache(c.Cfg.ToolsByModel, scope, name, info.SupportsTools())
 		model.ToolsSupportKnown = true
 	}
 	if info.ContextLength > 0 {
@@ -170,7 +175,7 @@ func probeCapabilities(c *Ctx, provider config.Provider, role config.Role, model
 }
 
 func refreshToolsFlags(c *Ctx) {
-	supported, known := llm.LookupVision(c.Cfg.ToolsByModel, c.Cfg.Model)
+	supported, known := c.Cfg.CapabilityForRole(config.RoleMain, c.Cfg.ToolsByModel, c.Cfg.Model)
 	c.Cfg.ToolsSupported, c.Cfg.ToolsKnown = supported, known
 }
 

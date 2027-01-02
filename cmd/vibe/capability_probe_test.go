@@ -108,7 +108,7 @@ func TestVisionOnlyOpenAIMetadataDoesNotDisableTools(t *testing.T) {
 	if cfg.ToolsKnown || cfg.ToolsSupported {
 		t.Fatalf("vision metadata must not mark tools as known-unsupported, got known=%t supported=%t", cfg.ToolsKnown, cfg.ToolsSupported)
 	}
-	if _, recorded := cfg.ToolsByModel["local-coder-vision"]; recorded {
+	if len(cfg.ToolsByModel) != 0 {
 		t.Fatalf("must not record a false tool-support verdict: %v", cfg.ToolsByModel)
 	}
 }

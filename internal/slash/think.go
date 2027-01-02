@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -62,7 +63,7 @@ func thinkCapabilitySuffix(c *Ctx) string {
 // refreshThinkingFlags re-resolves the thinking capability after a model or
 // level change, using the cached Tags map.
 func refreshThinkingFlags(c *Ctx) {
-	supported, known := llm.LookupVision(c.Cfg.ThinkingByModel, c.Cfg.Model)
+	supported, known := c.Cfg.CapabilityForRole(config.RoleMain, c.Cfg.ThinkingByModel, c.Cfg.Model)
 	c.Cfg.ThinkingSupported = supported
 	c.Cfg.ThinkingKnown = known
 }

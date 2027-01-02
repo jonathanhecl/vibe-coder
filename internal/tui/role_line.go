@@ -99,7 +99,7 @@ func visionCovered(cfg *config.Config) bool {
 		return false
 	}
 	for _, role := range []config.Role{config.RoleMain, config.RoleSidecar, config.RoleRabbit} {
-		if status := cfg.RoleStatus(role); status.Bound && cfg.ModelHasVision(status.Model) {
+		if status := cfg.RoleStatus(role); status.Bound && cfg.ModelHasVisionForRole(role, status.Model) {
 			return true
 		}
 	}
@@ -119,7 +119,7 @@ func roleRow(cfg *config.Config, role config.Role) Row {
 	row.Render = func(st Style) string { return st.RoleValue(status) }
 
 	// A bound model that can see images carries the same tag as /providers.
-	if status.Bound && cfg.ModelHasVision(status.Model) {
+	if status.Bound && cfg.ModelHasVisionForRole(role, status.Model) {
 		base := row.Render
 		row.Plain += "  " + config.CapabilityVision
 		row.Render = func(st Style) string {

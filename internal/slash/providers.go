@@ -41,7 +41,7 @@ func coloredCapabilityTags(st tui.Style, tags []string) []string {
 // capabilityTagsFor reports the capability tags to show for one model. It
 // prefers what the provider reports and falls back to the capability maps
 // cached at startup, so the list keeps its meaning when a live call fails.
-func capabilityTagsFor(m llm.Model, cfg *config.Config) []string {
+func capabilityTagsFor(m llm.Model, cfg *config.Config, scope string) []string {
 	reported := map[string]bool{}
 	known := m.CapabilitiesKnown
 	for _, capability := range m.Capabilities {
@@ -61,7 +61,7 @@ func capabilityTagsFor(m llm.Model, cfg *config.Config) []string {
 			{cfg.VisionByModel, config.CapabilityVision},
 			{cfg.ThinkingByModel, config.CapabilityThinking},
 		} {
-			if value, ok := llm.LookupVision(entry.cache, m.Name); ok {
+			if value, ok := config.LookupCapabilityCache(entry.cache, scope, m.Name); ok {
 				reported[entry.tag] = value
 				known = true
 			}
@@ -728,7 +728,7 @@ func (c *Ctx) printModelSection(provider config.Provider, models []llm.Model, er
 			return ""
 		}
 		return "(" + strings.Join(roles, " · ") + ")"
-	})
+	}, provider.Endpoint)
 }
 
 // resolveModelChoice maps a numbered or named argument to a model. A number out
@@ -764,7 +764,7 @@ func isClearChoice(arg string) bool {
 // refreshCapabilityFlags re-reads the cached capability maps for the role that
 // just changed, so the reported flags match the new model.
 func refreshCapabilityFlags(c *Ctx, role config.Role, name string) {
-	available, known := llm.LookupVision(c.Cfg.VisionByModel, name)
+	available, known := c.Cfg.CapabilityForRole(role, c.Cfg.VisionByModel, name)
 	switch role {
 	case config.RoleMain:
 		c.Cfg.VisionAvailable, c.Cfg.VisionKnown = available, known
@@ -838,7 +838,7 @@ func (c *Ctx) pickProviderModelForRole(ctx context.Context, provider config.Prov
 		default:
 			return ""
 		}
-	})
+	}, provider.Endpoint)
 	if c.Prompter == nil {
 		fmt.Fprintf(c.Out, "Use /setmodel %s %s <name> to set it.\n", provider.Name, role)
 		return nil

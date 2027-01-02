@@ -99,7 +99,7 @@ func (c *Config) ModelHasVision(modelName string) bool {
 	if modelName == "" {
 		return false
 	}
-	if vision, known := llm.LookupVision(c.VisionByModel, modelName); known && vision {
+	if vision, known := c.CapabilityForModel(c.VisionByModel, modelName); known && vision {
 		return true
 	}
 	if c.VisionKnown && c.VisionAvailable && strings.EqualFold(strings.TrimSpace(c.Model), modelName) {

@@ -256,10 +256,8 @@ func (a *Agent) trySidecarAsMain(rootCtx context.Context) (string, []ToolCall, e
 	a.pauseVMemWorker()
 	sideModel := a.cfg.SidecarTargetModel()
 	thinkKnown, thinkSupported := false, false
-	if a.cfg.ThinkingByModel != nil {
-		if supported, known := llm.LookupVision(a.cfg.ThinkingByModel, sideModel); known {
-			thinkKnown, thinkSupported = true, supported
-		}
+	if supported, known := a.cfg.CapabilityForModel(a.cfg.ThinkingByModel, sideModel); known {
+		thinkKnown, thinkSupported = true, supported
 	}
 	sideTools := a.chatToolsForModel(sideClient, sideModel)
 	promptChars := 0
@@ -323,8 +321,8 @@ func (a *Agent) chatToolsForModel(cli llm.Client, model string) []llm.ChatTool {
 	if u, ok := cli.(llm.ToolSupportChecker); ok && u.ToolsUnsupported(model) {
 		return nil
 	}
-	if a.cfg != nil && a.cfg.ToolsByModel != nil && strings.TrimSpace(model) != "" {
-		if supported, known := llm.LookupVision(a.cfg.ToolsByModel, model); known && !supported {
+	if a.cfg != nil && strings.TrimSpace(model) != "" {
+		if supported, known := a.cfg.CapabilityForModel(a.cfg.ToolsByModel, model); known && !supported {
 			return nil
 		}
 	}

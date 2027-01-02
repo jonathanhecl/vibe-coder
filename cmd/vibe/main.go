@@ -585,7 +585,7 @@ func fastVisionFor(cfg *config.Config, client, sideClient llm.Client) (llm.Clien
 	}
 	rc := rabbitClientFor(cfg, client, sideClient)
 	model := cfg.RoleModelName(config.RoleRabbit)
-	if rc == nil || model == "" || !cfg.ModelHasVision(model) {
+	if rc == nil || model == "" || !cfg.ModelHasVisionForRole(config.RoleRabbit, model) {
 		return nil, ""
 	}
 	return rc, model
@@ -598,12 +598,13 @@ func probeRoleVisionModels(cfg *config.Config, mainClient, sideClient llm.Client
 	if cfg == nil {
 		return
 	}
-	probeOne := func(model string, client llm.Client) {
+	probeOne := func(model string, client llm.Client, role config.Role) {
 		model = strings.TrimSpace(model)
 		if model == "" || client == nil {
 			return
 		}
-		if _, known := llm.LookupVision(cfg.VisionByModel, model); known {
+		scope := cfg.RoleEndpointScope(role)
+		if _, known := config.LookupCapabilityCache(cfg.VisionByModel, scope, model); known {
 			return
 		}
 		inspector, ok := client.(interface {
@@ -621,13 +622,13 @@ func probeRoleVisionModels(cfg *config.Config, mainClient, sideClient llm.Client
 		if cfg.VisionByModel == nil {
 			cfg.VisionByModel = map[string]bool{}
 		}
-		cfg.VisionByModel[strings.ToLower(model)] = info.SupportsVision()
+		config.StoreCapabilityCache(cfg.VisionByModel, scope, model, info.SupportsVision())
 	}
 	if cfg.RoleInUse(config.RoleVision) {
-		probeOne(cfg.RoleModelName(config.RoleVision), visionClientFor(cfg, mainClient, sideClient))
+		probeOne(cfg.RoleModelName(config.RoleVision), visionClientFor(cfg, mainClient, sideClient), config.RoleVision)
 	}
 	if cfg.RoleInUse(config.RoleRabbit) {
-		probeOne(cfg.RoleModelName(config.RoleRabbit), rabbitClientFor(cfg, mainClient, sideClient))
+		probeOne(cfg.RoleModelName(config.RoleRabbit), rabbitClientFor(cfg, mainClient, sideClient), config.RoleRabbit)
 	}
 }
 
@@ -757,6 +758,8 @@ func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ..
 	if cfg.ToolsByModel == nil {
 		cfg.ToolsByModel = make(map[string]bool)
 	}
+	mainScope := cfg.RoleEndpointScope(config.RoleMain)
+	sideScope := cfg.RoleEndpointScope(config.RoleSidecar)
 	models, err := tags(client)
 	if err != nil {
 		logger.Infof("Vision detection skipped for main client (tags failed): %v", err)
@@ -772,16 +775,16 @@ func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ..
 			// thinking; silence there must stay unknown so native tool calling
 			// keeps working.
 			if m.CapabilitiesKnown {
-				cfg.VisionByModel[name] = m.SupportsVision()
+				config.StoreCapabilityCache(cfg.VisionByModel, mainScope, name, m.SupportsVision())
 			}
 			if m.ThinkingSupportKnown {
-				cfg.ThinkingByModel[name] = m.SupportsThinking()
+				config.StoreCapabilityCache(cfg.ThinkingByModel, mainScope, name, m.SupportsThinking())
 			}
 			if m.ToolsSupportKnown {
-				cfg.ToolsByModel[name] = m.SupportsTools()
+				config.StoreCapabilityCache(cfg.ToolsByModel, mainScope, name, m.SupportsTools())
 			}
 		}
-		probeModelCapabilities(ctx, cfg, client, models)
+		probeModelCapabilities(ctx, cfg, client, mainScope, []string{cfg.Model, cfg.SidecarModel}, cfg.Model)
 	}
 	for _, extra := range extraClients {
 		if extra == nil || extra == client || strings.TrimSpace(cfg.SidecarModel) == "" {
@@ -794,16 +797,19 @@ func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ..
 					continue
 				}
 				if m.CapabilitiesKnown {
-					cfg.VisionByModel[name] = m.SupportsVision()
+					config.StoreCapabilityCache(cfg.VisionByModel, sideScope, name, m.SupportsVision())
 				}
 				if m.ThinkingSupportKnown {
-					cfg.ThinkingByModel[name] = m.SupportsThinking()
+					config.StoreCapabilityCache(cfg.ThinkingByModel, sideScope, name, m.SupportsThinking())
 				}
 				if m.ToolsSupportKnown {
-					cfg.ToolsByModel[name] = m.SupportsTools()
+					config.StoreCapabilityCache(cfg.ToolsByModel, sideScope, name, m.SupportsTools())
 				}
 			}
-			probeModelCapabilities(ctx, cfg, extra, extraModels)
+			// Only probe the sidecar model on the sidecar endpoint: probing main's
+			// model name there (or applying its context window to main) mixes two
+			// distinct servers.
+			probeModelCapabilities(ctx, cfg, extra, sideScope, []string{cfg.SidecarModel}, "")
 		} else {
 			logger.Infof("Vision detection skipped for extra client (tags failed): %v", err)
 		}
@@ -816,7 +822,7 @@ func resolveVisionSupport(cfg *config.Config, client llm.Client, extraClients ..
 
 // probeModelCapabilities resolves "unknown" capability state for the active
 // and sidecar models via Show. Other models stay unknown until used.
-func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.Client, models []llm.Model) {
+func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.Client, scope string, targets []string, contextModel string) {
 	inspector, ok := client.(interface {
 		Show(context.Context, string) (llm.Model, error)
 	})
@@ -824,8 +830,8 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.
 		return
 	}
 	probed := map[string]bool{}
-	mainKey := strings.ToLower(strings.TrimSpace(cfg.Model))
-	for _, want := range []string{cfg.Model, cfg.SidecarModel} {
+	mainKey := strings.ToLower(strings.TrimSpace(contextModel))
+	for _, want := range targets {
 		want = strings.TrimSpace(want)
 		if want == "" {
 			continue
@@ -834,21 +840,13 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.
 		if probed[key] {
 			continue
 		}
-		// Capabilities already cached means no probe is needed — unless the model
-		// still has to report its context window and the user never chose one.
-		visionKnown := false
-		if _, known := llm.LookupVision(cfg.VisionByModel, want); known {
-			visionKnown = true
-		}
-		thinkingKnown := false
-		if _, known := llm.LookupVision(cfg.ThinkingByModel, want); known {
-			thinkingKnown = true
-		}
-		toolsKnown := false
-		if _, known := llm.LookupVision(cfg.ToolsByModel, want); known {
-			toolsKnown = true
-		}
-		needContext := key == mainKey && !cfg.ContextWindowExplicit
+		// Capabilities already cached for this endpoint mean no probe is needed —
+		// unless the model still has to report its context window and the user
+		// never chose one.
+		_, visionKnown := config.LookupCapabilityCache(cfg.VisionByModel, scope, want)
+		_, thinkingKnown := config.LookupCapabilityCache(cfg.ThinkingByModel, scope, want)
+		_, toolsKnown := config.LookupCapabilityCache(cfg.ToolsByModel, scope, want)
+		needContext := contextModel != "" && key == mainKey && !cfg.ContextWindowExplicit
 		if visionKnown && thinkingKnown && toolsKnown && !needContext {
 			continue
 		}
@@ -860,19 +858,19 @@ func probeModelCapabilities(ctx context.Context, cfg *config.Config, client llm.
 		// Tags stay authoritative when they already answered a capability
 		// question; Show only fills gaps and reports the context window.
 		if !visionKnown && info.CapabilitiesKnown {
-			cfg.VisionByModel[key] = info.SupportsVision()
+			config.StoreCapabilityCache(cfg.VisionByModel, scope, want, info.SupportsVision())
 		}
 		if !thinkingKnown && info.ThinkingSupportKnown {
-			cfg.ThinkingByModel[key] = info.SupportsThinking()
+			config.StoreCapabilityCache(cfg.ThinkingByModel, scope, want, info.SupportsThinking())
 		}
 		if !toolsKnown && info.ToolsSupportKnown {
-			cfg.ToolsByModel[key] = info.SupportsTools()
+			config.StoreCapabilityCache(cfg.ToolsByModel, scope, want, info.SupportsTools())
 		}
 		if info.CapabilitiesKnown || info.ThinkingSupportKnown || info.ToolsSupportKnown {
 			logger.Infof("Capability probe for model %q via Show: vision=%t thinking=%t tools=%t",
 				key, info.SupportsVision(), info.SupportsThinking(), info.SupportsTools())
 		}
-		if key == mainKey {
+		if needContext {
 			applyDetectedContext(cfg, info.ContextLength)
 		}
 	}
@@ -901,7 +899,7 @@ func applyDetectedContext(cfg *config.Config, detected int) {
 // model resolves through the same map; it only changes via CLI/env, so
 // startup detection is enough for the whole session.
 func applyVisionForModel(cfg *config.Config) {
-	available, known := llm.LookupVision(cfg.VisionByModel, cfg.Model)
+	available, known := cfg.CapabilityForRole(config.RoleMain, cfg.VisionByModel, cfg.Model)
 	cfg.VisionAvailable = available
 	cfg.VisionKnown = known
 	logger.Infof("Vision support for model %q: available=%t known=%t", cfg.Model, available, known)
@@ -909,7 +907,7 @@ func applyVisionForModel(cfg *config.Config) {
 		cfg.SidecarVisionAvailable, cfg.SidecarVisionKnown = false, false
 		return
 	}
-	sideAvailable, sideKnown := llm.LookupVision(cfg.VisionByModel, cfg.SidecarModel)
+	sideAvailable, sideKnown := cfg.CapabilityForRole(config.RoleSidecar, cfg.VisionByModel, cfg.SidecarModel)
 	cfg.SidecarVisionAvailable, cfg.SidecarVisionKnown = sideAvailable, sideKnown
 	logger.Infof("Vision support for sidecar %q: available=%t known=%t", cfg.SidecarModel, sideAvailable, sideKnown)
 }
@@ -918,7 +916,7 @@ func applyVisionForModel(cfg *config.Config) {
 // active model from the cached Tags map. Unknown models leave
 // ThinkingKnown=false.
 func applyThinkingForModel(cfg *config.Config) {
-	supported, known := llm.LookupVision(cfg.ThinkingByModel, cfg.Model)
+	supported, known := cfg.CapabilityForRole(config.RoleMain, cfg.ThinkingByModel, cfg.Model)
 	cfg.ThinkingSupported = supported
 	cfg.ThinkingKnown = known
 	logger.Infof("Thinking support for model %q: supported=%t known=%t", cfg.Model, supported, known)
@@ -929,7 +927,7 @@ func applyThinkingForModel(cfg *config.Config) {
 // which still sends tools optimistically (the client falls back per
 // session on a 400 tool error and caches the result).
 func applyToolsForModel(cfg *config.Config) {
-	supported, known := llm.LookupVision(cfg.ToolsByModel, cfg.Model)
+	supported, known := cfg.CapabilityForRole(config.RoleMain, cfg.ToolsByModel, cfg.Model)
 	cfg.ToolsSupported = supported
 	cfg.ToolsKnown = known
 	logger.Infof("Tools support for model %q: supported=%t known=%t", cfg.Model, supported, known)

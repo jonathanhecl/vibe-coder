@@ -948,7 +948,7 @@ Roles and the capability each one requires:
 | `embedding` | embedding | Stored and validated, pending of use |
 | `vision` | vision | Optional; derived from `main` then `sidecar` when unbound |
 
-Model validation uses the model's capability tag for Ollama models. For other providers the tag is trusted and shown as **unverified**, because the provider cannot report capabilities. At startup the models are re-checked and the result is reported.
+Model validation uses the model's capability tag for Ollama models. For other providers the tag is trusted and shown as **unverified**, because the provider cannot report capabilities. At startup the models are re-checked and the result is reported. Cached capability maps (`VisionByModel`, `ThinkingByModel`, `ToolsByModel`) are keyed by normalized endpoint URL plus lowercase model name (`internal/config/capability_cache.go`), so two servers exposing the same model name never overwrite each other's capabilities (legacy bare-name entries are still read as a fallback). Startup `/api/show` probing for sidecar runs only for the sidecar model on the sidecar endpoint, so a sidecar server can never change main's model flags or context window.
 
 **Vision without a vision role:** when no model is bound to `vision`, images are routed automatically: `sidecar` when enabled and vision-capable, then `main` when it can see, and finally a bound `rabbit` (`fast`) model only when its `vision` capability is verified. A candidate that fails at runtime falls through to the next one; only when no candidate can see does the request get an honest note instead of guessing. Bind `/setmodel vision <number|name>` to make a specific model the eyes (checked first in every case).
 

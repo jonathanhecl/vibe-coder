@@ -174,7 +174,7 @@ func (r *visionRouter) fastMaySee(client llm.Client, model string) bool {
 	if r == nil || r.cfg == nil || client == nil || strings.TrimSpace(model) == "" {
 		return false
 	}
-	return r.cfg.ModelHasVision(model)
+	return r.cfg.ModelHasVisionForRole(config.RoleRabbit, model)
 }
 
 // describeWithMainClient is the main-model route: the main model looks itself.

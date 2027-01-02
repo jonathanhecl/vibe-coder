@@ -320,7 +320,7 @@ func (a *Agent) rabbitVisionMaySee() bool {
 		return false
 	}
 	c, model := a.rabbitVisionSnapshot()
-	return c != nil && model != "" && a.cfg.ModelHasVision(model)
+	return c != nil && model != "" && a.cfg.ModelHasVisionForRole(config.RoleRabbit, model)
 }
 
 func (a *Agent) SetRAG(r ragProvider) {

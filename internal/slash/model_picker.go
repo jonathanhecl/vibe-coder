@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jonathanhecl/vibe-coder/internal/config"
 	"github.com/jonathanhecl/vibe-coder/internal/llm"
 	"github.com/jonathanhecl/vibe-coder/internal/tui"
 )
@@ -13,12 +14,16 @@ import (
 // printModelRows prints the numbered model list under a title, with the
 // capability tags colored per capability, appending the annotation returned by
 // suffixFor to each row.
-func (c *Ctx) printModelRows(models []llm.Model, title string, suffixFor func(llm.Model) string) {
+func (c *Ctx) printModelRows(models []llm.Model, title string, suffixFor func(llm.Model) string, scope ...string) {
+	ep := ""
+	if len(scope) > 0 {
+		ep = scope[0]
+	}
 	st := tui.NewStyle(c.Out)
 	fmt.Fprintln(c.Out, st.BoldCyan(title))
 	for i, m := range models {
 		line := fmt.Sprintf("  %s %s", st.BoldBrightGreen(fmt.Sprintf("[%d]", i+1)), m.Name)
-		if tags := capabilityTagsFor(m, c.Cfg); len(tags) > 0 {
+		if tags := capabilityTagsFor(m, c.Cfg, ep); len(tags) > 0 {
 			line += "  " + strings.Join(coloredCapabilityTags(st, tags), st.Dim(" · "))
 		}
 		if suffix := suffixFor(m); suffix != "" {
@@ -54,8 +59,8 @@ func (c *Ctx) installedModels(ctx context.Context) ([]llm.Model, error) {
 func (c *Ctx) cachedModels() []llm.Model {
 	seen := map[string]struct{}{}
 	collect := func(m map[string]bool) {
-		for name := range m {
-			if name = strings.TrimSpace(name); name != "" {
+		for key := range m {
+			if name := strings.TrimSpace(config.CapabilityCacheModel(key)); name != "" {
 				seen[strings.ToLower(name)] = struct{}{}
 			}
 		}

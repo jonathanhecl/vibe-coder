@@ -291,11 +291,7 @@ func workerToolsSupported(appCfg *config.Config, ep ModelEndpoint, opts workerRu
 		return false
 	}
 	if appCfg != nil && appCfg.ToolsByModel != nil {
-		model := strings.TrimSpace(ep.Model)
-		if supported, ok := appCfg.ToolsByModel[model]; ok && !supported {
-			return false
-		}
-		if supported, ok := appCfg.ToolsByModel[strings.ToLower(model)]; ok && !supported {
+		if supported, ok := config.LookupCapabilityCache(appCfg.ToolsByModel, ep.EndpointKey, ep.Model); ok && !supported {
 			return false
 		}
 	}

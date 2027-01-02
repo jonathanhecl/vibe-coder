@@ -152,8 +152,8 @@ type Config struct {
 	// unreachable at startup); the agent then stays honest about trying.
 	VisionAvailable bool
 	VisionKnown     bool
-	// VisionByModel caches vision support per model name so /setmodel switches
-	// resolve without extra network calls.
+	// VisionByModel caches vision support per endpoint-scoped model key so
+	// /setmodel switches resolve without extra network calls (see capability_cache.go).
 	VisionByModel map[string]bool
 	// SidecarVisionAvailable/Known mirror the main vision flags for the
 	// sidecar model. When the main model cannot see but the sidecar can,
@@ -194,8 +194,8 @@ type Config struct {
 	// capability as advertised by Ollama Tags. Unknown until detection runs.
 	ThinkingSupported bool
 	ThinkingKnown     bool
-	// ThinkingByModel caches thinking support per model name so /setmodel and
-	// /think resolve without extra network calls.
+	// ThinkingByModel caches thinking support per endpoint-scoped model key so
+	// /setmodel and /think resolve without extra network calls.
 	ThinkingByModel map[string]bool
 	// ToolsSupported/ToolsKnown describe the active model's native function-
 	// calling capability as advertised by Ollama Tags. Unknown until
@@ -204,8 +204,8 @@ type Config struct {
 	// session on a 400 tool error).
 	ToolsSupported bool
 	ToolsKnown     bool
-	// ToolsByModel caches native tool support per model name so /setmodel
-	// switches resolve without extra network calls.
+	// ToolsByModel caches native tool support per endpoint-scoped model key so
+	// /setmodel switches resolve without extra network calls.
 	ToolsByModel map[string]bool
 	// OllamaHideThink hides native and in-band thinking blocks in TUI (shows response without thinking section).
 	OllamaHideThink bool
