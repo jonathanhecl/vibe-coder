@@ -29,6 +29,32 @@ func TestNumCtxFor(t *testing.T) {
 	}
 }
 
+func TestStableNumCtxFor(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		promptChars int
+		numPredict  int
+		capTokens   int
+		want        int
+	}{
+		{"tiny rewrite lands on 4096 rung", 300, 64, 32768, 4096},
+		{"medium prompt lands on 8192 rung", 12000, 512, 32768, 8192},
+		{"sized summary on 8192 window stays 8192", 21030, 768, 8192, 8192},
+		{"cap smaller than rung wins", 0, 0, 2048, 2048},
+		{"cap above need caps rung", 200000, 1024, 32768, 32768},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := StableNumCtxFor(tc.promptChars, tc.numPredict, tc.capTokens); got != tc.want {
+				t.Fatalf("StableNumCtxFor(%d, %d, %d) = %d, want %d", tc.promptChars, tc.numPredict, tc.capTokens, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNumCtxCap(t *testing.T) {
 	t.Parallel()
 	if got := NumCtxCap(4096); got != 4096 {

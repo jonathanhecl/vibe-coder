@@ -33,6 +33,8 @@ type vmemRuntime struct {
 	embedClient         llm.Client
 	lastUserNodeID      string
 	lastAssistantNodeID string
+	tocCache            string
+	tocCachedAt         time.Time
 
 	// Per-request metrics counters drained by recordChatAttempt.
 	recallCalls    int
@@ -314,11 +316,12 @@ func (a *Agent) vmemIngestUserTurn(ctx context.Context, text string) {
 		logger.Debugf("vmem ingest user turn failed: %v", err)
 		return
 	}
+	a.vmem.mu.Lock()
 	if n.ID != "" {
-		a.vmem.mu.Lock()
 		a.vmem.lastUserNodeID = n.ID
-		a.vmem.mu.Unlock()
 	}
+	a.vmem.tocCachedAt = time.Time{}
+	a.vmem.mu.Unlock()
 }
 
 func (a *Agent) vmemIngestAssistantTurn(ctx context.Context, text string, calls []ToolCall) {
@@ -342,11 +345,12 @@ func (a *Agent) vmemIngestAssistantTurn(ctx context.Context, text string, calls 
 		logger.Debugf("vmem ingest assistant turn failed: %v", err)
 		return
 	}
+	a.vmem.mu.Lock()
 	if n.ID != "" {
-		a.vmem.mu.Lock()
 		a.vmem.lastAssistantNodeID = n.ID
-		a.vmem.mu.Unlock()
 	}
+	a.vmem.tocCachedAt = time.Time{}
+	a.vmem.mu.Unlock()
 }
 
 func (a *Agent) vmemIngestToolResult(ctx context.Context, toolName string, params map[string]any, output string, isError bool) {
@@ -363,18 +367,46 @@ func (a *Agent) vmemIngestToolResult(ctx context.Context, toolName string, param
 	}
 	if _, err := store.IngestToolResult(ctx, toolName, params, output, isError, cwd, parent, time.Now().UTC().Unix()); err != nil {
 		logger.Debugf("vmem ingest tool result failed: %v", err)
+		return
 	}
+	a.vmem.mu.Lock()
+	a.vmem.tocCachedAt = time.Time{}
+	a.vmem.mu.Unlock()
 }
 
+var (
+	// vmemTOCCacheTTL bounds staleness from background worker writes, while
+	// local ingests invalidate the cache immediately.
+	vmemTOCCacheTTL = 2 * time.Second
+	// vmemTOCTimeout keeps page-map SQL rendering from stalling prompt build.
+	vmemTOCTimeout = 1500 * time.Millisecond
+)
+
 func (a *Agent) pagedMemoryTOCBlock() string {
-	mode, store, _ := a.activeVMem()
+	a.vmem.mu.Lock()
+	mode, store := a.vmem.mode, a.vmem.store
+	if mode.Active() && store != nil && !a.vmem.tocCachedAt.IsZero() && time.Since(a.vmem.tocCachedAt) < vmemTOCCacheTTL {
+		toc := a.vmem.tocCache
+		a.vmem.mu.Unlock()
+		return toc
+	}
+	a.vmem.mu.Unlock()
+
 	if !mode.Active() || store == nil {
 		return ""
 	}
-	toc, _, err := store.RenderTOC(context.Background(), 8, 6)
+	ctx, cancel := context.WithTimeout(context.Background(), vmemTOCTimeout)
+	toc, _, err := store.RenderTOC(ctx, 8, 6)
+	cancel()
 	if err != nil {
 		return ""
 	}
+	a.vmem.mu.Lock()
+	if a.vmem.store == store {
+		a.vmem.tocCache = toc
+		a.vmem.tocCachedAt = time.Now()
+	}
+	a.vmem.mu.Unlock()
 	return toc
 }
 

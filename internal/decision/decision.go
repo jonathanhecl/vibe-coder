@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -717,7 +718,7 @@ func (c *Client) ClassifyFailure(ctx context.Context, errorLog string) (string, 
 	}
 
 	resp, err := c.Decide(ctx, Request{
-		State:    fmt.Sprintf("Error or failure log:\n%s", strings.TrimSpace(errorLog)),
+		State:    fmt.Sprintf("Error or failure log:\n%s", clipFailureLog(errorLog, maxFailureLogChars)),
 		Question: "What is the primary cause of this failure?",
 		Options:  options,
 	})
@@ -802,7 +803,36 @@ func (c *Client) ScoreRelevance(ctx context.Context, query string, candidates []
 	if err == nil {
 		return scores, nil
 	}
+	if ctx.Err() != nil {
+		// Deadline or cancellation already fired: do not spend another doomed
+		// request on the sequential fallback.
+		return nil, ctx.Err()
+	}
 	return c.scoreRelevanceSequential(ctx, query, candidates)
+}
+
+// maxFailureLogChars bounds how much of an error log is sent to the decision
+// model. Multi-megabyte test or build logs otherwise dominate prefill time and
+// can exceed the small decider's context window.
+const maxFailureLogChars = 4000
+
+// clipFailureLog keeps the head (command / assertion context) and tail
+// (summary / final failure line) of an oversized log, dropping the middle.
+func clipFailureLog(s string, maxChars int) string {
+	s = strings.TrimSpace(s)
+	if maxChars <= 0 || len(s) <= maxChars {
+		return s
+	}
+	head := maxChars * 3 / 5
+	tail := maxChars - head
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	start := len(s) - tail
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return strings.TrimSpace(s[:head]) + "\n…[log clipped]…\n" + strings.TrimSpace(s[start:])
 }
 
 // scoreRelevanceBatch carries every candidate in one request: the shared state

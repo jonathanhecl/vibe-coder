@@ -141,6 +141,7 @@ func (p *Pool) chatWithImages(ctx context.Context, system, question, label, payl
 		Options: llm.ChatOptions{
 			Temperature: 0,
 			NumPredict:  DescribeNumPredict,
+			NumCtx:      p.numCtxFor(len(system)+len(question)+len(label)+16, DescribeNumPredict),
 		},
 	})
 	if err != nil {

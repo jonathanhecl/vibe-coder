@@ -7,7 +7,34 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+const (
+	// thinkingDeciderTimeout bounds a single decision-model thinking check.
+	thinkingDeciderTimeout = 15 * time.Second
+	// thinkingLocalTailBytes bounds how much reasoning text the deterministic
+	// repetition detector inspects per pass (zero-copy slice), keeping each
+	// per-chunk check O(tail) instead of O(total reasoning length).
+	thinkingLocalTailBytes = 32768
+)
+
+type thinkingCheckResult struct {
+	gen    uint64
+	isLoop bool
+	err    error
+}
+
+func thinkingTail(s string, max int) string {
+	if max <= 0 || len(s) <= max {
+		return s
+	}
+	start := len(s) - max
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return s[start:]
+}
 
 var (
 	// Default intervals and counts for thinking supervision.

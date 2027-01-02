@@ -375,6 +375,17 @@ func requestCompactionSummary(ctx context.Context, old []Message, cfg *config.Co
 		maxChars = compactionSummaryMinChars
 	}
 	userPrompt := renderMessagesForSummary(old, maxChars)
+	numCtx := llm.StableNumCtxFor(len(systemPrompt)+len(userPrompt), 1024, capTokens)
+	if target.model == cfg.Model {
+		// When compaction runs on the main model, keep the exact main-chat
+		// num_ctx so Ollama does not reload the runner (and drop its KV cache)
+		// while the session is already under context pressure.
+		if cfg.ContextWindow > 0 {
+			numCtx = cfg.ContextWindow
+		} else {
+			numCtx = capTokens
+		}
+	}
 	resp, err := target.client.ChatSync(compactCtx, llm.ChatRequest{
 		Model: target.model,
 		Messages: []llm.Message{
@@ -389,7 +400,7 @@ func requestCompactionSummary(ctx context.Context, old []Message, cfg *config.Co
 		KeepAlive: target.keepAlive,
 		Options: llm.ChatOptions{
 			NumPredict: 1024,
-			NumCtx:     llm.NumCtxFor(len(systemPrompt)+len(userPrompt), 1024, capTokens),
+			NumCtx:     numCtx,
 		},
 	})
 	if err != nil {

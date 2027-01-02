@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -53,6 +54,15 @@ func (a *Agent) collectRunContext(ctx context.Context, userInput, goal string, p
 		remaining -= len(trimmed)
 	}
 
+	// Workspace RAG (rewrite + retrieve + rerank) and paged-memory recall are
+	// independent retrievers with separate models/stores. Run them concurrently
+	// so turn latency is max(rag, vmem) instead of rag+vmem, while assembling
+	// blocks in a fixed order (RAG before vmem) regardless of completion order.
+	var (
+		wg       sync.WaitGroup
+		ragText  string
+		vmemText string
+	)
 	if rag := a.getRAG(); rag != nil && a.cfg != nil && a.cfg.RAG {
 		k := a.cfg.RAGTopK
 		if k <= 0 {
@@ -62,19 +72,33 @@ func (a *Agent) collectRunContext(ctx context.Context, userInput, goal string, p
 		if strings.TrimSpace(query) == "" {
 			query = goal
 		}
-		if side := a.side; side != nil {
-			if rewritten := side.RewriteQuery(ctx, query); rewritten != "" {
-				query = rewritten
+		side := a.side
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			q := query
+			if side != nil {
+				if rewritten := side.RewriteQuery(ctx, q); rewritten != "" {
+					q = rewritten
+				}
 			}
-		}
-		if ctxText, err := a.retrieveContext(ctx, rag, query, k); err == nil {
-			appendBounded(ctxText)
-		}
+			if ctxText, err := a.retrieveContext(ctx, rag, q, k); err == nil {
+				ragText = ctxText
+			}
+		}()
 	}
 
 	if a.pagedContextActive() {
-		appendBounded(a.vmemAutoRecall(ctx, goal))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			vmemText = a.vmemAutoRecall(ctx, goal)
+		}()
 	}
+	wg.Wait()
+
+	appendBounded(ragText)
+	appendBounded(vmemText)
 
 	return out
 }

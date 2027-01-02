@@ -396,6 +396,29 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 	thinkingActive := false
 	inBandThinking := false
 	var thinkingTimer *time.Timer
+	a.mu.RLock()
+	decider := a.decider
+	a.mu.RUnlock()
+	deciderEnabled := decider != nil && decider.Enabled()
+
+	// Asynchronous decision-model supervision: never block draining the stream
+	// (or updating the UI) while the decider is thinking about thinking.
+	checkResultCh := make(chan thinkingCheckResult, 1)
+	var checkCancel context.CancelFunc
+	checkInFlight := false
+	var checkGen uint64
+	defer func() {
+		if checkCancel != nil {
+			checkCancel()
+		}
+	}()
+
+	// localRepetitionNow inspects only a bounded tail, so checking on every
+	// thinking chunk stays cheap even on long reasoning streams.
+	localRepetitionNow := func() bool {
+		return thinkingRepetitionDetected(thinkingTail(thinkingBuf.String(), thinkingLocalTailBytes))
+	}
+
 	lastShown := 0 // bytes of assistant text already streamed to the terminal (hides tool XML)
 	// Each stream is a fresh reply: the previous turn's stop reason must not
 	// label this turn's tool calls.
@@ -418,7 +441,7 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 		if thinkingTimer != nil {
 			return
 		}
-		if a.decider != nil && a.decider.Enabled() {
+		if deciderEnabled {
 			thinkingTimer = time.NewTimer(thinkingCheckInterval)
 		} else {
 			thinkingTimer = time.NewTimer(thinkingNoDecisionTimeout)
@@ -433,6 +456,14 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 		if thinkingActive {
 			thinkingActive = false
 			stopThinkingTimer()
+		}
+		// Invalidate and cancel any pending decider check so a stale verdict
+		// cannot abort content that is already flowing.
+		checkGen++
+		checkInFlight = false
+		if checkCancel != nil {
+			checkCancel()
+			checkCancel = nil
 		}
 	}
 	finishAssistant := func() {
@@ -498,28 +529,55 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 		select {
 		case <-timerChan:
 			if thinkingActive {
-				if a.decider != nil && a.decider.Enabled() {
-					lastParas := extractLastParagraphs(thinkingBuf.String(), thinkingParagraphCount)
-					checkCtx, checkCancel := context.WithTimeout(rootCtx, 30*time.Second)
-					isLoop, err := a.decider.CheckThinkingLoop(checkCtx, lastParas)
-					checkCancel()
-					if err == nil && isLoop {
-						finishAssistant()
-						return "", nil, ErrThinkingLoopDetected
-					}
-					// Decision model missed it (or failed): fall back to the
-					// deterministic paraphrase detector before waiting another interval.
-					if thinkingRepetitionDetected(thinkingBuf.String()) {
+				if deciderEnabled {
+					if localRepetitionNow() {
 						finishAssistant()
 						return "", nil, ErrThinkingLoopRepeated
 					}
-					// Not a loop or decision check failure: continue thinking and check again after interval
+					if !checkInFlight {
+						lastParas := extractLastParagraphs(thinkingBuf.String(), thinkingParagraphCount)
+						checkCtx, cancelCheck := context.WithTimeout(rootCtx, thinkingDeciderTimeout)
+						checkCancel = cancelCheck
+						checkInFlight = true
+						checkGen++
+						gen := checkGen
+						go func() {
+							defer cancelCheck()
+							isLoop, err := decider.CheckThinkingLoop(checkCtx, lastParas)
+							select {
+							case checkResultCh <- thinkingCheckResult{gen: gen, isLoop: isLoop, err: err}:
+							case <-checkCtx.Done():
+							}
+						}()
+					}
+					// Keep draining chunks regardless of decider latency; the
+					// next tick skips if the previous check is still running.
 					thinkingTimer.Reset(thinkingCheckInterval)
 				} else {
-					// 15 minutes of continuous thinking exceeded without the decision model: cancel operation without retries
+					// Continuous thinking exceeded without the decision model: cancel operation without retries
 					finishAssistant()
 					return "", nil, ErrThinkingTimeoutNoDecision
 				}
+			}
+		case res := <-checkResultCh:
+			if res.gen != checkGen || !checkInFlight {
+				continue
+			}
+			checkInFlight = false
+			if checkCancel != nil {
+				checkCancel()
+				checkCancel = nil
+			}
+			if !thinkingActive {
+				continue
+			}
+			if res.err == nil && res.isLoop {
+				finishAssistant()
+				return "", nil, ErrThinkingLoopDetected
+			}
+			if localRepetitionNow() {
+				finishAssistant()
+				return "", nil, ErrThinkingLoopRepeated
 			}
 		case <-idle.C:
 			// Silence mid-turn: re-show the spinner with its elapsed
@@ -531,6 +589,10 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 			idle.Reset(streamIdleProgressInterval)
 		case chunk, ok := <-stream:
 			if !ok {
+				if thinkingActive && thinkingBuf.Len() > 0 && localRepetitionNow() {
+					finishAssistant()
+					return "", nil, ErrThinkingLoopRepeated
+				}
 				a.ui.StopWaiting()
 				endThinking()
 				if len(buf) == 0 && len(toolCalls) == 0 {
@@ -576,10 +638,6 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 					startThinkingTimer()
 				}
 				a.ui.StreamThinking(chunk.Thinking)
-				if !(a.decider != nil && a.decider.Enabled()) && thinkingRepetitionDetected(thinkingBuf.String()) {
-					finishAssistant()
-					return "", nil, ErrThinkingLoopRepeated
-				}
 			}
 			if chunk.Delta != "" {
 				if inBandThinking {
@@ -647,6 +705,12 @@ func (a *Agent) streamAssistantResponse(rootCtx context.Context, cancel context.
 					// that separate words and lines, collapsing the answer. They
 					// ride along with the next non-whitespace segment instead.
 				}
+			}
+			// Deterministic repetition check runs for both native and in-band
+			// thinking, with or without a decider, over a bounded tail.
+			if thinkingActive && thinkingBuf.Len() > 0 && localRepetitionNow() {
+				finishAssistant()
+				return "", nil, ErrThinkingLoopRepeated
 			}
 			if chunk.Done {
 				full := string(buf)

@@ -232,14 +232,12 @@ func (a *Agent) executeToolWithLock(ctx context.Context, tool tools.Tool, toolNa
 		a.mu.RLock()
 		decider := a.decider
 		a.mu.RUnlock()
-		if decider != nil && decider.Enabled() && len(strings.TrimSpace(result.Output)) > 0 {
-			if diag, err := decider.ClassifyFailure(ctx, result.Output); err == nil && diag != "" {
-				logger.Infof("Tool %s failure classified by the decision model: %s", toolName, diag)
-				if result.HintsForModel != "" {
-					result.HintsForModel += "\n"
-				}
-				result.HintsForModel += fmt.Sprintf("[Failure Diagnosis: %s]", diag)
+		if diag, ok := a.classifyToolFailure(ctx, decider, toolName, result.Output); ok {
+			logger.Infof("Tool %s failure classified by the decision model: %s", toolName, diag)
+			if result.HintsForModel != "" {
+				result.HintsForModel += "\n"
 			}
+			result.HintsForModel += fmt.Sprintf("[Failure Diagnosis: %s]", diag)
 		}
 	}
 	if result.Diff != "" {
@@ -812,7 +810,12 @@ func (a *Agent) tryRepairToolParams(ctx context.Context, tool tools.Tool, toolPa
 	if numPredict > 4096 {
 		numPredict = 4096
 	}
-	numCtx := llm.NumCtxFor(len(systemPrompt)+len(userPrompt), numPredict, llm.NumCtxCap(a.cfg.ContextWindow))
+	// Repair runs on the main model: keep the exact main-chat num_ctx so
+	// Ollama does not reload the runner and discard its KV cache mid-turn.
+	numCtx := a.cfg.ContextWindow
+	if numCtx <= 0 {
+		numCtx = llm.StableNumCtxFor(len(systemPrompt)+len(userPrompt), numPredict, llm.NumCtxCap(a.cfg.ContextWindow))
+	}
 
 	repairCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

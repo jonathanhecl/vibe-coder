@@ -29,11 +29,18 @@ func (a *Agent) wireCost(msgs []llm.Message) int {
 	}
 	raw := session.EstimateTokens(msgs[0].Content) + a.toolSchemaTokens()
 	for _, m := range msgs[1:] {
-		raw += session.MessageTokenCost(m.Content) +
-			session.ToolCallsCost(m.ToolCalls) +
-			imagePayloadTokens(m.Images)
+		raw += messageRawWireCost(m)
 	}
 	return a.calibrateTokens(raw)
+}
+
+// messageRawWireCost is the uncalibrated per-message cost; fitWireBudget sums
+// it incrementally so trimming one message does not re-marshal every tool call
+// in the transcript on each of up to 64 iterations.
+func messageRawWireCost(m llm.Message) int {
+	return session.MessageTokenCost(m.Content) +
+		session.ToolCallsCost(m.ToolCalls) +
+		imagePayloadTokens(m.Images)
 }
 
 // imagePayloadTokens prices attached image data. Vision models count image
@@ -80,9 +87,22 @@ func (a *Agent) fitWireBudget(out []llm.Message, budget contextBudget, stats *wi
 		return out
 	}
 	limit := wireFitLimit(maxPrompt)
-	total := a.wireCost(out)
+	msgRaw := make([]int, len(out))
+	msgRaw[0] = session.EstimateTokens(out[0].Content) + a.toolSchemaTokens()
+	rawSum := msgRaw[0]
+	for i := 1; i < len(out); i++ {
+		msgRaw[i] = messageRawWireCost(out[i])
+		rawSum += msgRaw[i]
+	}
+	total := a.calibrateTokens(rawSum)
 	if total <= limit {
 		return out
+	}
+	refreshMsg := func(idx int) {
+		next := messageRawWireCost(out[idx])
+		rawSum += next - msgRaw[idx]
+		msgRaw[idx] = next
+		total = a.calibrateTokens(rawSum)
 	}
 
 	systemCost := a.calibrateTokens(session.EstimateTokens(out[0].Content) + a.toolSchemaTokens())
@@ -97,16 +117,16 @@ func (a *Agent) fitWireBudget(out []llm.Message, budget contextBudget, stats *wi
 	}
 
 	for i := 0; i < 64 && total > limit; i++ {
-		if dropOneImage(out) {
+		if idx := dropOneImage(out); idx >= 0 {
 			stats.ImagesDropped++
-			total = a.wireCost(out)
+			refreshMsg(idx)
 			continue
 		}
 		idx := largestContentIndex(out)
 		if idx < 0 {
-			if trimLargestToolCall(out) {
+			if tIdx := trimLargestToolCall(out); tIdx >= 0 {
 				stats.ContentTrimmed++
-				total = a.wireCost(out)
+				refreshMsg(tIdx)
 				continue
 			}
 			break
@@ -129,16 +149,16 @@ func (a *Agent) fitWireBudget(out []llm.Message, budget contextBudget, stats *wi
 		}
 		next := truncateWireContent(out[idx].Content, keep)
 		if next == out[idx].Content {
-			if trimLargestToolCall(out) {
+			if tIdx := trimLargestToolCall(out); tIdx >= 0 {
 				stats.ContentTrimmed++
-				total = a.wireCost(out)
+				refreshMsg(tIdx)
 				continue
 			}
 			break
 		}
 		out[idx].Content = next
 		stats.ContentTrimmed++
-		total = a.wireCost(out)
+		refreshMsg(idx)
 	}
 	if total > limit {
 		stats.PromptTooLarge = fmt.Sprintf(
@@ -162,22 +182,22 @@ func largestContentIndex(msgs []llm.Message) int {
 
 // dropOneImage removes the oldest attached image and leaves a note where it
 // was: pixels are the most expensive per-request content.
-func dropOneImage(msgs []llm.Message) bool {
+func dropOneImage(msgs []llm.Message) int {
 	for i := 1; i < len(msgs); i++ {
 		if len(msgs[i].Images) == 0 {
 			continue
 		}
 		msgs[i].Images = msgs[i].Images[:len(msgs[i].Images)-1]
 		msgs[i].Content = strings.TrimRight(msgs[i].Content, "\n") + "\n(image omitted to fit the model context window)"
-		return true
+		return i
 	}
-	return false
+	return -1
 }
 
 // trimLargestToolCall replaces the arguments of the biggest native tool call
 // with a short note. A Write with a huge payload already executed; replaying
 // its arguments is not worth overflowing the request.
-func trimLargestToolCall(msgs []llm.Message) bool {
+func trimLargestToolCall(msgs []llm.Message) int {
 	bestI, bestJ, bestCost := -1, -1, 0
 	for i := 1; i < len(msgs); i++ {
 		for j, call := range msgs[i].ToolCalls {
@@ -188,12 +208,12 @@ func trimLargestToolCall(msgs []llm.Message) bool {
 		}
 	}
 	if bestI < 0 || bestCost < 512 {
-		return false
+		return -1
 	}
 	msgs[bestI].ToolCalls[bestJ].Function.Arguments = map[string]any{
 		"_trimmed": "arguments omitted to fit the model context window",
 	}
-	return true
+	return bestI
 }
 
 // truncateWireContent keeps the beginning and the end of an oversized

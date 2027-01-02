@@ -108,6 +108,9 @@ type Agent struct {
 	wire wirePipeline
 	// vmem holds the optional per-session experimental paged context graph.
 	vmem vmemRuntime
+	// failureDiag caches recent tool failure classifications to avoid
+	// repeated decision-model round trips on identical errors.
+	failureDiag failureDiagCache
 }
 
 // promptCache holds memoized system prompt fragments between turns.

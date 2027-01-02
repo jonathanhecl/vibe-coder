@@ -742,7 +742,7 @@ func TestCompactRequestCarriesNumCtx(t *testing.T) {
 	}
 	capTokens := llm.NumCtxCap(cfg.ContextWindow)
 	totalChars := len(captured.Messages[0].Content) + len(captured.Messages[1].Content)
-	want := llm.NumCtxFor(totalChars, 1024, capTokens)
+	want := llm.StableNumCtxFor(totalChars, 1024, capTokens)
 	if captured.Options.NumCtx != want {
 		t.Fatalf("NumCtx = %d, want %d (chars=%d cap=%d)", captured.Options.NumCtx, want, totalChars, capTokens)
 	}
@@ -753,6 +753,38 @@ func TestCompactRequestCarriesNumCtx(t *testing.T) {
 	// would truncate it even with num_ctx set.
 	if uncapped := llm.NumCtxFor(totalChars, 1024, 0); uncapped > capTokens {
 		t.Fatalf("compaction input needs %d tokens but cap is %d", uncapped, capTokens)
+	}
+}
+
+// TestCompactOnMainModelKeepsMainNumCtx verifies compaction falling back to the
+// main model keeps ContextWindow so Ollama does not reload the main runner.
+func TestCompactOnMainModelKeepsMainNumCtx(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Cwd:           t.TempDir(),
+		SessionsDir:   t.TempDir(),
+		Model:         "main-model",
+		ContextWindow: 32768,
+	}
+	s := New(cfg)
+	var captured llm.ChatRequest
+	s.SetClient(capturingSidecarClient{
+		summary: "summary",
+		onChat:  func(req llm.ChatRequest) { captured = req },
+	})
+	for i := 0; i < 24; i++ {
+		s.AddUser(strings.Repeat("z", 200))
+	}
+	// Keep only a tiny tail so the summary prompt itself stays small (~4KB):
+	// a prompt-sized num_ctx would pick 8192 here, while main chat uses 32768.
+	if err := s.CompactTo(context.Background(), 200); err != nil {
+		t.Fatalf("CompactTo failed: %v", err)
+	}
+	if len(captured.Messages) == 0 || len(captured.Messages[1].Content) == 0 {
+		t.Fatal("expected compaction summary request to be sent")
+	}
+	if captured.Options.NumCtx != 32768 {
+		t.Fatalf("main-model compaction NumCtx = %d, want 32768", captured.Options.NumCtx)
 	}
 }
 

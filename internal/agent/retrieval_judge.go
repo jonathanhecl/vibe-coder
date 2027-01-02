@@ -4,7 +4,12 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 )
+
+// rerankJudgeTimeout bounds how long retrieval may wait for the decision model
+// to rerank candidates before falling back to the engine's own ordering.
+var rerankJudgeTimeout = 10 * time.Second
 
 // relevanceJudge scores how relevant each candidate is to a query. The decision
 // model implements it, so the harness can rerank retrieved context with the
@@ -36,12 +41,19 @@ func (a *Agent) retrieveContext(ctx context.Context, rag ragProvider, query stri
 		return rag.QueryText(ctx, query, k)
 	}
 	items, err := lister.QueryCandidates(ctx, query, k*3)
-	if err != nil || len(items) <= k {
+	if err != nil || len(items) == 0 {
 		return rag.QueryText(ctx, query, k)
 	}
-	reranked, ok := rerankCandidates(ctx, query, items, judge, k)
+	// Candidates are already in memory: reuse them on fallback instead of
+	// running QueryText, which re-scans and re-embeds-scores the whole table.
+	if len(items) <= k {
+		return formatRAGBlock(items), nil
+	}
+	judgeCtx, cancel := context.WithTimeout(ctx, rerankJudgeTimeout)
+	defer cancel()
+	reranked, ok := rerankCandidates(judgeCtx, query, items, judge, k)
 	if !ok {
-		return rag.QueryText(ctx, query, k)
+		return formatRAGBlock(items[:k]), nil
 	}
 	return formatRAGBlock(reranked), nil
 }

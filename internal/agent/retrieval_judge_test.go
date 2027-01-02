@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jonathanhecl/vibe-coder/internal/decision"
 )
@@ -167,8 +168,11 @@ func TestRetrieveContextFallsBackWhenPoolTooSmall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "ENGINE" {
-		t.Fatalf("expected the engine ordering when there is nothing to choose between, got %q", got)
+	if got != "[RAG Context]\nx\ny" {
+		t.Fatalf("expected already-fetched candidates reused when pool is small, got %q", got)
+	}
+	if rag.textCalls != 0 {
+		t.Fatalf("expected no second engine query on fallback, got %d calls", rag.textCalls)
 	}
 }
 
@@ -180,8 +184,44 @@ func TestRetrieveContextFallsBackOnJudgeError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "ENGINE" {
-		t.Fatalf("expected the engine ordering after a judge error, got %q", got)
+	if got != "[RAG Context]\na" {
+		t.Fatalf("expected top fetched candidates on judge error, got %q", got)
+	}
+	if rag.textCalls != 0 {
+		t.Fatalf("expected no second engine query on judge error, got %d calls", rag.textCalls)
+	}
+}
+
+type blockingJudgeDecider struct {
+	decision.Decider
+}
+
+func (blockingJudgeDecider) ScoreRelevance(ctx context.Context, _ string, _ []string) ([]float64, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRetrieveContextJudgeTimeoutBoundsFallback(t *testing.T) {
+	origTimeout := rerankJudgeTimeout
+	rerankJudgeTimeout = 40 * time.Millisecond
+	defer func() { rerankJudgeTimeout = origTimeout }()
+
+	rag := &fakeRAG{text: "ENGINE", candidates: []string{"a", "b", "c"}}
+	ag := &Agent{decider: blockingJudgeDecider{}}
+
+	start := time.Now()
+	got, err := ag.retrieveContext(context.Background(), rag, "q", 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("judge timeout took %v, expected near 40ms", elapsed)
+	}
+	if got != "[RAG Context]\na" {
+		t.Fatalf("expected fetched candidates reused on timeout, got %q", got)
+	}
+	if rag.textCalls != 0 {
+		t.Fatalf("expected no second engine query after timeout, got %d", rag.textCalls)
 	}
 }
 

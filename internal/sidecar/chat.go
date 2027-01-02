@@ -40,9 +40,10 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 		Options: llm.ChatOptions{
 			Temperature: 0,
 			NumPredict:  numPredict,
-			// Without num_ctx Ollama applies its own default (often 4096)
-			// and silently truncates larger sidecar prompts.
-			NumCtx: llm.NumCtxFor(len(system)+len(user), numPredict, llm.NumCtxCap(p.cfg.ContextWindow)),
+			// Keep num_ctx stable across sidecar calls: on an unbound sidecar
+			// that means the main model's exact window, so Ollama never
+			// reloads the runner between a sidecar call and main chat.
+			NumCtx: p.numCtxFor(len(system)+len(user), numPredict),
 		},
 	})
 	if err != nil {
@@ -52,4 +53,20 @@ func (p *Pool) chat(ctx context.Context, system, user string, numPredict int) (s
 		return "", errors.New("sidecar returned empty content")
 	}
 	return resp.Content, nil
+}
+
+// numCtxFor resolves a stable context window for a sidecar request. When the
+// sidecar runs on the main model (unbound sidecar), it must request the exact
+// num_ctx main chat uses: a different num_ctx forces Ollama to tear down and
+// reload the main model runner and its KV cache on every query rewrite or tool
+// summary. A dedicated sidecar model uses coarse power-of-two buckets so short
+// rewrites and long summaries do not alternate context sizes either.
+func (p *Pool) numCtxFor(promptChars, numPredict int) int {
+	if p == nil || p.cfg == nil {
+		return 0
+	}
+	if p.cfg.SidecarUsesMain() && p.cfg.ContextWindow > 0 {
+		return p.cfg.ContextWindow
+	}
+	return llm.StableNumCtxFor(promptChars, numPredict, llm.NumCtxCap(p.cfg.ContextWindow))
 }

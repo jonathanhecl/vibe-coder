@@ -123,3 +123,41 @@ func TestFitWireBudgetTrimsOversizedToolCallArguments(t *testing.T) {
 		t.Fatalf("wire cost %d still exceeds limit %d", cost, limit)
 	}
 }
+
+func TestFitWireBudgetIncrementalCostTracksMixedMutations(t *testing.T) {
+	ag := newCoverageAgent(t, &coverageClient{}, tui.DecisionAllowOnce, true)
+	budget := contextBudget{Window: 6000, OutputReserve: 256}
+
+	out := []llm.Message{{Role: "system", Content: "SYS"}}
+	for i := 0; i < 6; i++ {
+		out = append(out,
+			llm.Message{
+				Role:    "assistant",
+				Content: "step",
+				ToolCalls: []llm.MessageToolCall{{
+					Function: llm.MessageToolCallFunction{
+						Name:      "Write",
+						Arguments: map[string]any{"content": strings.Repeat("a", 12000)},
+					},
+				}},
+			},
+			llm.Message{
+				Role:    "user",
+				Content: strings.Repeat("b", 8000),
+				Images:  []string{strings.Repeat("A", 60000), strings.Repeat("B", 60000)},
+			},
+		)
+	}
+	stats := windowStats{}
+	got := ag.fitWireBudget(out, budget, &stats)
+
+	if stats.ImagesDropped == 0 || stats.ContentTrimmed == 0 {
+		t.Fatalf("expected both image drops and content/argument trims, got %+v", stats)
+	}
+	if stats.PromptTooLarge != "" {
+		t.Fatalf("unexpected PromptTooLarge after incremental tracking: %s (wire cost %d, limit %d)", stats.PromptTooLarge, ag.wireCost(got), wireFitLimit(promptBudgetFor(budget)))
+	}
+	if cost, limit := ag.wireCost(got), wireFitLimit(promptBudgetFor(budget)); cost > limit {
+		t.Fatalf("final wire cost %d exceeds limit %d", cost, limit)
+	}
+}

@@ -26,3 +26,20 @@ func NumCtxFor(promptChars, numPredict, capTokens int) int {
 	}
 	return need
 }
+
+// StableNumCtxFor sizes num_ctx like NumCtxFor but snaps the result up to
+// coarse power-of-two rungs. Per-prompt num_ctx values make Ollama reload a
+// runner (and drop its KV cache) whenever two requests need slightly
+// different windows; snapping to rungs lets rewrites, summaries, and
+// compaction share a small set of stable context sizes.
+func StableNumCtxFor(promptChars, numPredict, capTokens int) int {
+	need := NumCtxFor(promptChars, numPredict, capTokens)
+	rung := 4096
+	for rung < need {
+		rung *= 2
+	}
+	if capTokens > 0 && rung > capTokens {
+		return capTokens
+	}
+	return rung
+}
