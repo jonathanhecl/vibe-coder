@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -49,7 +50,7 @@ func TestLoadServerConfigsOrderedScopeAndOverride(t *testing.T) {
 		"beta": {Command: "project-beta"},
 	})
 
-	entries := LoadServerConfigsOrdered(cfgDir, cwd)
+	entries := LoadServerConfigsOrdered(cfgDir, cwd, true)
 	got := make([]string, 0, len(entries))
 	scopes := map[string]string{}
 	commands := map[string]string{}
@@ -90,7 +91,7 @@ func TestInitAllIsBestEffortPerServer(t *testing.T) {
 		"broken":  {Command: "vibe-mcp-definitely-missing-binary"},
 	})
 
-	mgr := InitAll(context.Background(), t.TempDir(), cwd)
+	mgr := InitAll(context.Background(), t.TempDir(), cwd, true)
 	t.Cleanup(mgr.Stop)
 
 	if got := mgr.Total(); got != 2 {
@@ -133,7 +134,7 @@ func TestInitAllDeduplicatesSanitizedToolNames(t *testing.T) {
 		"a_b": stubServerConfig(),
 	})
 
-	mgr := InitAll(context.Background(), t.TempDir(), cwd)
+	mgr := InitAll(context.Background(), t.TempDir(), cwd, true)
 	t.Cleanup(mgr.Stop)
 	if got := mgr.Connected(); got != 2 {
 		t.Fatalf("connected = %d, want 2", got)
@@ -153,6 +154,98 @@ func TestInitAllDeduplicatesSanitizedToolNames(t *testing.T) {
 	}
 	if !seen["mcp_a_b_echo"] || !seen["mcp_a_b_echo_2"] {
 		t.Fatalf("expected the colliding names to be disambiguated, got %v", seen)
+	}
+}
+
+// TestLoadServerConfigsOrderedIncludeGlobal pins the isolated-mode rule:
+// includeGlobal=false drops global-only entries while keeping project entries
+// (and their project scope) untouched.
+func TestLoadServerConfigsOrderedIncludeGlobal(t *testing.T) {
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, "cfg")
+	cwd := filepath.Join(tmp, "project")
+
+	writeConfig(t, cfgDir, map[string]ServerConfig{
+		"global-only": {Command: "global-cmd"},
+		"shared":      {Command: "global-shared"},
+	})
+	writeConfig(t, filepath.Join(cwd, ".vibe-coder"), map[string]ServerConfig{
+		"project-only": {Command: "project-cmd"},
+		"shared":       {Command: "project-shared"},
+	})
+
+	tests := []struct {
+		name          string
+		includeGlobal bool
+		wantNames     []string
+	}{
+		{name: "with global", includeGlobal: true, wantNames: []string{"project-only", "shared", "global-only"}},
+		{name: "project only", includeGlobal: false, wantNames: []string{"project-only", "shared"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entries := LoadServerConfigsOrdered(cfgDir, cwd, tt.includeGlobal)
+			got := make([]string, 0, len(entries))
+			for _, e := range entries {
+				got = append(got, e.Name)
+				if !tt.includeGlobal && e.Scope != ScopeProject {
+					t.Errorf("server %q has scope %q, want only %q", e.Name, e.Scope, ScopeProject)
+				}
+			}
+			if len(got) != len(tt.wantNames) {
+				t.Fatalf("servers = %v, want %v", got, tt.wantNames)
+			}
+			for i := range tt.wantNames {
+				if got[i] != tt.wantNames[i] {
+					t.Fatalf("servers = %v, want %v", got, tt.wantNames)
+				}
+			}
+			cfgs := LoadServerConfigs(cfgDir, cwd, tt.includeGlobal)
+			if len(cfgs) != len(tt.wantNames) {
+				t.Fatalf("LoadServerConfigs returned %d entries, want %d", len(cfgs), len(tt.wantNames))
+			}
+			if cfgs["shared"].Command != "project-shared" {
+				t.Fatalf("shared command = %q, want project override", cfgs["shared"].Command)
+			}
+		})
+	}
+}
+
+// TestInitAllProjectOnlySkipsGlobalServers proves that skipping global configs
+// also prevents starting their processes (not merely hiding them in reports).
+func TestInitAllProjectOnlySkipsGlobalServers(t *testing.T) {
+	tmp := t.TempDir()
+	cfgDir := filepath.Join(tmp, "cfg")
+	cwd := filepath.Join(tmp, "project")
+
+	writeConfig(t, cfgDir, map[string]ServerConfig{
+		"global-live":   stubServerConfig(),
+		"global-broken": {Command: "vibe-mcp-definitely-missing-binary"},
+	})
+	writeConfig(t, filepath.Join(cwd, ".vibe-coder"), map[string]ServerConfig{
+		"project-live": stubServerConfig(),
+	})
+
+	// Sanity check on the same fixture: with global enabled, all three are seen.
+	full := InitAll(context.Background(), cfgDir, cwd, true)
+	full.Stop()
+	if full.Total() != 3 || full.Connected() != 2 || full.Failed() != 1 {
+		t.Fatalf("with global enabled: total=%d connected=%d failed=%d, want 3/2/1", full.Total(), full.Connected(), full.Failed())
+	}
+
+	mgr := InitAll(context.Background(), cfgDir, cwd, false)
+	t.Cleanup(mgr.Stop)
+	if mgr.Total() != 1 || mgr.Connected() != 1 || mgr.Failed() != 0 {
+		t.Fatalf("project-only: total=%d connected=%d failed=%d, want 1/1/0", mgr.Total(), mgr.Connected(), mgr.Failed())
+	}
+	reports := mgr.Reports()
+	if len(reports) != 1 || reports[0].Name != "project-live" || reports[0].Scope != ScopeProject {
+		t.Fatalf("unexpected reports: %+v", reports)
+	}
+	for _, tool := range mgr.Tools() {
+		if strings.Contains(tool.Name(), "global") {
+			t.Fatalf("global tool %q was registered in project-only mode", tool.Name())
+		}
 	}
 }
 

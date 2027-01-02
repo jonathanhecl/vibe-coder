@@ -15,7 +15,7 @@ import (
 // TestPrintMCPBlockIsSilentWithoutServers keeps the startup output clean for
 // users who never configured an MCP server.
 func TestPrintMCPBlockIsSilentWithoutServers(t *testing.T) {
-	mgr := mcp.InitAll(context.Background(), t.TempDir(), t.TempDir())
+	mgr := mcp.InitAll(context.Background(), t.TempDir(), t.TempDir(), true)
 
 	var buf bytes.Buffer
 	printMCPBlock(&buf, tui.Style{}, mgr)
@@ -37,7 +37,7 @@ func TestPrintMCPBlockReportsFailedServer(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	mgr := mcp.InitAll(context.Background(), t.TempDir(), cwd)
+	mgr := mcp.InitAll(context.Background(), t.TempDir(), cwd, true)
 	t.Cleanup(mgr.Stop)
 
 	var buf bytes.Buffer

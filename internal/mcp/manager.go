@@ -71,12 +71,14 @@ func NewManager() *Manager {
 // InitAll loads every configured server, best effort, and always returns a
 // Manager. Failure is reported per server instead of aborting the whole load,
 // which is what let a single broken entry take down every server behind it.
-func InitAll(ctx context.Context, configDir, cwd string) *Manager {
+// When includeGlobal is false (isolated runs), global servers are skipped so
+// their processes never start.
+func InitAll(ctx context.Context, configDir, cwd string, includeGlobal bool) *Manager {
 	m := NewManager()
 	// seen carries the model-facing names already taken, because two distinct
 	// server or tool names can sanitize into the same function name.
 	seen := map[string]bool{}
-	for _, entry := range LoadServerConfigsOrdered(configDir, cwd) {
+	for _, entry := range LoadServerConfigsOrdered(configDir, cwd, includeGlobal) {
 		m.load(ctx, entry, seen)
 	}
 	return m
@@ -238,16 +240,20 @@ func (m *Manager) Stop() {
 // LoadServerConfigsOrdered returns every configured server with the scope it
 // came from, ordered project-first and then by name so startup and reports are
 // deterministic. A server defined in both files appears once, with the project
-// definition winning.
-func LoadServerConfigsOrdered(configDir, cwd string) []ServerEntry {
-	merged := map[string]ServerEntry{}
-	for _, src := range []struct {
+// definition winning. When includeGlobal is false only project servers load.
+func LoadServerConfigsOrdered(configDir, cwd string, includeGlobal bool) []ServerEntry {
+	type source struct {
 		scope string
 		path  string
-	}{
-		{ScopeGlobal, filepath.Join(configDir, "mcp.json")},
-		{ScopeProject, filepath.Join(cwd, ".vibe-coder", "mcp.json")},
-	} {
+	}
+	merged := map[string]ServerEntry{}
+	sources := []source{}
+	if includeGlobal {
+		sources = append(sources, source{ScopeGlobal, filepath.Join(configDir, "mcp.json")})
+	}
+	sources = append(sources, source{ScopeProject, filepath.Join(cwd, ".vibe-coder", "mcp.json")})
+
+	for _, src := range sources {
 		// A symlinked config file is ignored: it can point outside the project
 		// and silently redefine which servers a run starts.
 		info, err := os.Lstat(src.path)
@@ -283,10 +289,11 @@ func LoadServerConfigsOrdered(configDir, cwd string) []ServerEntry {
 }
 
 // LoadServerConfigs returns the merged view (name to config), project
-// definitions overriding global ones.
-func LoadServerConfigs(configDir, cwd string) map[string]ServerConfig {
+// definitions overriding global ones. When includeGlobal is false only project
+// definitions are returned.
+func LoadServerConfigs(configDir, cwd string, includeGlobal bool) map[string]ServerConfig {
 	merged := map[string]ServerConfig{}
-	for _, entry := range LoadServerConfigsOrdered(configDir, cwd) {
+	for _, entry := range LoadServerConfigsOrdered(configDir, cwd, includeGlobal) {
 		merged[entry.Name] = entry.Config
 	}
 	return merged

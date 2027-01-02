@@ -271,8 +271,9 @@ func runMain() error {
 
 	// MCP servers are best effort and independent: each one is started on its
 	// own budget and its state is reported after the banner instead of a single
-	// failure dropping the servers behind it.
-	mcpMgr := mcp.InitAll(context.Background(), cfg.ConfigDir, cfg.Cwd)
+	// failure dropping the servers behind it. Isolated runs skip global servers
+	// so host-wide MCP processes never start outside the folder's scope.
+	mcpMgr := mcp.InitAll(context.Background(), cfg.ConfigDir, cfg.Cwd, !cfg.Isolated)
 	for _, tool := range mcpMgr.Tools() {
 		reg.Register(tool)
 		perm.AddAskTool(tool.Name())

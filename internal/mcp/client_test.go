@@ -25,7 +25,7 @@ func TestLoadServerConfigsMergePrecedence(t *testing.T) {
 		t.Fatalf("write project: %v", err)
 	}
 
-	cfgs := LoadServerConfigs(cfgDir, cwd)
+	cfgs := LoadServerConfigs(cfgDir, cwd, true)
 	if len(cfgs) != 2 {
 		t.Fatalf("expected 2 servers, got %d", len(cfgs))
 	}
